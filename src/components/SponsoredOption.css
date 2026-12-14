@@ -1,0 +1,10 @@
+.sponsorship-select,.ig-new-client-card fieldset.sponsorship-select{display:block;min-width:0;margin:0;padding:0;border:0}
+.sponsorship-chips{display:flex;flex-wrap:wrap;gap:6px}
+.sponsorship-chip,.ig-new-client-card label.sponsorship-chip{position:relative;display:inline-flex;flex-direction:row;align-items:center;box-sizing:border-box;min-height:28px;margin:0;padding:5px 11px;border:1px solid #494949;border-radius:4px;background:#252525;color:#999;font-size:10px;font-weight:500;line-height:16px;letter-spacing:.35px;cursor:pointer;user-select:none;transition:background-color .12s,border-color .12s,color .12s}
+.sponsorship-chip>input,.ig-new-client-card label.sponsorship-chip>input{position:absolute;width:1px;height:1px;margin:0;padding:0;opacity:0;pointer-events:none}
+.sponsorship-chip:hover,.ig-new-client-card label.sponsorship-chip:hover{background:#303030;border-color:#777;color:#ddd}
+.sponsorship-chip:has(input:checked),.ig-new-client-card label.sponsorship-chip:has(input:checked){background:#3b3b3b;border-color:#a0a0a0;color:#eee}
+.sponsorship-chip:has(input:focus-visible){outline:2px solid #ddd;outline-offset:2px}
+.sponsorship-chip:has(input:disabled){opacity:.5;cursor:default}
+.add-client-inline .client-extra.has-options{flex-direction:column;align-items:stretch;gap:10px}
+@media(prefers-reduced-motion:reduce){.sponsorship-chip{transition:none}}

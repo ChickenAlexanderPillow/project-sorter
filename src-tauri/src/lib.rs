@@ -36,6 +36,8 @@ struct ClientInfo {
     client_type: Option<String>,
     #[serde(default)]
     huddle_template: Option<String>,
+    #[serde(default)]
+    sponsored: bool,
     season: Option<String>,
     status: String,
     missing: Vec<String>,
@@ -1979,6 +1981,7 @@ fn affected_clients(event: &Event, root: &Path) -> (bool, HashSet<String>) {
         if template_path_changed
             || section.eq_ignore_ascii_case("03_EXPORTS")
             || section.eq_ignore_ascii_case("04_FINAL")
+            || section.eq_ignore_ascii_case(".pepper-client.json")
         {
             clients.insert(client_name);
         }
@@ -1991,6 +1994,8 @@ fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
         .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok());
     let client_type = metadata.as_ref().and_then(|v|v.get("client_type")).and_then(|v|v.as_str()).map(str::to_owned);
     let huddle_template = metadata.as_ref().and_then(|v|v.get("huddle_template")).and_then(|v|v.as_str()).map(str::to_owned);
+    let sponsored = metadata.as_ref().and_then(|value| value.get("sponsored")).and_then(|value| value.as_bool())
+        .unwrap_or_else(|| name.to_ascii_uppercase().split('_').any(|token| token == "SPONSORED"));
     let season = path.parent()
         .and_then(|parent| parent.file_name())
         .and_then(|value| value.to_str())
@@ -2002,6 +2007,7 @@ fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
             path: path.to_string_lossy().to_string(),
             client_type,
             huddle_template,
+            sponsored,
             season,
             status: "Not a client".to_string(),
             missing: Vec::new(),
@@ -2066,6 +2072,7 @@ fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
         path: path.to_string_lossy().to_string(),
         client_type,
         huddle_template,
+        sponsored,
         season,
         status: status.to_string(),
         missing,
@@ -2790,8 +2797,8 @@ fn set_watch_root_sync(
 }
 
 #[tauri::command]
-async fn create_client(project_root:String,client_name:String,client_type:String,huddle_template:Option<String>,season:Option<String>,resource_mappings:HashMap<String,String>)->Result<(),String>{
-    tauri::async_runtime::spawn_blocking(move||create_client_with_resources(project_root,client_name,client_type,huddle_template,season,resource_mappings)).await.map_err(|error|error.to_string())?
+async fn create_client(project_root:String,client_name:String,client_type:String,huddle_template:Option<String>,season:Option<String>,resource_mappings:HashMap<String,String>,sponsored:Option<bool>)->Result<(),String>{
+    tauri::async_runtime::spawn_blocking(move||create_client_with_resources(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored.unwrap_or(false))).await.map_err(|error|error.to_string())?
 }
 
 #[tauri::command]
@@ -2827,6 +2834,45 @@ fn set_client_huddle_template_sync(client_path:String,huddle_template:String)->R
     drop(lock);let _=fs::remove_file(lock_path);update
 }
 
+/// Sponsorship is shared with thumbnail ingestion through the client manifest.
+#[tauri::command]
+async fn set_client_sponsored(client_path: String, sponsored: bool) -> Result<(), String> {
+    crate::background::run(move || set_client_sponsored_sync(client_path, sponsored)).await?
+}
+
+fn set_client_sponsored_sync(client_path: String, sponsored: bool) -> Result<(), String> {
+    let root = PathBuf::from(client_path);
+    if !root.is_dir() { return Err("Client folder is unavailable".into()); }
+    let metadata_path = root.join(".pepper-client.json");
+    let lock_path = root.join(".pepper-client-metadata.lock");
+    let lock = fs::OpenOptions::new().write(true).create_new(true).open(&lock_path)
+        .map_err(|error| format!("Client metadata is being updated elsewhere; retry shortly ({error})"))?;
+    let update = (|| {
+        let mut metadata = match fs::read(&metadata_path) {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                .map_err(|error| format!("Client metadata is invalid and was left unchanged: {error}"))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => serde_json::json!({"schema_version": 1}),
+            Err(error) => return Err(format!("Could not read client metadata: {error}")),
+        };
+        let object = metadata.as_object_mut().ok_or("Client metadata must be a JSON object")?;
+        object.insert("sponsored".into(), serde_json::json!(sponsored));
+        let temp = root.join(format!(".pepper-client-{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| {
+            let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)
+                .map_err(|error| error.to_string())?;
+            file.write_all(&serde_json::to_vec_pretty(&metadata).map_err(|error| error.to_string())?)
+                .and_then(|()| file.sync_all()).map_err(|error| error.to_string())?;
+            drop(file);
+            replace_client_metadata(&temp, &metadata_path)
+        })();
+        if result.is_err() { let _ = fs::remove_file(&temp); }
+        result
+    })();
+    drop(lock);
+    let _ = fs::remove_file(lock_path);
+    update
+}
+
 #[cfg(not(windows))]
 fn replace_client_metadata(from:&Path,to:&Path)->Result<(),String>{fs::rename(from,to).map_err(|e|e.to_string())}
 #[cfg(windows)]
@@ -2844,7 +2890,7 @@ fn create_client_sync(
     huddle_template: Option<String>,
     season: Option<String>,
 ) -> Result<(), String> {
-    create_client_with_resources(project_root, client_name, client_type, huddle_template, season, HashMap::new())
+    create_client_with_resources(project_root, client_name, client_type, huddle_template, season, HashMap::new(), false)
 }
 
 fn create_client_with_resources(
@@ -2854,6 +2900,7 @@ fn create_client_with_resources(
     huddle_template: Option<String>,
     season: Option<String>,
     resource_mappings: HashMap<String, String>,
+    sponsored: bool,
 ) -> Result<(), String> {
     let project_root = PathBuf::from(project_root);
     let workspace_root = project_root.parent().map(Path::to_path_buf);
@@ -2960,6 +3007,7 @@ fn create_client_with_resources(
         let metadata = serde_json::json!({
             "schema_version": 1,
             "client_type": client_type,
+            "sponsored": sponsored,
             "huddle_template": if client_type.eq_ignore_ascii_case("HUDDLE") { huddle_template.as_deref() } else { None },
             "folder_destinations": folder_destinations,
         });
@@ -3558,6 +3606,7 @@ pub fn run() {
             set_watch_root,
             create_client,
             set_client_huddle_template,
+            set_client_sponsored,
             file_locations::open_folder,
             file_locations::open_file_location,
             project_has_sort_logs,
@@ -3607,6 +3656,55 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn sponsored_client_creation_and_later_changes_keep_shared_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("1_Event");
+        fs::create_dir(&project).unwrap();
+        create_client_with_resources(project.to_string_lossy().into_owned(), "Example_SOCIAL".into(), "SOCIAL".into(), None, None, HashMap::new(), true).unwrap();
+        let client = project.join("Example_SOCIAL");
+        assert!(scan_client_folders("Example_SOCIAL", &client).sponsored);
+        let path = client.join(".pepper-client.json");
+        let mut metadata: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        metadata["future_setting"] = serde_json::json!({"keep": true});
+        fs::write(&path, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        set_client_sponsored_sync(client.to_string_lossy().into_owned(), false).unwrap();
+        metadata["sponsored"] = serde_json::json!(false);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap(), metadata);
+        assert!(!scan_client_folders("Example_SOCIAL", &client).sponsored);
+    }
+
+    #[test]
+    fn sponsored_flag_overrides_legacy_name_and_refreshes_other_devices() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = temp.path().join("Example_SPONSORED_HUDDLE");
+        fs::create_dir(&client).unwrap();
+        assert!(scan_client_folders("Example_SPONSORED_HUDDLE", &client).sponsored);
+        set_client_sponsored_sync(client.to_string_lossy().into_owned(), false).unwrap();
+        assert!(!scan_client_folders("Example_SPONSORED_HUDDLE", &client).sponsored);
+        set_client_sponsored_sync(client.to_string_lossy().into_owned(), true).unwrap();
+        assert!(scan_client_folders("Example_SPONSORED_HUDDLE", &client).sponsored);
+        let event = Event::new(notify::EventKind::Any).add_path(client.join(".pepper-client.json"));
+        assert!(affected_clients(&event, temp.path()).1.contains("Example_SPONSORED_HUDDLE"));
+    }
+
+    #[test]
+    fn sponsored_updates_leave_invalid_or_locked_metadata_untouched() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = temp.path();
+        let path = client.join(".pepper-client.json");
+        for bytes in [b"broken".as_slice(), b"[]".as_slice()] {
+            fs::write(&path, bytes).unwrap();
+            assert!(set_client_sponsored_sync(client.to_string_lossy().into_owned(), true).is_err());
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert!(!client.join(".pepper-client-metadata.lock").exists());
+        }
+        fs::write(&path, b"{}").unwrap();
+        fs::write(client.join(".pepper-client-metadata.lock"), b"other writer").unwrap();
+        assert!(set_client_sponsored_sync(client.to_string_lossy().into_owned(), true).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{}");
+    }
 
     #[test]
     fn legacy_huddle_can_be_marked_video_call_in_shared_metadata() {

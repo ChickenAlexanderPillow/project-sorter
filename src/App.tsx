@@ -8,6 +8,7 @@ import { ClientRowTransfer } from "./components/ClientRowTransfer";
 import { ClientMediaDrop } from "./components/ClientMediaDrop";
 import { mediaDropTarget } from "./components/clientMediaDropTarget";
 import { clientTypeLabel, isHuddleClientType } from "./components/clientTypes";
+import { SponsoredOption } from "./components/SponsoredOption";
 import { InterviewTypeSelect, type HuddleTemplate } from "./components/InterviewTypeSelect";
 import { memo, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, MouseEvent, ReactNode, RefObject, Dispatch, SetStateAction } from "react";
@@ -165,6 +166,7 @@ type ClientInfo = {
   path: string;
   client_type?: string | null;
   huddle_template?: string | null;
+  sponsored?: boolean;
   season?: string | null;
   status: ClientStatus;
   cachePublished?: boolean;
@@ -174,7 +176,7 @@ type ClientInfo = {
   export_status: ExportStatus;
   exportStatusLoading?: boolean;
 };
-type CachedClientRow = Pick<ClientInfo, "name" | "path" | "season"> & {
+type CachedClientRow = Pick<ClientInfo, "name" | "path" | "season" | "sponsored"> & {
   status?: ClientStatus;
   published?: boolean;
   publishedDividerBefore?: boolean;
@@ -376,6 +378,7 @@ type ClientRowActions = {
   handleQuickCreateSession: (client: ClientInfo) => Promise<void>;
   refreshClients: (rootOverride?: string | undefined, showLoading?: boolean, force?: boolean, replaceExisting?: boolean, clientNames?: string[] | undefined) => Promise<void>;
   handleUnpublish: (client: ClientInfo) => Promise<void>;
+  toggleClientSponsored: (client: ClientInfo) => Promise<void>;
   handlePublishClip: (client: ClientInfo, clip: ClientClip) => Promise<void>;
   showToast: (message: string, tone?: "info" | "success" | "error", duration?: number | null) => void;
   toggleManualPublished: (client: ClientInfo) => Promise<void>;
@@ -444,7 +447,7 @@ type ClientListRowProps = {
 const ClientListRow = memo(function ClientListRow({
   client, index, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, actions,
 }: ClientListRowProps) {
-  const { confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
+  const { confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
 
   const [showIssues, setShowIssues] = useState(false);
   const label = parseClientLabel(client.name);
@@ -641,6 +644,7 @@ const ClientListRow = memo(function ClientListRow({
         { label: "Open client folder", action: () => void handleOpenFolder(client.path) },
         { label: "Copy client name", action: () => copyFromContextMenu(client.name, "Client name") },
         ...(isHuddleClientType(client.client_type) && client.huddle_template === "VIDEO_CALL" && client.status !== "Not a client" ? [{ label: creatingStudio ? "Creating session?" : "Create session", action: () => void handleQuickCreateSession(client), disabled: creatingStudio || clientIsCached || busy, separatorBefore: true }] : []),
+        ...(client.status !== "Not a client" ? [{ label: client.sponsored ? "Remove sponsorship" : "Mark as sponsored", action: () => void toggleClientSponsored(client), disabled: clientIsCached || busy || Boolean(publishingClientPath) }] : []),
         { label: "Refresh project", action: () => void refreshClients(projectRoot, true, true, true) },
         ...(advancedMode && client.status !== "Not a client" ? [
           ...(published ? [{ label: "Unpublish and return to pending", action: () => void handleUnpublish(client), separatorBefore: true, disabled: Boolean(busy || publishingClientPath) }] : []),
@@ -701,7 +705,7 @@ const ClientListRow = memo(function ClientListRow({
           <span className="client-expand-icon" aria-hidden="true">
             {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </span>
-          <ClientLabel name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season}/>
+          <ClientLabel name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.sponsored}/>
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
@@ -1149,6 +1153,7 @@ export default function App() {
   const [manualPublishedPaths, setManualPublishedPaths] = useState<Record<string, boolean>>({});
   const [suppressedStatusPaths, setSuppressedStatusPaths] = useState<Record<string, boolean>>({});
   const [newClientName, setNewClientName] = useState("");
+  const [newClientSponsored, setNewClientSponsored] = useState<boolean | null>(null);
   const [showNewClientForm, setShowNewClientForm] = useState(false);
   const [newClientType, setNewClientType] = useState<string>("exhibitor");
   const [creatingClient, setCreatingClient] = useState(false);
@@ -2012,6 +2017,7 @@ export default function App() {
   useEffect(() => {
     setShowNewClientForm(false);
     setNewClientName("");
+    setNewClientSponsored(null);
     setNewClientType(defaultProjectClientType);
     setHuddleTemplate("VIDEO_CALL");
   }, [projectRoot, defaultProjectClientType]);
@@ -2336,6 +2342,7 @@ export default function App() {
         status: client.status,
         published,
         publishedDividerBefore,
+        sponsored: client.sponsored,
       };
     });
     try {
@@ -2728,7 +2735,7 @@ export default function App() {
   };
 
   const handleAddClient = async () => {
-    if (creatingClient) return;
+    if (creatingClient || (isHuddleClientType(newClientType) && newClientSponsored === null)) return;
     if (!projectRoot) {
       setError("Choose a Project Root first.");
       return;
@@ -2761,11 +2768,13 @@ export default function App() {
         projectRoot,
         clientName: normalized,
         clientType: newClientType,
+        sponsored: isHuddleClientType(newClientType) && newClientSponsored === true,
         season: needsProjectSeason ? projectSeasons.season : null,
         huddleTemplate: (selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 ? huddleTemplate : null,
         resourceMappings: workspaceLocalMappings,
       });
       setNewClientName("");
+      setNewClientSponsored(null);
       setNewClientType(defaultProjectClientType);
       setHuddleTemplate("VIDEO_CALL");
       setShowNewClientForm(false);
@@ -2858,6 +2867,17 @@ export default function App() {
       setManualPublishedPaths(next);
       showToast(next[client.path] ? "Client marked as published" : "Published override removed", "success");
     } catch (error) { setError(`Could not save published status: ${String(error)}`); }
+  };
+
+  const toggleClientSponsored = async (client: ClientInfo) => {
+    const sponsored = !client.sponsored;
+    try {
+      await invoke("set_client_sponsored", { clientPath: client.path, sponsored });
+      setClients(current => current.map(item => item.path === client.path ? { ...item, sponsored } : item));
+      showToast(sponsored ? "Client marked as sponsored" : "Sponsorship removed", "success");
+    } catch (error) {
+      showToast(`Could not save sponsorship: ${String(error)}`, "error", 7000);
+    }
   };
 
   const handleUnpublish = async (client: ClientInfo) => {
@@ -3131,7 +3151,7 @@ export default function App() {
   };
 
   const clientRowActions = useClientRowActions({
-    confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
+    confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
   });
 
   return (
@@ -3275,7 +3295,7 @@ export default function App() {
       {error && <div className="banner error">{error}</div>}
       {toast && <div className={`toast ${toast.tone}`}>{toast.message}</div>}
 
-      {ingestOpen ? <IngestWorkspace projectRoot={projectRoot} projectTitle={formatProjectName(projectRoot.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={setIngestOperationBusy} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} /> : <div className="app-content">
+      {ingestOpen ? <IngestWorkspace projectRoot={projectRoot} projectTitle={formatProjectName(projectRoot.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={setIngestOperationBusy} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} /> : <div className="app-content">
         <section className="panel">
           <div className="panel-project-root">
             <div className="project-switcher">
@@ -3496,7 +3516,7 @@ export default function App() {
                   aria-expanded={showNewClientForm}
                   aria-label="New client"
                   title="New client"
-                  onClick={() => setShowNewClientForm((current) => !current)}
+                  onClick={() => { setShowNewClientForm((current) => !current); setNewClientSponsored(null); }}
                 >
                   <Plus size={16} aria-hidden="true" />
                 </button>
@@ -3540,11 +3560,12 @@ export default function App() {
                 {currentWorkspaceProject && !projectProfile && <p className="client-type-config-message" role="alert">Assign this project to a profile in Workspace settings.</p>}
                 {projectProfile && !projectClientTypes.length && <p className="client-type-config-message" role="alert">This profile has no valid client types assigned.</p>}
                 </fieldset>
-                <div className={`client-extra ${needsProjectSeason ? "has-season" : ""} ${needsProjectSeason || (selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 ? "has-options" : ""}`}>
+                <div className={`client-extra ${needsProjectSeason || isHuddleClientType(newClientType) || (selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 ? "has-options" : ""} ${needsProjectSeason ? "has-season" : ""}`}>
                 {needsProjectSeason && <ProjectSeasonSelect selection={projectSeasons} />}
                 {(selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 && (
                   <InterviewTypeSelect value={huddleTemplate} onChange={setHuddleTemplate} disabled={creatingClient} />
                 )}
+                {isHuddleClientType(newClientType) && <SponsoredOption value={newClientSponsored} onChange={setNewClientSponsored} disabled={creatingClient} />}
                 </div>
                 <div className="inline-actions">
                   <button
@@ -3555,6 +3576,7 @@ export default function App() {
                     title="Cancel"
                     onClick={() => {
                       setNewClientName("");
+                      setNewClientSponsored(null);
                       setNewClientType(defaultProjectClientType);
                       setHuddleTemplate("VIDEO_CALL");
                       setShowNewClientForm(false);
@@ -3567,7 +3589,7 @@ export default function App() {
                     className="primary new-client-submit"
                     aria-label="Create client"
                     title="Create client"
-                    disabled={creatingClient || !newClientName.trim() || !workspaceConfig || workspaceDiscovery?.status !== "valid" || !currentWorkspaceProject || !projectProfile || !projectClientTypes.length || (needsProjectSeason && (projectSeasons.loading || projectSeasons.creating || !projectSeasons.season))}
+                    disabled={creatingClient || (isHuddleClientType(newClientType) && newClientSponsored === null) || !newClientName.trim() || !workspaceConfig || workspaceDiscovery?.status !== "valid" || !currentWorkspaceProject || !projectProfile || !projectClientTypes.length || (needsProjectSeason && (projectSeasons.loading || projectSeasons.creating || !projectSeasons.season))}
                   >
                     {creatingClient ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} {creatingClient ? "Creating?" : "Create client"}
                   </button>

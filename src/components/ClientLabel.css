@@ -16,3 +16,5 @@
 .ig-destination .pepper-client-label-name{font-size:12px;font-weight:500}
 
 .pepper-client-label .season-tag{margin-left:-4px;color:#aaa;background:#292929;font-weight:500;letter-spacing:.2px}
+
+.pepper-client-label .client-tag.sponsored-tag{margin-left:-4px;color:#aaa;background:#292929;border:1px solid #424242;font-weight:500;letter-spacing:.35px}

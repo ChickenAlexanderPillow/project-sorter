@@ -263,11 +263,11 @@
 .cen-task-row textarea:not([readonly]):focus{background:#252525;border-radius:3px;box-shadow:0 0 0 1px #484848}
 
 
-/* Keep note text readable while placing its attachments beside it. */
+/* Keep attachments below their owning note at every panel width. */
 .cen-task-row .cen-task-input-wrap{min-width:0}
-.cen-task-main{display:flex;flex-wrap:wrap;align-items:flex-start;gap:0 7px;min-width:0}
+.cen-task-main{display:flex;flex-direction:column;align-items:stretch;gap:0;min-width:0}
 .cen-task-main>textarea{flex:0 1 auto;min-width:min(40px,100%);max-width:100%;min-height:25px;max-height:72px;padding:4px 2px;line-height:17px}
-.cen-task-main>.cen-ref-list{flex:0 1 auto;justify-content:flex-start;align-self:flex-start;min-width:0;width:auto;max-width:100%;padding:0;gap:4px}
+.cen-task-main>.cen-ref-list{flex:0 0 auto;justify-content:flex-start;align-self:flex-start;min-width:0;width:auto;max-width:100%;padding:0;gap:4px}
 .cen-task-input-wrap>.cen-note-markers{width:100%;min-width:0}
 /* Markers read as indented rows within their parent task. */
 .cen-marker-text::placeholder{color:#707070}
@@ -348,7 +348,7 @@
   .cen-panel .cen-task-row>.cen-task-remove{grid-column:5;grid-row:2}
   .cen-panel .cen-task-row.completed>.cen-task-remove{grid-column:4}
   .cen-task-row .cen-task-main>textarea{width:100%!important;height:auto!important;max-height:none;overflow:hidden;overflow-wrap:break-word}
-  .cen-task-main>.cen-ref-list{flex-basis:100%}
+  .cen-task-main>.cen-ref-list{flex-basis:auto}
   .cen-marker-row{grid-template-columns:minmax(0,1fr) 23px;grid-template-rows:auto auto;align-items:start;align-content:start;row-gap:0}
   .cen-marker-row>.cen-note-marker{grid-column:1;grid-row:1;white-space:nowrap}
   .cen-marker-row>.cen-marker-remove{grid-column:2;grid-row:1}
@@ -462,3 +462,6 @@
  .cen-panel .cen-task-row>.cen-task-remove{position:absolute;top:1px;right:1px;grid-column:auto;grid-row:auto}
  .cen-task-row .cen-task-main>textarea{width:100%!important;height:auto!important;max-height:none;padding-right:46px;overflow:hidden}
 }
+
+/* Empty attached timestamps need only their time and remove action. */
+.cen-marker-row>.cen-marker-remove{grid-column:-2 / -1;grid-row:1}
