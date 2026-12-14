@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowUpRight, ChartNoAxesGantt, Files, CircleAlert, FileVideo, FolderOpen, Headphones, Image, LoaderCircle, Package, RefreshCw, Search, SquarePen, X } from 'lucide-react';
+import { ArrowUpRight, ChartNoAxesGantt, Files, CircleAlert, FileVideo, FolderOpen, Headphones, Image, LoaderCircle, Package, RefreshCw, Search, SquarePen, X, PanelsTopLeft } from 'lucide-react';
 import { selectFilePaths } from './fileSelection';
 import { startNativeFileDrag } from './nativeFileDrag';
 import { mediaRoleIcon } from './MediaTypes';
@@ -16,6 +16,8 @@ import { ClientEditNotes, type ClientNotePreview, type ClientNoteMarker } from '
 import { clientRecordingFiles, clientOverlapGroups, clientAssetCategory, clientFileTooltip, type ClientAsset as Asset, type ClientRecordingAsset } from './clientFileGroups';
 import { RecordingTimeline, RecordingPill, type RecordingPlacement } from './RecordingTimeline';
 import type { RecordingMetadata } from './recordingGroups';
+import { gangPreviewFiles } from './gangPreview';
+import { GangVideoPreview } from './GangVideoPreview';
 type Folder={label:string;path:string;available:boolean};
 type Listing={files:Asset[];folders:Folder[];truncated:boolean};
 const SECTIONS=[{id:'edit',name:'Edit',Icon:SquarePen},{id:'video',name:'Video',Icon:FileVideo},{id:'audio',name:'Audio',Icon:Headphones},{id:'stills',name:'Stills',Icon:Image},{id:'stock',name:'Stock',Icon:Package},{id:'all',name:'All',Icon:Files}] as const;
@@ -28,9 +30,10 @@ const PROJECT_APPS:Record<string,string>={prproj:'Premiere Pro',aep:'After Effec
 const projectApp=(name:string)=>PROJECT_APPS[name.split('.').pop()?.toLowerCase()||'']||'Editing project';
 
 
-export function ClientFiles({projectRoot,clientPath,onContextMenu}:{projectRoot:string;clientPath:string;onContextMenu:FileContextMenu}){
+export function ClientFiles({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=false}:{projectRoot:string;clientPath:string;onContextMenu:FileContextMenu;gangPreviewEnabled?:boolean}){
   const [section,setSection]=useState<Section>('edit');
   const [overlap,setOverlap]=useState(false);
+  const [gangPreview,setGangPreview]=useState(true);
   const [intervals,setIntervals]=useState<{key:string;data:Record<string,RecordingMetadata|null>}|null>(null);
   const [intervalsLoading,setIntervalsLoading]=useState(false);
   const [listing,setListing]=useState<Listing|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
@@ -98,16 +101,19 @@ export function ClientFiles({projectRoot,clientPath,onContextMenu}:{projectRoot:
   const intervalKey=`${clientPath}\0${revision}`;
   useEffect(()=>{
     let active=true;
-    if(section!=='all'||displaySection!=='all'||!overlap||loading||!listing||intervals?.key===intervalKey){setIntervalsLoading(false);return;}
+    const needed=section==='all'&&displaySection==='all'&&overlap||gangPreviewEnabled&&section==='video'&&displaySection==='video';
+    if(!needed||loading||!listing||intervals?.key===intervalKey){setIntervalsLoading(false);return;}
     setIntervalsLoading(true);
     void invoke<{path:string;recording_metadata:RecordingMetadata|null}[]>('client_files_recordings',{projectRoot,clientPath})
       .then(rows=>{if(active)setIntervals({key:intervalKey,data:Object.fromEntries(rows.map(row=>[row.path,row.recording_metadata]))});})
       .catch(error=>{if(active)setError(String(error));}).finally(()=>{if(active)setIntervalsLoading(false);});
     return()=>{active=false;};
-  },[projectRoot,clientPath,section,displaySection,overlap,loading,listing,intervalKey,intervals?.key]);
+  },[projectRoot,clientPath,section,displaySection,overlap,gangPreviewEnabled,loading,listing,intervalKey,intervals?.key]);
   const category=SECTIONS.find(item=>item.id===displaySection)!;
   const visible=clientRecordingFiles(listing?.files||[],intervals?.key===intervalKey?intervals.data:{}).filter(file=>`${file.name} ${file.relative_path} ${file.variant} ${file.kind==='project'?projectApp(file.name):''}`.toLowerCase().includes(query.toLowerCase()));
   const selected=visible.find(file=>file.path===selectedPath)||visible[0]||null;
+  const gangFiles=gangPreviewEnabled&&displaySection==='video'&&intervals?.key===intervalKey
+    ?gangPreviewFiles(listing?.files||[],selected?.path||null,intervals.data):[];
   const variantOrder=displaySection==='all'?['Projects','Video','Audio','Stills','Other']:displaySection==='video'?['Raw','Proxy']:displaySection==='audio'?['Clean','Raw','Music']:displaySection==='stills'?['Stills','Graphics']:displaySection==='stock'?['Stock']:['Premiere Pro','After Effects','Audition','Blender','DaVinci Resolve','Editing project'];
   const showIntervals=displaySection==='all'&&overlap&&intervals?.key===intervalKey;
   const groups=showIntervals?clientOverlapGroups(visible):variantOrder.map(variant=>({variant,timeline:false,files:visible.filter(file=>(displaySection==='all'?clientAssetCategory(file):displaySection==='edit'?projectApp(file.name):file.variant)===variant)})).filter(group=>group.files.length>0);
@@ -198,9 +204,9 @@ export function ClientFiles({projectRoot,clientPath,onContextMenu}:{projectRoot:
         {loading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Loading project?</div>:selected.name.toLowerCase().endsWith('.prproj')?<PremiereProjectHealth key={`${clientPath}/${selected.path}/${selected.modified_ms}/${revision}`} projectRoot={projectRoot} clientPath={clientPath} projectPath={selected.path}/>:<div className="cf-health-unsupported"><h3>Project health</h3><p>Media checks are available for Premiere Pro projects.</p></div>}
       </aside>}
       {selected&&displaySection!=='edit'&&selected.kind!=='project'&&<aside className="cf-preview">
-        <header className="cf-preview-heading"><strong title={selected.relative_path}>{selected.name}</strong></header>
-        <div className="cf-preview-content">{selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
-        <footer className="cf-file-meta"><span>{bytes(selected.size)}</span>{selected.modified_ms!==null&&<time dateTime={new Date(selected.modified_ms).toISOString()} title={new Date(selected.modified_ms).toLocaleString()}>{new Date(selected.modified_ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</time>}</footer>
+        <header className="cf-preview-heading"><strong title={selected.relative_path}>{gangFiles.length>1&&gangPreview?`${gangFiles.length} videos · Together`:selected.name}</strong>{gangPreviewEnabled&&displaySection==='video'&&selected.variant==='Raw'&&intervalsLoading&&<LoaderCircle size={13} className="cf-spin" aria-label="Checking matching video durations"/>}{gangFiles.length>1&&<button type="button" className="cf-gang-toggle" aria-pressed={gangPreview} aria-label={gangPreview?'Preview separately':'Preview together'} title={gangPreview?'Preview separately':'Preview together'} onClick={()=>setGangPreview(value=>!value)}><PanelsTopLeft size={14}/></button>}</header>
+        <div className="cf-preview-content">{gangFiles.length>1&&gangPreview?<GangVideoPreview key={`${revision}:${gangFiles.map(file=>file.path).join('\0')}`} files={gangFiles}/>:selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
+        <footer className="cf-file-meta"><span>{bytes(gangFiles.length>1&&gangPreview?gangFiles.reduce((total,file)=>total+file.size,0):selected.size)}</span>{!(gangFiles.length>1&&gangPreview)&&selected.modified_ms!==null&&<time dateTime={new Date(selected.modified_ms).toISOString()} title={new Date(selected.modified_ms).toLocaleString()}>{new Date(selected.modified_ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</time>}</footer>
       </aside>}
     </div>}
     </div>

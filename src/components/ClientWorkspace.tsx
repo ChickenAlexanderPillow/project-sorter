@@ -10,9 +10,10 @@ import { StudioPanel } from './StudioPanel';
 import { TakeHomePackage } from './TakeHomePackage';
 import { ClientClips } from './ClientClips';
 import { useClientClips, type ClientClip } from './useClientClips';
+import { isVideoCallHuddle } from './gangPreview';
 
 export function ClientWorkspace({projectRoot,clientPath,reviewDefault,hasApprovals,finalPath,mainPublished=false,publishDisabled=false,clipPublishStates,onPublishClip,clientType,huddleTemplate,studioRequest=0,advancedMode=false,children,onContextMenu}:{projectRoot:string;clientPath:string;reviewDefault:boolean;hasApprovals:boolean;finalPath?:string|null;mainPublished?:boolean;publishDisabled?:boolean;clipPublishStates:Record<string,"Queued"|"Publishing">;onPublishClip:(clip:ClientClip)=>Promise<void>;clientType?:string|null;huddleTemplate?:string|null;studioRequest?:number;advancedMode?:boolean;children:ReactNode;onContextMenu:FileContextMenu}){
-  const showStudio=clientType?.toUpperCase()==='HUDDLE'&&huddleTemplate==='VIDEO_CALL';
+  const showStudio=isVideoCallHuddle(clientType,huddleTemplate);
   const [tab,setTab]=useState<'review'|'files'|'studio'|'drive'>(()=>showStudio&&studioRequest?'studio':reviewDefault?'review':'files');
   const previousDefault=useRef(reviewDefault);
   const [error,setError]=useState('');const id=useId();
@@ -31,7 +32,7 @@ export function ClientWorkspace({projectRoot,clientPath,reviewDefault,hasApprova
       {advancedMode&&<button type="button" id={`${id}-drive`} role="tab" aria-selected={tab==='drive'} aria-controls={`${id}-drive-panel`} onClick={()=>setTab('drive')}><HardDrive size={15}/>Drive</button>}
     </nav>
     <div className="cw-panels">
-      <RetainedView active={tab==='files'} id={`${id}-files-panel`} labelledBy={`${id}-files`}><ClientFiles key={`${clientPath}/${clientFilesRevision}`} projectRoot={projectRoot} clientPath={clientPath} onContextMenu={onContextMenu}/></RetainedView>
+      <RetainedView active={tab==='files'} id={`${id}-files-panel`} labelledBy={`${id}-files`}><ClientFiles key={`${clientPath}/${clientFilesRevision}`} projectRoot={projectRoot} clientPath={clientPath} gangPreviewEnabled={showStudio} onContextMenu={onContextMenu}/></RetainedView>
       <RetainedView active={tab==='review'} id={`${id}-review-panel`} labelledBy={`${id}-review`}>
         <nav className="cw-tabs cw-review-tabs" role="tablist" aria-label="Review views">
           <button type="button" id={`${id}-review-main`} role="tab" aria-selected={reviewTab==='main'} aria-controls={`${id}-review-main-panel`} onClick={()=>setReviewTab('main')}><Video size={14}/>Main video</button>

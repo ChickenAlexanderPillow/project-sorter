@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import {clientRecordingFiles,clientOverlapGroups,clientAssetCategory,type ClientAsset} from '../src/components/clientFileGroups.ts';
 const file=(path:string,kind='video'):ClientAsset=>({name:path.split('/').at(-1)!,path,relative_path:path,kind,variant:'Media',size:10,modified_ms:0});
 const metadata=(start=0,duration=60)=>({start_ns:String(BigInt(Date.UTC(2026,0,1)+start*1000)*1_000_000n),duration_ns:String(BigInt(duration)*1_000_000_000n),start_source:'format.creation_time',duration_source:'stream.duration',warning:null,probe_error:null});
+
+test('recording metadata matches Windows path separators and case without changing asset paths',()=>{
+ const path='Z:\\Client\\01_MEDIA/020_VIDEO_RAW\\Take.mp4';
+ const evidence=metadata();
+ const rows=clientRecordingFiles([file(path)],{'z:/client/01_media/020_video_raw/take.mp4':evidence});
+ assert.equal(rows[0].recording_metadata,evidence);
+ assert.equal(rows[0].path,path);
+});
 test('All retains projects, media, stills and supporting files in either view',()=>{
  const files=[file('edit/main.prproj','project'),file('raw/a.mp4'),file('audio/mic.wav','audio'),file('stills/a.png','image'),file('misc/notes.txt','other')];
  const before=JSON.stringify(files);const rows=clientRecordingFiles(files,{'raw/a.mp4':metadata(),'audio/mic.wav':metadata(30)});
