@@ -90,3 +90,28 @@
 .ig-sources-icon>svg:first-child{position:absolute;left:0;top:0}
 .ig-sources-icon>svg:last-child{position:absolute;right:-1px;bottom:-1px;background:#202020;box-shadow:-2px -2px 0 #202020}
 .ig-browser-device-notice{display:flex;align-items:center;gap:8px;padding:0 24px 12px;color:#aaa;font-size:11px;flex-wrap:wrap}
+/* Shared controls for the source picker and the import inspector. */
+.ig-preview-classification h3,.ig-assign-select{font-size:11px;font-weight:500;color:#bcbcbc}
+.ig-preview-classification h3{margin:0 0 7px}
+.ig-assign-select{display:flex;align-items:center;gap:8px}
+.ig-assign-select select{min-width:0;max-width:210px}
+.ig-sidebar-client{padding:0 12px 14px;align-items:stretch;flex-direction:column}
+.ig-sidebar-client select{max-width:100%;width:100%}
+.ig-workspace .ig-review-edit{font-size:10px}
+.ig-review-edit:hover{background:#414141;color:white}
+.ig-group-file .ig-row-type{color:#aaa}
+.ig-group-file svg[aria-label="Copied"]{color:#9bc7aa}
+.ig-workspace .ig-preview-rail:not(.collapsed){overflow-y:auto;scrollbar-width:thin;max-height:max(300px,calc(100vh - 310px))}
+.ig-workspace .ig-preview-toolbar{position:sticky;top:0;z-index:3;background:#232323}
+.ig-workspace .ig-preview-rail .ig-preview-media{height:clamp(145px,calc(100vh - 554px),310px)}
+.ig-workspace .ig-preview-rail .ig-inspector-empty{min-height:120px}
+.ig-workspace .ig-source-preview-meta{padding:8px 12px}
+.ig-workspace .ig-step-heading{margin-bottom:14px}
+.ig-workspace .ig-sidebar-client{flex-direction:row;align-items:center;white-space:nowrap}
+.ig-workspace .ig-review-edit:hover{text-decoration:underline}
+.ig-group-preview .ig-source-preview-meta .ig-icon-button{margin-left:auto}
+.ig-client-batch{display:flex;align-items:center}
+.ig-client-batch>.ig-client-drop-heading{flex:1;min-width:0}
+.ig-client-batch>input{margin:0 0 0 10px;cursor:pointer}
+.ig-client-batch+.ig-group-media-section{border-top:1px solid #363636}
+.ig-unassigned>.ig-group-section-title>input{margin:0;cursor:pointer}

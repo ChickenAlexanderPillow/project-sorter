@@ -1,3 +1,4 @@
+import { usePlayerSpace } from "./usePlayerSpace";
 import { NeutralVideoSkin, Video, VideoPlayer, usePlayer } from "@videojs/react/video";
 import "@videojs/react/video/neutral-skin.css";
 import { useEffect, useLayoutEffect, useRef, type MouseEvent } from "react";
@@ -53,10 +54,11 @@ export function InlineVideoPlayer(props: InlineVideoPlayerProps) {
   return <MediaTransition source={props.src} onError={props.onError} render={(src,onReady,onError)=><VideoSurface {...props} src={src} onReady={onReady} onError={onError}/>}/>;
 }
 
-function VideoSurface({ src, poster, posterPath, className, onContextMenu, onError, onReady, compact = false, seekTo, onPlaybackTimeChange, timelineMarkers=[], onAddTimestamp, expanded=false, onToggleExpanded, markerFocusRequest }: InlineVideoPlayerProps) {
+function VideoSurface({ src, poster, posterPath, className, onContextMenu, onError, onReady, compact = false, seekTo, onPlaybackTimeChange, timelineMarkers=[], onAddTimestamp, expanded=false, onToggleExpanded, onScrub, markerFocusRequest }: InlineVideoPlayerProps) {
   const owner=useRef(Symbol('selected video'));
   const media=useRef<HTMLVideoElement>(null);
   const skin=useRef<HTMLDivElement>(null);
+  usePlayerSpace(skin);
   useTimeReadoutScrub(skin);
   const playbackCallback=useRef(onPlaybackTimeChange);
   playbackCallback.current=onPlaybackTimeChange;
@@ -102,7 +104,7 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
           {!compact && <PlaybackSpeedButton />}
         </NeutralVideoSkin>
 
-        <TimelineNotes expanded={expanded} onToggleExpanded={onToggleExpanded} markerFocusRequest={markerFocusRequest} root={skin} timelineMarkers={timelineMarkers} onAddTimestamp={onAddTimestamp}/>
+        <TimelineNotes expanded={expanded} onToggleExpanded={onToggleExpanded} onScrub={onScrub} markerFocusRequest={markerFocusRequest} root={skin} timelineMarkers={timelineMarkers} onAddTimestamp={onAddTimestamp}/>
       </div>
     </VideoPlayer>
   );

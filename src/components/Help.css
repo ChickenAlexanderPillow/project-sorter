@@ -1,0 +1,553 @@
+﻿button.ph-link,
+.ph button,
+.ph-zoom button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 28px;
+  border: 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: transparent;
+  color: #bcbcbc;
+  font: inherit;
+  cursor: pointer;
+}
+button.ph-link {
+  margin-left: auto;
+  padding: 5px;
+}
+button.ph-link:hover,
+.ph button:hover,
+.ph-zoom button:hover {
+  background: #333;
+  color: white;
+}
+.ph,
+.ph-zoom {
+  color-scheme: dark;
+  color: #e7e7e7;
+  background: #222;
+  border: 1px solid #484848;
+  box-shadow: 0 16px 72px #0008;
+  border-radius: 9px;
+  padding: 0;
+  overflow: hidden;
+  font-size: 13px;
+  letter-spacing: 0;
+  user-select: text;
+}
+.ph {
+  width: min(1160px, 96vw);
+  height: min(900px, 94dvh);
+  max-width: none;
+  max-height: none;
+}
+.ph::backdrop,
+.ph-zoom::backdrop {
+  background: #090909b8;
+}
+.ph :focus-visible,
+.ph-zoom :focus-visible,
+button.ph-link:focus-visible {
+  outline: 2px solid #92ccb9 !important;
+  outline-offset: -2px;
+}
+.ph .ph-scroll:focus {
+  outline: none !important;
+}
+.ph > header,
+.ph footer,
+.ph figcaption,
+.ph-zoom figcaption,
+.ph nav label,
+.ph aside {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ph > header {
+  height: 54px;
+  padding: 0 14px 0 21px;
+  border-bottom: 1px solid #393939;
+  background: #202020;
+  font-size: 15px;
+}
+.ph > header strong {
+  margin-right: auto;
+}
+.ph-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  height: calc(100% - 54px);
+}
+.ph nav,
+.ph-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #555 transparent;
+  scrollbar-width: thin;
+}
+.ph nav {
+  padding: 16px 12px 24px;
+  background: #1c1c1c;
+  border-right: 1px solid #393939;
+}
+.ph nav label {
+  background: #262626;
+  border: 1px solid #484848;
+  border-radius: 5px;
+  padding: 0 10px;
+  color: #aaa;
+}
+.ph nav label:focus-within {
+  border-color: #aaa;
+}
+.ph nav input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  background: none;
+  border: none;
+  color: white;
+  font: inherit;
+  padding: 0;
+  outline: 0 !important;
+}
+.ph nav h2 {
+  margin: 22px 10px 6px;
+  color: #999;
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.ph nav button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 12px;
+  padding: 9px 10px;
+  gap: 10px;
+}
+.ph nav [aria-current] {
+  color: #fff;
+  background: #363636;
+}
+.ph nav [aria-current] svg,
+.ph > header > svg {
+  color: #9bd4c1;
+}
+.ph-scroll {
+  padding: 30px clamp(20px, 4vw, 60px);
+}
+.ph article,
+.ph footer {
+  max-width: 780px;
+  margin: auto;
+}
+.ph article {
+  font-size: 14px;
+  line-height: 1.65;
+  color: #cacaca;
+}
+.ph article strong,
+.ph h1,
+.ph h3 {
+  color: #f1f1f1;
+  font-weight: 650;
+}
+.ph h1 {
+  font-size: 26px;
+  letter-spacing: -0.65px;
+  line-height: 1.3;
+  margin: 0 0 10px;
+}
+.ph h3 {
+  font-size: 17px;
+  margin: 28px 0 8px;
+}
+.ph p {
+  margin: 8px 0 14px;
+}
+.ph ol,
+.ph ul {
+  padding: 0 0 0 22px;
+  margin: 16px 0;
+}
+.ph li {
+  margin: 8px 0;
+  padding-left: 5px;
+}
+.ph li::marker {
+  font-weight: 700;
+  color: #a6ddca;
+}
+.ph aside {
+  align-items: flex-start;
+  padding: 12px 15px;
+  border-radius: 5px;
+  background: #2e3033;
+  font-size: 13px;
+  margin: 16px 0;
+}
+.ph aside svg {
+  flex: none;
+  margin-top: 2px;
+}
+.ph aside.done {
+  background: #24342e;
+}
+.ph aside.done svg {
+  color: #98d8b7;
+}
+.ph aside.warning {
+  background: #383127;
+}
+.ph aside.warning svg {
+  color: #eec487;
+}
+.ph footer {
+  border-top: 1px solid #414141;
+  padding: 14px 0;
+  margin-top: 26px;
+}
+.ph footer button:has(.lucide-arrow-right) {
+  margin-left: auto;
+}
+.ph figure,
+.ph-zoom figure {
+  margin: 20px auto;
+  width: fit-content;
+  max-width: 100%;
+}
+.ph button.ph-picture,
+.ph-zoom button.ph-picture {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  cursor: zoom-in;
+  padding: 0;
+  border: 1px solid #484848;
+  border-radius: 6px;
+  max-width: 100%;
+  margin: auto;
+}
+.ph-picture img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 52vh;
+}
+.ph-picture span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 800;
+  color: #10221c;
+  background: #a5ebd3;
+  box-shadow:
+    0 0 0 2px #182520,
+    0 1px 6px #000;
+}
+.ph figcaption,
+.ph-zoom figcaption {
+  color: #aaa;
+  font-size: 12px;
+  margin-top: 6px;
+  line-height: 1.4;
+}
+.ph figcaption button:first-of-type,
+.ph-zoom figcaption button {
+  margin-left: auto;
+}
+.ph figcaption button,
+.ph-zoom figcaption button {
+  white-space: nowrap;
+}
+.ph-zoom {
+  max-width: 98vw;
+  max-height: 98dvh;
+  overflow: auto;
+}
+.ph-zoom figure {
+  margin: 0;
+  padding: 12px;
+}
+.ph-zoom button.ph-picture {
+  cursor: zoom-out;
+}
+.ph-zoom .ph-picture img {
+  max-height: calc(96dvh - 72px);
+  max-width: calc(97vw - 28px);
+  width: auto;
+}
+.ph-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 8px;
+  margin-top: 20px;
+}
+.ph-flow button {
+  border: 1px solid #424242;
+  justify-content: flex-start;
+  font-size: 13px;
+  padding: 10px;
+}
+.ph-flow button svg:last-child {
+  margin-left: auto;
+}
+.ph details {
+  border-top: 1px solid #404040;
+  padding: 12px 0;
+}
+.ph summary {
+  cursor: pointer;
+  color: #eee;
+  font-weight: 600;
+}
+.ph details p {
+  padding-left: 18px;
+}
+.ph-pointer {
+  position: absolute;
+  fill: white;
+  color: #151515;
+  animation: ph-drag 2.6s ease-in-out forwards;
+  filter: drop-shadow(0 1px 3px black);
+}
+@keyframes ph-drag {
+  0%,
+  22% {
+    left: 15%;
+    top: 29%;
+  }
+  25% {
+    transform: scale(0.8);
+  }
+  75%,
+  100% {
+    left: 58%;
+    top: 36%;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ph-pointer {
+    animation-duration: 0.01s;
+  }
+  .ph figcaption button:not(:last-child) {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .ph-body {
+    grid-template-columns: 185px minmax(0, 1fr);
+  }
+  .ph nav {
+    padding: 10px 6px;
+  }
+  .ph-scroll {
+    padding: 18px 14px;
+  }
+  .ph nav button {
+    font-size: 11px;
+    gap: 6px;
+  }
+  .ph figcaption {
+    flex-wrap: wrap;
+  }
+  .ph-picture span {
+    width: 16px;
+    height: 16px;
+    font-size: 10px;
+  }
+}
+@media print {
+  body:has(.ph) {
+    overflow: visible;
+    background: white;
+  }
+  body:has(.ph) > :not(.ph),
+  .ph > header,
+  .ph nav,
+  .ph footer,
+  .ph-flow,
+  .ph figcaption button,
+  .ph-zoom {
+    display: none !important;
+  }
+  dialog.ph[open],
+  .ph-body,
+  .ph-scroll,
+  .ph article[hidden] {
+    display: block;
+    position: static;
+    overflow: visible;
+    width: auto;
+    height: auto;
+    max-height: none;
+    padding: 0;
+    margin: 0;
+    border: none;
+    box-shadow: none;
+    background: white;
+  }
+  .ph::backdrop {
+    background: none;
+  }
+  .ph article {
+    break-before: page;
+    font-size: 11pt;
+  }
+  .ph article:first-child {
+    break-before: auto;
+  }
+  .ph article,
+  .ph article strong,
+  .ph h1,
+  .ph h3,
+  .ph summary,
+  .ph figcaption {
+    color: black;
+  }
+  .ph figure,
+  .ph aside,
+  .ph li,
+  .ph details {
+    break-inside: avoid;
+  }
+  .ph aside {
+    background: white !important;
+    border: 1px solid #999;
+  }
+  .ph-picture img {
+    max-height: 90mm;
+  }
+  .ph-picture span {
+    print-color-adjust: exact;
+  }
+  .ph details::details-content {
+    content-visibility: visible;
+  }
+}
+@page {
+  size: A4;
+  margin: 16mm 15mm;
+  @top-left {
+    content: "PEPPER    /    USER GUIDE";
+    font: 700 8pt "Manrope";
+    color: #555;
+    letter-spacing: 1px;
+  }
+  @bottom-right {
+    content: counter(page) "   /   " counter(pages);
+    font: 9pt "Manrope";
+    color: #666;
+  }
+}
+@media print {
+  html:has(.ph),
+  body:has(.ph),
+  dialog.ph[open] {
+    background: white !important;
+    color-scheme: light;
+  }
+  html:has(.ph),
+  body:has(.ph) {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .ph article {
+    font-size: 10pt;
+    line-height: 1.4;
+  }
+  .ph figure {
+    margin: 9px auto;
+  }
+  .ph article h3 {
+    margin: 14px 0 6px;
+    break-after: avoid;
+  }
+  .ph article p,
+  .ph article li,
+  .ph article ol,
+  .ph article aside {
+    margin-top: 6px;
+    margin-bottom: 6px;
+  }
+  .ph article aside {
+    font-size: 9pt;
+    padding: 8px;
+  }
+  .ph article details {
+    padding: 8px 0;
+  }
+  .ph article .ph-picture img {
+    max-height: 74mm;
+  }
+  .ph article[data-topic="organise"] figure:nth-of-type(2),
+  .ph article[data-topic="thumbnail"] h3:not(:first-of-type) {
+    break-before: page;
+  }
+  .ph article[data-topic="thumbnail"] .ph-picture img {
+    max-height: 68mm;
+  }
+  .ph article[data-topic="thumbnail"] h3:nth-of-type(2) + figure img {
+    max-height: 104mm;
+  }
+  .ph article[data-topic="overview"] .ph-picture img,
+  .ph article[data-topic="review"] .ph-picture img {
+    max-height: 113mm;
+  }
+  .ph li::marker {
+    color: #285748;
+  }
+}
+@media print {
+  .ph article[data-topic="import"] .ph-picture img {
+    max-height: 62mm;
+  }
+  .ph article[data-topic="organise"] figure:first-of-type img {
+    max-height: 120mm;
+  }
+}
+.cw-review-tabs > button.ph-link {
+  margin-left: auto;
+}
+.ph .ph-map .ph-picture img {
+  max-height: none;
+  width: 100%;
+}
+.ph .ph-map {
+  width: 100%;
+}
+.ph article[data-topic="frameio"] figure:not(:last-of-type) {
+  max-width: 400px;
+}
+.ph article[data-topic="frameio"] figure:not(:last-of-type) img {
+  width: 100%;
+}
+@media print {
+  .ph article[data-topic="overview"] .ph-map img {
+    max-height: 84mm;
+    width: auto;
+  }
+  .ph article[data-topic="frameio"] figure:not(:last-of-type) {
+    max-width: 86mm;
+  }
+  .ph article[data-topic="frameio"] figure:last-of-type img {
+    max-height: 66mm;
+  }
+  .ph article[data-topic="frameio"] h3:nth-of-type(2) {
+    break-before: page;
+  }
+  .ph article[data-topic="production"] .ph-picture img {
+    max-height: 121mm;
+  }
+}

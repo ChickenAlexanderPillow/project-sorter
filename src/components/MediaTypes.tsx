@@ -23,7 +23,7 @@ export function mediaRoleIcon(path:string, role:string) {
   return SquarePen;
 }
 
-export type SourceMedia = {path:string; name:string; kind:string; size:number; role:string; created?:string|null; modified?:string|null; source_root?:string; source_label?:string; device_root?:string|null; removable?:boolean; remote?:boolean; source_machine?:string; in_session?:boolean; unknown_queue?:boolean};
+export type SourceMedia = {assignment?:{names:string[];paths:string[]};path:string; name:string; kind:string; size:number; role:string; created?:string|null; modified?:string|null; source_root?:string; source_label?:string; device_root?:string|null; removable?:boolean; remote?:boolean; source_machine?:string; in_session?:boolean; unknown_queue?:boolean};
 export function mediaKind(path:string) {
   const ext = path.split('.').pop()?.toLowerCase();
   if (ext && ['mp4','mov','mxf','mkv','avi','webm','m4v','r3d','mpg','mpeg'].includes(ext)) return 'video';

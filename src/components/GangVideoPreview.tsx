@@ -1,3 +1,4 @@
+import { usePlayerSpace } from "./usePlayerSpace";
 import { useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { LoaderCircle, Pause, Play, Volume2, VolumeX } from 'lucide-react';
@@ -87,6 +88,14 @@ export function GangVideoPreview({files}:{files:ClientAsset[]}) {
     return()=>{observer.disconnect();document.removeEventListener('visibilitychange',visibility);cancelAnimationFrame(frame);mountedVideos.forEach(video=>video?.pause());};
   },[prepared,duration]);
 
+  const toggleAll = () => {
+    if(!ready)return;
+    if(wanted.current){stop();return;}
+    setError('');
+    if(clock>=duration-.05)seek(0);
+    wanted.current=true;setWaiting(true);void resume();
+  };
+  usePlayerSpace(root,toggleAll);
   return <div ref={root} className="gang-preview" aria-label="Synchronized raw video preview">
     {!prepared&&!error&&<div className="gang-status" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>}
     {prepared&&<div className="gang-grid">{files.map((file,index)=><figure key={file.path}>
@@ -103,12 +112,7 @@ export function GangVideoPreview({files}:{files:ClientAsset[]}) {
     </figure>)}</div>}
     {error&&<div className="gang-error" role="alert">{error}</div>}
     {prepared&&<div className="gang-controls" role="group" aria-label="Shared video controls">
-      <button type="button" aria-label={playing||waiting?'Pause all videos':'Play all videos'} disabled={!ready} onClick={()=>{
-        if(wanted.current){stop();return;}
-        setError('');
-        if(clock>=duration-.05)seek(0);
-        wanted.current=true;setWaiting(true);void resume();
-      }}>{waiting?<LoaderCircle size={17} className="cf-spin"/>:playing?<Pause size={17}/>:<Play size={17}/>}</button>
+      <button type="button" aria-label={playing||waiting?'Pause all videos':'Play all videos'} disabled={!ready} onClick={toggleAll}>{waiting?<LoaderCircle size={17} className="cf-spin"/>:playing?<Pause size={17}/>:<Play size={17}/>}</button>
       <input type="range" aria-label="Seek all videos" min={0} max={duration||1} step={.01} value={Math.min(clock,duration)} disabled={!ready} onChange={event=>seek(Number(event.target.value))}/>
       <span className="gang-time">{time(clock)} / {time(duration)}</span>
       <button type="button" aria-label={`Playback speed ${rate}x`} title="Change playback speed" onClick={()=>{

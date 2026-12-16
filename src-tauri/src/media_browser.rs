@@ -423,7 +423,9 @@ mod tests {
         let client=temp.path().join(&name).to_string_lossy().into_owned();
         assert_eq!(valid_client_paths(vec![client.clone()]),vec![client.clone()]);
         fs::write(Path::new(&client).join("keep.txt"),b"existing material").unwrap();
-        assert!(crate::create_client_sync(root,name,"SOCIAL".into(),None,None).is_err());
+        crate::create_client_sync(root,name,"SOCIAL".into(),None,None).unwrap();
+        let next=temp.path().join("Bright_Start_02_SOCIAL").to_string_lossy().into_owned();
+        assert_eq!(valid_client_paths(vec![next.clone()]),vec![next]);
         assert_eq!(fs::read(Path::new(&client).join("keep.txt")).unwrap(),b"existing material");
     }
 

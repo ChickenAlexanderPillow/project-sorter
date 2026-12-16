@@ -166,6 +166,23 @@ pub(super) fn read(root: &Path) -> Result<Option<IngestProgress>, String> {
             }
         }
     }
+    // Older collectors can leave the final copying snapshot behind after
+    // releasing their lease. Never present that retained history as live work.
+    if !root.join("_INGEST/state/writer.lock").exists()
+        && !root.join("_INGEST/state/collector.lock").exists()
+    {
+        if let Some(next) = progress.as_mut() {
+            if ["collecting", "inventorying", "metadata", "verifying", "filing"].contains(&next.phase.as_str()) {
+                let completed = events.iter().any(|event| {
+                    event.get("action").and_then(|v| v.as_str()) == Some("source_complete")
+                        && event.get("source").and_then(|v| v.as_str()) == Some(next.source.as_str())
+                        && event.get("at").and_then(|v| v.as_str()).and_then(instant)
+                            .zip(instant(&next.updated_at)).is_some_and(|(finished, reported)| finished >= reported)
+                });
+                next.phase = if completed { "complete" } else { "paused" }.into();
+            }
+        }
+    }
     if progress.is_none() {
         if let Some(error) = primary_error {
             return Err(error);
@@ -177,6 +194,29 @@ pub(super) fn read(root: &Path) -> Result<Option<IngestProgress>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn released_legacy_import_uses_completion_evidence() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let lease = acquire_lease(root).unwrap();
+        write_progress_detail(root,"collecting","F:/clip.mp4",1,1,100,100,Vec::new()).unwrap();
+        append_journal(root,serde_json::json!({"action":"source_complete","source":"F:/clip.mp4","at":chrono::Utc::now().to_rfc3339()})).unwrap();
+        drop(lease);
+        assert_eq!(read(root).unwrap().unwrap().phase,"complete");
+    }
+    #[test]
+    fn abandoned_import_is_paused_without_claiming_completion() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let lease = acquire_named_lease(root,"collector.lock").unwrap();
+        write_progress_detail(root,"collecting","F:/clip.mp4",0,1,50,100,Vec::new()).unwrap();
+        assert_eq!(read(root).unwrap().unwrap().phase,"collecting");
+        drop(lease);
+        let progress=read(root).unwrap().unwrap();
+        assert_eq!(progress.phase,"paused");
+        assert!(progress.completed_sources.is_empty());
+        assert_eq!(progress.bytes_copied,50);
+    }
     #[test]
     fn legacy_import_uses_live_partial_bytes_and_never_a_false_batch_total() {
         let temp = tempfile::tempdir().unwrap();

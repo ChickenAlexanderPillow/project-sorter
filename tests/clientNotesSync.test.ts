@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ClientNotesSync, rebaseNotes, type NoteTask } from '../src/components/clientNotesSync.ts';
+import { markerCaption, ClientNotesSync, rebaseNotes, patchMarker, setTaskDone, type NoteTask } from '../src/components/clientNotesSync.ts';
 
 const task = (id: string, text = id): NoteTask => ({ id, text, completed: false, references: [] });
 
@@ -137,4 +137,41 @@ test('continuous typing still saves within one second', async () => {
     await sync.refresh();
     assert.equal(saves, 1);
   } finally { Date.now = realNow; }
+});
+
+const correction = (): NoteTask => ({
+  ...task('edit'), issue: 'fix',
+  references: ['', '00:00:04', '00:00:12'].map((timecode,i) => ({
+    id:String(i), timecode, name:'Interview', relative_path:'Interview.mp4', completed:false
+  }))
+});
+
+test('completing timestamps ignores the file chip and reopening one keeps the rest done', () => {
+  const partial = patchMarker(correction(),'1',{completed:true});
+  assert.equal(partial.completed,false);
+  const done = patchMarker(partial,'2',{completed:true});
+  assert.equal(done.completed,true);
+  const reopened = patchMarker(done,'1',{completed:false});
+  assert.equal(reopened.completed,false);
+  assert.equal(reopened.references[2].completed,true);
+  assert.equal(patchMarker(reopened,'1',null).completed,true);
+  assert.deepEqual(setTaskDone(reopened,true).references.map(r=>r.completed),[false,true,true]);
+  assert.deepEqual(setTaskDone(done,false).references.map(r=>r.completed),[false,false,false]);
+});
+
+test('a pending override and replacement preserve another editor?s frame drawing', () => {
+  const before=correction();
+  const local=patchMarker({...before,issue:'check'},'1',{issue:'replace',replacement:'product.mp4'});
+  const remote=patchMarker(before,'1',{drawings:[{id:'ring',at:4.15,shape:'circle',x:1,y:2,end_x:30,end_y:40}]});
+  const [result]=rebaseNotes([before],[local],[remote]);
+  assert.equal(result.issue,'check');
+  assert.equal(result.references[1].issue,'replace');
+  assert.equal(result.references[1].replacement,'product.mp4');
+  assert.equal(result.references[1].drawings?.[0].at,4.15);
+});
+
+test('a copied instruction is displayed once without losing distinct marker text',()=>{
+  assert.equal(markerCaption('Cut the pause','  CUT  the\npause '),'');
+  assert.equal(markerCaption('Cut the pause','Cut the pause after the question'),'Cut the pause after the question');
+  assert.equal(markerCaption('Title'),'');
 });

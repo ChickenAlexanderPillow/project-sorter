@@ -1,1 +1,101 @@
-.identity-editor{border:0;padding:0;margin:8px 0;min-width:0;text-align:left}.identity-editor legend{font-size:12px;color:var(--pepper-muted);margin-bottom:8px}.identity-company{padding:8px 0;border-bottom:1px solid var(--pepper-line)}.identity-line{display:flex;align-items:center;gap:6px;margin-bottom:6px}.identity-line input{min-width:60px;flex:1}.identity-person{padding-left:12px}.identity-person select{max-width:140px}.identity-editor button{display:inline-flex;align-items:center;gap:4px}.identity-dialog{width:min(720px,94vw);max-height:85vh;overflow:auto;padding:24px;background:var(--pepper-surface);border:1px solid var(--pepper-line);border-radius:12px}.identity-dialog::backdrop{background:#0009}.identity-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+fieldset.identity-editor {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  text-align: left;
+  color: #aaa;
+  font-size: 11px;
+  container-type: inline-size;
+}
+.identity-company + .identity-company, .identity-summary {
+  border-top: 1px solid #404040;
+  margin-top: 9px;
+  padding-top: 10px;
+}
+.identity-company[data-drop="before"] { box-shadow: 0 -2px #aaa; }
+.identity-company[data-drop="after"] { box-shadow: 0 2px #aaa; }
+.identity-editor .identity-line { display: flex; align-items: end; gap: 5px; }
+.identity-editor .identity-line label {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  color: #aaa;
+  font-size: 11px;
+}
+.identity-editor .identity-line input, .identity-editor .identity-person select {
+  box-sizing: border-box;
+  width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid #484848;
+  border-radius: 5px;
+  background: #222;
+  color: #eee;
+  font-size: 12px;
+}
+.identity-editor .identity-line label input { flex: none; }
+.identity-editor .identity-line input:focus, .identity-editor button:focus-visible {
+  outline: 1px solid #aaa;
+  outline-offset: 1px;
+}
+.identity-person {
+  margin: 6px 0 0 8px;
+  padding-left: 11px;
+  border-left: 1px solid #555;
+}
+.identity-company:has(.identity-grip) .identity-person { margin-left: 27px; }
+.identity-person select { margin-top: 5px; }
+.identity-editor button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 3px;
+  min-height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #aaa;
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.identity-editor button:enabled:hover { color: #eee; background: #ffffff0d; }
+.identity-editor button:disabled { color: #777; cursor: default; }
+.identity-editor .identity-line button { width: 22px; height: 32px; }
+.identity-editor button.identity-grip { cursor: grab; touch-action: none; }
+.identity-actions, .identity-summary {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.identity-actions { margin-top: 5px; }
+.identity-actions span { margin-left: auto; font-size: 10px; }
+.identity-summary strong { color: #ddd; font-weight: 500; margin-left: 5px; overflow-wrap: anywhere; }
+@media (hover: hover) {
+  .identity-line:not(:hover):not(:focus-within) .identity-quiet { opacity: 0; }
+}
+@container (max-width: 350px) {
+  .identity-person .identity-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: 3px;
+  }
+  .identity-person input:first-child { grid-column: 1; grid-row: 1; }
+  .identity-person input:nth-child(2) { grid-column: 1; grid-row: 2; }
+  .identity-person button { grid-row: 1; }
+}
+.identity-dialog{width:min(720px,94vw);max-height:85vh;overflow:auto;padding:24px;background:var(--pepper-surface);border:1px solid var(--pepper-line);border-radius:12px}.identity-dialog::backdrop{background:#0009}.identity-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.identity-dialog.company-override{width:min(390px,94vw);box-sizing:border-box}
+.company-override h3{margin:0 0 16px}
+.company-override .identity-line+.identity-line{margin-top:10px}
+.company-override small{display:block;margin-top:9px;color:#aaa;font-size:11px;overflow-wrap:anywhere}
+.company-override small strong{font-weight:500;color:#ccc}

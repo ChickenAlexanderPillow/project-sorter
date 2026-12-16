@@ -212,16 +212,18 @@ pub struct ClientRecording {
     recording_metadata: Option<crate::ingest::RecordingMetadata>,
 }
 #[tauri::command]
-pub async fn client_files_recordings(project_root: String, client_path: String) -> Result<Vec<ClientRecording>, String> {
+pub async fn client_files_recordings(project_root: String, client_path: String, raw_video_only: Option<bool>) -> Result<Vec<ClientRecording>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root=PathBuf::from(project_root);
         let client=PathBuf::from(client_path);
         if !client.canonicalize().map_err(|e|e.to_string())?.starts_with(root.canonicalize().map_err(|e|e.to_string())?) {
             return Err("This client is outside the project.".into());
         }
-        let listing=list_assets(&client,"all")?;
-        let paths:Vec<_>=listing.files.into_iter().filter(|file|matches!(file.kind.as_str(),"audio"|"video")).map(|file|PathBuf::from(file.path)).collect();
-        Ok(crate::ingest::client_recording_metadata(&root,&paths).into_iter().map(|(path,recording_metadata)|ClientRecording{path,recording_metadata}).collect())
+        let preview_only=raw_video_only.unwrap_or(false);
+        let listing=list_assets(&client,if preview_only {"video"} else {"all"})?;
+        let paths:Vec<_>=listing.files.into_iter().filter(|file|if preview_only {file.kind=="video" && file.variant=="Raw"} else {matches!(file.kind.as_str(),"audio"|"video")}).map(|file|PathBuf::from(file.path)).collect();
+        let metadata=if preview_only {crate::ingest::client_preview_metadata(&root,&paths)} else {crate::ingest::client_recording_metadata(&root,&paths)};
+        Ok(metadata.into_iter().map(|(path,recording_metadata)|ClientRecording{path,recording_metadata}).collect())
     }).await.map_err(|e|e.to_string())?
 }
 
@@ -239,6 +241,8 @@ const EDIT_NOTES_FILE: &str = ".pepper-edit-notes.json";
 
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct ClientEditNoteTask {
+    #[serde(default)]
+    issue: String,
     id: String,
     text: String,
     completed: bool,
@@ -248,6 +252,14 @@ pub struct ClientEditNoteTask {
 
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct ClientEditNoteReference {
+    #[serde(default)]
+    issue: String,
+    #[serde(default)]
+    completed: bool,
+    #[serde(default)]
+    replacement: String,
+    #[serde(default)]
+    drawings: Vec<NoteDrawing>,
     id: String,
     relative_path: String,
     name: String,
@@ -256,6 +268,19 @@ pub struct ClientEditNoteReference {
     end_timecode: String,
     #[serde(default)]
     text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+struct NoteDrawing {
+    id: String,
+    shape: String,
+    #[serde(default)]
+    points: Vec<[u16; 2]>,
+    x: f64,
+    y: f64,
+    end_x: f64,
+    end_y: f64,
+    at: f64,
 }
 
 #[cfg(not(windows))]
@@ -301,12 +326,20 @@ fn client_edit_notes(client_path: &Path) -> Result<Vec<ClientEditNoteTask>, Stri
             let data: serde_json::Value = serde_json::from_slice(&bytes)
                 .map_err(|_| "The editing notes file could not be read.".to_string())?;
             if let Some(tasks) = data.get("tasks") {
-                return serde_json::from_value(tasks.clone()).map_err(|_| "The editing notes file could not be read.".to_string());
+                let mut notes: Vec<ClientEditNoteTask> = serde_json::from_value(tasks.clone())
+                    .map_err(|_| "The editing notes file could not be read.".to_string())?;
+                // Completed notes written before individual timestamp checks were added.
+                for task in notes.iter_mut().filter(|task| task.completed) {
+                    for marker in task.references.iter_mut().filter(|r| !r.timecode.is_empty()) {
+                        marker.completed = true;
+                    }
+                }
+                return Ok(notes);
             }
             let legacy = data.get("text").and_then(|v| v.as_str()).unwrap_or("");
             Ok(legacy.lines().enumerate().filter_map(|(index, line)| {
                 let text = line.trim_start().strip_prefix("- ").or_else(|| line.trim_start().strip_prefix("* ")).unwrap_or(line).trim();
-                (!text.is_empty()).then(|| ClientEditNoteTask { id: format!("legacy-{index}-{}", { use sha2::{Digest, Sha256}; format!("{:x}", Sha256::digest(text.as_bytes())) }), text: text.to_string(), completed: false, references: Vec::new() })
+                (!text.is_empty()).then(|| ClientEditNoteTask { issue: String::new(), id: format!("legacy-{index}-{}", { use sha2::{Digest, Sha256}; format!("{:x}", Sha256::digest(text.as_bytes())) }), text: text.to_string(), completed: false, references: Vec::new() })
             }).collect())
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -428,6 +461,13 @@ fn merge_edit_notes(base: &[ClientEditNoteTask], local: &[ClientEditNoteTask], r
     let old_order: Vec<_> = base.iter().filter(|b| local.iter().any(|l| l.id == b.id)).map(|v| &v.id).collect();
     let new_order: Vec<_> = local.iter().filter(|l| base.iter().any(|b| b.id == l.id)).map(|v| &v.id).collect();
     if old_order != new_order { result.sort_by_key(|v| local.iter().position(|l| l.id == v.id).unwrap_or(usize::MAX)); }
+    // Two editors may have finished different timestamps on the same note.
+    for task in &mut result {
+        let mut markers = task.references.iter().filter(|r| !r.timecode.is_empty()).peekable();
+        if markers.peek().is_some() {
+            task.completed = markers.all(|r| r.completed);
+        }
+    }
     result
 }
 
@@ -512,8 +552,46 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[test]
+    fn completed_legacy_notes_load_without_rewriting_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(EDIT_NOTES_FILE);
+        let data = serde_json::json!({"tasks":[{
+            "id":"old","text":"Fix","completed":true,
+            "references":[{"id":"a","name":"a","timecode":"00:03","relative_path":"a.mp4"}]
+        }]}).to_string();
+        std::fs::write(&path, &data).unwrap();
+        let loaded = client_edit_notes(temp.path()).unwrap();
+        assert!(loaded[0].references[0].completed);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), data);
+    }
+
+    #[test]
+    fn corrections_survive_roundtrip_and_independent_completion() {
+        let base: ClientEditNoteTask = serde_json::from_value(serde_json::json!({
+            "id":"task","text":"Corrections","issue":"fix","completed":false,
+            "references":[
+              {"id":"a","timecode":"00:01","name":"a","relative_path":"a.mp4","issue":"replace",
+               "replacement":"b.mp4","drawings":[{"id":"s","shape":"freehand","points":[[10,20],[30,40],[50,60]],"at":1.25,"x":1,"y":1,"end_x":5,"end_y":6}]},
+              {"id":"b","timecode":"00:03","name":"a","relative_path":"a.mp4"}
+            ]
+        })).unwrap();
+        let mut local=base.clone();
+        let mut remote=base.clone();
+        local.references[0].completed=true;
+        remote.references[1].completed=true;
+        let merged=merge_edit_notes(&[base], &[local], &[remote]);
+        assert!(merged[0].completed);
+        assert_eq!(merged[0].references[0].drawings[0].at,1.25);
+        assert_eq!(merged[0].references[0].drawings[0].points[1], [30,40]);
+        assert_eq!(merged[0].references[0].replacement,"b.mp4");
+        let temp=tempfile::tempdir().unwrap();
+        save_client_edit_notes(temp.path(), &merged).unwrap();
+        assert_eq!(client_edit_notes(temp.path()).unwrap(),merged);
+    }
+
     fn note(id: &str, text: &str) -> ClientEditNoteTask {
-        ClientEditNoteTask { id: id.into(), text: text.into(), completed: false, references: vec![] }
+        ClientEditNoteTask { issue: String::new(), id: id.into(), text: text.into(), completed: false, references: vec![] }
     }
 
     #[test]
@@ -565,7 +643,7 @@ mod tests {
     #[test]
     fn notes_merge_independent_marker_edits() {
         let mut original = note("one", "Task");
-        original.references.push(ClientEditNoteReference { id: "ref".into(), relative_path: "clip.mp4".into(), name: "clip".into(), timecode: "00:10".into(), end_timecode: String::new(), text: "Marker".into() });
+        original.references.push(ClientEditNoteReference { issue: String::new(), completed: false, replacement: String::new(), drawings: vec![], id: "ref".into(), relative_path: "clip.mp4".into(), name: "clip".into(), timecode: "00:10".into(), end_timecode: String::new(), text: "Marker".into() });
         let mut local = original.clone();
         local.references[0].timecode = "00:20".into();
         let mut remote = original.clone();

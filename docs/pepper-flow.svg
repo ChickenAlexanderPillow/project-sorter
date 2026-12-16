@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="534" viewBox="0 0 960 534" role="img">
+<title>The usual Pepper workflow</title>
+<rect width="960" height="534" fill="#1c1e20"/>
+<style>text{font-family:Segoe UI,Arial,sans-serif;text-anchor:middle;fill:#f2f4f5}.small{font-size:17px;fill:#bec3c6}.label{font-size:16px;font-weight:600}.title{font-size:21px;font-weight:600}</style>
+<g transform="translate(165 84)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a5e5cf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folders" aria-hidden="true"><path d="M20 5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h2.5a1.5 1.5 0 0 1 1.2.6l.6.8a1.5 1.5 0 0 0 1.2.6z"></path><path d="M3 8.268a2 2 0 0 0-1 1.738V19a2 2 0 0 0 2 2h11a2 2 0 0 0 1.732-1"></path></svg></g>
+<text class="title" y="14">1   Open a project</text>
+<text class="small" y="41">Find or create the client</text>
+</g>
+<g transform="translate(480 84)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a5e5cf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-input" aria-hidden="true"><path d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1"></path><path d="M2 13h10"></path><path d="m9 16 3-3-3-3"></path></svg></g>
+<text class="title" y="14">2   Import media</text>
+<text class="small" y="41">Choose files and check types</text>
+</g>
+<g transform="translate(795 84)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a5e5cf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-tags" aria-hidden="true"><path d="M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z"></path><path d="M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193"></path><circle cx="10.5" cy="6.5" r=".5" fill="currentColor"></circle></svg></g>
+<text class="title" y="14">3   Assign files</text>
+<text class="small" y="41">Drag onto the client</text>
+</g>
+<g transform="translate(795 267)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a5e5cf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-list-checks" aria-hidden="true"><path d="M13 5h8"></path><path d="M13 12h8"></path><path d="M13 19h8"></path><path d="m3 17 2 2 4-4"></path><path d="m3 7 2 2 4-4"></path></svg></g>
+<text class="title" y="14">4   Organise</text>
+<text class="small" y="41">Check names and confirm</text>
+</g>
+<g transform="translate(480 267)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a5e5cf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-play" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M15.033 13.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56v-4.704a.645.645 0 0 1 .967-.56z"></path></svg></g>
+<text class="title" y="14">5   Edit &amp; export</text>
+<text class="small" y="41">Open Files, edit, export</text>
+</g>
+<g transform="translate(165 267)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a9c9f7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></svg></g>
+<text class="title" y="14">6   Review</text>
+<text class="small" y="41">Play the latest version</text>
+</g>
+<g transform="translate(165 450)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a9c9f7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-link2 lucide-link-2" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2"></path><path d="M15 7h2a5 5 0 1 1 0 10h-2"></path><line x1="8" x2="16" y1="12" y2="12"></line></svg></g>
+<text class="title" y="14">7   Send for review</text>
+<text class="small" y="41">Share the Frame.io link</text>
+</g>
+<g transform="translate(480 450)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a9c9f7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check-check" aria-hidden="true"><path d="M18 6 7 17l-5-5"></path><path d="m22 10-7.5 7.5L13 16"></path></svg></g>
+<text class="title" y="14">8   Get approval</text>
+<text class="small" y="41">Make changes if needed</text>
+</g>
+<g transform="translate(795 450)">
+<rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
+<g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#a5e5cf" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-cloud-upload" aria-hidden="true"><path d="M12 13v8"></path><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path><path d="m8 17 4-4 4 4"></path></svg></g>
+<text class="title" y="14">9   Publish final</text>
+<text class="small" y="41">Check the delivery folder</text>
+</g>
+<g transform="translate(322.5 84) rotate(0)" stroke="#a5e5cf" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M-13.5 0 H12.5 m-7 -7 7 7 -7 7"/></g>
+<g transform="translate(637.5 84) rotate(0)" stroke="#a5e5cf" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M-13.5 0 H12.5 m-7 -7 7 7 -7 7"/></g>
+<g transform="translate(795 175.5) rotate(90)" stroke="#a5e5cf" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M-23.5 0 H22.5 m-7 -7 7 7 -7 7"/></g>
+<g transform="translate(637.5 267) rotate(180)" stroke="#a5e5cf" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M-13.5 0 H12.5 m-7 -7 7 7 -7 7"/></g>
+<g transform="translate(322.5 267) rotate(180)" stroke="#a5e5cf" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M-13.5 0 H12.5 m-7 -7 7 7 -7 7"/></g>
+<g transform="translate(165 358.5) rotate(90)" stroke="#a9c9f7" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M-23.5 0 H22.5 m-7 -7 7 7 -7 7"/></g>
+<g transform="translate(322.5 450) rotate(0)" stroke="#a9c9f7" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M-13.5 0 H12.5 m-7 -7 7 7 -7 7"/></g>
+<g transform="translate(637.5 450) rotate(0)" stroke="#a5e5cf" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M-13.5 0 H12.5 m-7 -7 7 7 -7 7"/></g>
+</svg>

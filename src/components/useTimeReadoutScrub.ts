@@ -36,7 +36,11 @@ export function useTimeReadoutScrub(root: RefObject<HTMLElement|null>) {
       if(!drag||drag.id!==event.pointerId)return;
       const ended=drag;drag=null;ended.target.classList.remove('is-scrubbing');
       if(ended.target.hasPointerCapture(event.pointerId))ended.target.releasePointerCapture(event.pointerId);
-      if(ended.moved){suppressClickUntil=performance.now()+300;event.preventDefault();event.stopPropagation();}
+      if(ended.moved){
+        suppressClickUntil=performance.now()+300;
+        if(event.type==='pointerup' && ended.target.contains(document.activeElement))node.focus({preventScroll:true});
+        event.preventDefault();event.stopPropagation();
+      }
     };
     const click=(event:MouseEvent)=>{
       if(performance.now()<suppressClickUntil&&(event.target as Element).closest(selector)){event.preventDefault();event.stopPropagation();suppressClickUntil=0;}

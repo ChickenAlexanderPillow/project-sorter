@@ -18,7 +18,17 @@ pub(crate) use recording_metadata::RecordingMetadata;
 // Client browsing is read-only. Retained ingest evidence is used only when the
 // current file still matches its hash; otherwise only embedded dates are read.
 pub(crate) fn client_recording_metadata(root: &Path, paths: &[PathBuf]) -> Vec<(String, Option<RecordingMetadata>)> {
-    let evidence = fs::metadata(manifest_path(root)).ok().filter(|m|m.len()<=64*1024*1024)
+    read_client_recording_metadata(root, paths, false)
+}
+
+// Preview grouping needs current durations, not ingest evidence. Probe headers
+// directly instead of hashing entire recordings over the NAS to reuse evidence.
+pub(crate) fn client_preview_metadata(root: &Path, paths: &[PathBuf]) -> Vec<(String, Option<RecordingMetadata>)> {
+    read_client_recording_metadata(root, paths, true)
+}
+
+fn read_client_recording_metadata(root: &Path, paths: &[PathBuf], preview_only: bool) -> Vec<(String, Option<RecordingMetadata>)> {
+    let evidence = (!preview_only).then(||fs::metadata(manifest_path(root)).ok()).flatten().filter(|m|m.len()<=64*1024*1024)
         .and_then(|_|fs::read(manifest_path(root)).ok())
         .and_then(|bytes|serde_json::from_slice::<Manifest>(&bytes).ok()).unwrap_or_default();
     let mut known = std::collections::HashMap::new();
@@ -270,7 +280,7 @@ pub async fn ingest_source_availability(project_root:String)->Result<Vec<SourceA
 }
 
 pub fn ingest_source_availability_sync(project_root:String)->Result<Vec<SourceAvailability>,String>{let root=PathBuf::from(project_root);let manifest=read_manifest(&root)?;let mut sources:Vec<String>=manifest.files.iter().map(|f|f.source.clone()).collect();sources.sort();sources.dedup();Ok(sources.into_iter().map(|source|SourceAvailability{available:Path::new(&source).exists(),source}).collect())}
-#[derive(Serialize)]
+#[derive(Serialize,Deserialize,PartialEq)]
 pub struct FilingPreview{pub file_id:String,pub name:String,pub role:String,pub client:String,pub destination:String,pub collision:bool,pub issue:Option<String>}
 fn role_destination(role:&str)->Option<&'static str>{match role{"Proxy video"=>Some("01_MEDIA/010_VIDEO_PROXY"),"Full-resolution video"=>Some("01_MEDIA/020_VIDEO_RAW"),"Raw audio"=>Some("01_MEDIA/040_AUDIO_RAW"),"Clean audio"=>Some("01_MEDIA/030_AUDIO_CLEAN"),"Music"=>Some("01_MEDIA/060_MUSIC"),"Stills"=>Some("01_MEDIA/050_STILLS"),"Graphics"=>Some("01_MEDIA/070_GRAPHICS"),"Miscellaneous"=>Some("01_MEDIA/080_MISCELLANEOUS"),"Stock"=>Some("01_MEDIA/090_STOCK"),_=>None}}
 fn role_purpose(role:&str)->Option<&'static str>{match role{"Proxy video"=>Some("video_proxy"),"Full-resolution video"=>Some("video_raw"),"Raw audio"=>Some("audio_raw"),"Clean audio"=>Some("audio_clean"),"Music"=>Some("music"),"Stills"=>Some("stills"),"Graphics"=>Some("graphics"),"Miscellaneous"=>Some("misc"),"Stock"=>Some("stock"),_=>None}}
@@ -555,11 +565,6 @@ fn collect_with_lease(root: &Path, sources: Vec<String>, _lease: &WriterLease) -
 }
 
 fn commit_collected_file(root:&Path,mut added:IngestFile,collector:&WriterLease)->Result<Manifest,String>{
-    if let Ok(plan)=read_source_plan(root){
-        if let Some(role)=plan.sources.iter().find(|v|v.get("path").and_then(|v|v.as_str())==Some(added.source.as_str())).and_then(|v|v.get("role")).and_then(|v|v.as_str()){
-            if role_destination(role).is_some(){added.role=role.into();}
-        }
-    }
     let _write=loop{match acquire_lease(root){Ok(lease)=>break lease,Err(error)=>{
         let writer=root.join("_INGEST/state/writer.lock");
         if !writer.exists(){return Err(error);}
@@ -568,6 +573,8 @@ fn commit_collected_file(root:&Path,mut added:IngestFile,collector:&WriterLease)
         }
         collector.heartbeat()?;std::thread::sleep(std::time::Duration::from_millis(100));
     }}};
+    // Read decisions inside the same lease that publishes the verified file.
+    decisions::apply_source_decisions(&read_source_plan(root)?, &mut added)?;
     let mut state=read_manifest(root)?;
     state.reviewed_groups.retain(|g|g!="ungrouped");state.files.push(added);
     write_manifest(root,&state)?;Ok(state)
@@ -927,6 +934,9 @@ mod tests {
         let metadata=state.files[0].recording_metadata.as_mut().unwrap();metadata.start_source=Some("filesystem_created".into());metadata.start_ns=Some("1700000000000000000".into());
         state.files[0].destinations=vec![copied.to_string_lossy().into_owned()];write_manifest(&root,&state).unwrap();
         assert_eq!(client_recording_metadata(&root,&[copied.clone()])[0].1,state.files[0].recording_metadata);
+        let preview=client_preview_metadata(&root,&[copied.clone()])[0].1.clone().unwrap();
+        assert_eq!(preview.duration_ns,state.files[0].recording_metadata.as_ref().unwrap().duration_ns);
+        assert_eq!(preview.start_source.as_deref(),Some("format.creation_time"));
         state.files[0].timestamp_warning=Some("Check source date".into());write_manifest(&root,&state).unwrap();
         assert!(client_recording_metadata(&root,&[copied.clone()])[0].1.as_ref().unwrap().warning.is_some());
         let external=root.join("client/01_MEDIA/020_VIDEO_RAW/external.mp4");fs::copy(&original,&external).unwrap();
@@ -1155,6 +1165,8 @@ mod tests {
 
 #[derive(Serialize,Deserialize,Clone,Default)]
 pub struct SourcePlan { revision:String, sources:Vec<serde_json::Value> }
+#[path="ingest_decisions.rs"]
+pub mod decisions;
 fn read_source_plan(root:&Path)->Result<SourcePlan,String>{
     let path=root.join("_INGEST/state/selection.json");
     match fs::read(path){Ok(data)=>serde_json::from_slice(&data).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(SourcePlan::default()),Err(e)=>Err(e.to_string())}
@@ -1170,9 +1182,7 @@ pub async fn ingest_stage_sources(project_root:String,revision:String,sources:Ve
         if root.join("_INGEST/state/collector.lock").exists(){return Err("Wait until copying stops before changing the source selection.".into());}
         if read_source_plan(root)?.revision!=revision{return Err("The media selection changed on another PC. Refresh and try again.".into());}
         let plan=SourcePlan{revision:Uuid::new_v4().to_string(),sources};
-        let path=root.join("_INGEST/state/selection.json");let temp=path.with_extension(format!("{}.tmp",Uuid::new_v4()));
-        let mut file=fs::File::create(&temp).map_err(|e|e.to_string())?;
-        serde_json::to_writer(&mut file,&plan).map_err(|e|e.to_string())?;file.sync_all().map_err(|e|e.to_string())?;drop(file);atomic_replace(&temp,&path)?;Ok(plan)
+        decisions::write_plan(root,&plan)?;Ok(plan)
     }).await?
 }
 #[tauri::command]

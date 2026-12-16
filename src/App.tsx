@@ -1,3 +1,4 @@
+import { Help, HelpLink } from "./components/Help";
 import { ClientIdentityEditor } from "./components/ClientIdentityEditor";
 import { companyLabel, identityFromName, identityError, type ClientIdentity } from "./components/clientIdentity";
 import type {CopySession} from "./components/ingestSources";
@@ -6,6 +7,7 @@ import {ingestActivityLabel,currentFilePercent,overallCopiedPercent} from "./com
 import { NotificationActivities } from "./components/NotificationActivities";
 import { activityPercent, type NotificationActivity } from "./components/notificationActivity";
 import { useBackgroundActivities } from "./components/useBackgroundActivities";
+import { usePreventSpaceScroll } from "./components/usePreventSpaceScroll";
 import { createCloseRequestHandler } from "./components/closeRequest";
 import { ClientDropConfirm, type DropPreview, type DropChoices } from "./components/ClientDropConfirm";
 import { ClientIssuesDialog, type ClientIssue } from "./components/ClientIssuesDialog";
@@ -30,7 +32,7 @@ import { check } from "@tauri-apps/plugin-updater";
 import type { PepperUpdate } from "./components/updateProgress";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { InlineVideoPlayer } from "./components/InlineVideoPlayer";
-import { Video as VideoIcon } from "lucide-react";
+import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
 import { ArrowUpDown, ArrowUpRight, Bell, Check, ChevronDown, ChevronRight, ChevronsUpDown, CirclePlay, Clapperboard, CloudUpload, Copy, FileCheck2, FolderInput, FolderKanban, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Settings2, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { ProjectSeasonSelect, useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
@@ -44,7 +46,7 @@ import { CopyReviewLinkButton } from "./components/CopyReviewLinkButton";
 import type { ClientClip } from "./components/useClientClips";
 import { ClipReviewList } from "./components/ClipReviewList";
 import { VersionHistory } from "./components/VersionHistory";
-import { ClientLabel, parseClientLabel } from "./components/ClientLabel";
+import { ClientLabel, parseClientLabel, videoLabel } from "./components/ClientLabel";
 import pepperIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
 import "./components/ClientStatus.css";
@@ -58,8 +60,9 @@ type ClientStatus = "OK" | "Missing folders" | "Not a client";
 type ClientSort = { column: "name" | "status"; direction: "asc" | "desc" };
 type PromotionClip = { name:string; path:string; size:number; modified_ms:number; sha256:string; published:boolean; current:boolean };
 type IngestProgress = { project_root:string; phase:string; source:string; completed:number; total:number; bytes_copied:number; file_size:number; completed_sources:string[] };
+type NasStorage = { total_bytes: number; used_bytes: number; available_bytes: number };
 const activeIngestPhases=["collecting","inventorying","filing","metadata","verifying"];
-type PepperMenuItem = { label: string; action: () => void; disabled?: boolean; separatorBefore?: boolean };
+type PepperMenuItem = { icon?: LucideIcon; section?: string; danger?: boolean; label: string; action: () => void; disabled?: boolean; separatorBefore?: boolean };
 type PepperContextMenu = { x: number; y: number; title: string; items: PepperMenuItem[] };
 
 function ExportStatusTooltip({
@@ -168,6 +171,8 @@ function ExportStatusTooltip({
 }
 
 type ClientInfo = {
+  video_number?: number | null;
+  displayNumber?: number;
   identity?: ClientIdentity | null;
   approval_identity_changed?: boolean;
   name: string;
@@ -185,11 +190,18 @@ type ClientInfo = {
   export_status: ExportStatus;
   exportStatusLoading?: boolean;
 };
-type CachedClientRow = Pick<ClientInfo, "name" | "path" | "season" | "sponsored" | "pinned" | "identity"> & {
+type CachedClientRow = Pick<ClientInfo, "name" | "path" | "season" | "sponsored" | "pinned" | "identity" | "video_number" | "client_type"> & {
   status?: ClientStatus;
   published?: boolean;
   publishedDividerBefore?: boolean;
 };
+
+function compareVideoRows(left: CachedClientRow, right: CachedClientRow) {
+  const name = (row: CachedClientRow) => companyLabel(row.identity) || parseClientLabel(row.name).name;
+  return name(left).localeCompare(name(right), undefined, { sensitivity: "base" })
+    || (left.video_number ?? 1) - (right.video_number ?? 1)
+    || left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+}
 
 type ClientScanProgress = {
   project_root: string;
@@ -381,7 +393,9 @@ type ClientRowActions = {
   updateClientDropChoices: (clientPath: string, choices: DropChoices) => void;
   cancelClientDrop: (clientPath: string) => void;
   toggleClientExpanded: (name: string) => void;
-  editClientIdentity: (client:ClientInfo) => void;
+  editClientIdentity: (client:ClientInfo, namesOnly?:boolean) => void;
+  addAnotherVideo: (client:ClientInfo) => void;
+  onIdentitySaved: (path:string, identity:ClientIdentity) => void;
   openPepperContextMenu: (event: MouseEvent, title: string, items: PepperMenuItem[]) => void;
   handleOpenFolder: (path: string) => Promise<void>;
   copyFromContextMenu: (value: string, description: string) => void;
@@ -464,6 +478,7 @@ const ClientListRow = memo(function ClientListRow({
 
   const [showIssues, setShowIssues] = useState(false);
   const label = parseClientLabel(client.name);
+  const fallbackIdentity = useMemo(() => identityFromName(label.name), [label.name]);
 
   const droppable = screen === "sort" && client.status !== "Not a client" && !clientIsCached && !pendingDrop && !transferProgress;
   const exports = client.export_status;
@@ -653,22 +668,60 @@ const ClientListRow = memo(function ClientListRow({
       data-client-name={client.name}
       data-client={droppable ? client.name : undefined}
       onClick={() => { if (!dragOver && !pendingDrop) toggleClientExpanded(client.name); }}
-      onContextMenu={(event) => openPepperContextMenu(event, label.name, [
-        ...(client.approval_identity_changed&&!published?[{label:"Regenerate approval with current companies",disabled:busy||exports.approval_in_progress,action:()=>{void invoke("request_approval_identity_refresh",{clientPath:client.path}).then(()=>showToast("Approval refresh requested","success")).catch(e=>showToast(String(e),"error"));}}]:[]),
-        { label: "Edit details", action: () => editClientIdentity(client), disabled: clientIsCached || busy },
-        { label: "Open client folder", action: () => void handleOpenFolder(client.path) },
-        { label: "Copy client name", action: () => copyFromContextMenu(client.name, "Client name") },
-        ...(client.status !== "Not a client" ? [{ label: pinned ? "Unpin client" : "Pin client to top", action: () => void toggleClientPinned(client), disabled: pinSaving, separatorBefore: true }] : []),
-        ...(isHuddleClientType(client.client_type) && client.huddle_template === "VIDEO_CALL" && client.status !== "Not a client" ? [{ label: creatingStudio ? "Creating session?" : "Create session", action: () => void handleQuickCreateSession(client), disabled: creatingStudio || clientIsCached || busy, separatorBefore: true }] : []),
-        ...(client.status !== "Not a client" ? [{ label: client.sponsored ? "Remove sponsorship" : "Mark as sponsored", action: () => void toggleClientSponsored(client), disabled: clientIsCached || busy || Boolean(publishingClientPath) }] : []),
-        { label: "Refresh project", action: () => void refreshClients(projectRoot, true, true, true) },
-        ...(advancedMode && client.status !== "Not a client" ? [
-          ...(published ? [{ label: "Unpublish and return to pending", action: () => void handleUnpublish(client), separatorBefore: true, disabled: Boolean(busy || publishingClientPath) }] : []),
-          ...(label.type === "HUDDLE" ? [{ label: client.huddle_template === "VIDEO_CALL" ? "Interview type: Video Call" : "Set interview type: Video Call", action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { showToast("Huddle interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => showToast(`Could not save interview type: ${String(error)}`, "error", 7000)); }, separatorBefore: true, disabled: client.huddle_template === "VIDEO_CALL" }] : []),
-          { label: manuallyPublished ? "Remove published override" : "Mark as published", action: () => void toggleManualPublished(client), separatorBefore: true, disabled: !manuallyPublished && isFinalised(client) },
-          { label: warningsSuppressed ? "Show status warnings" : "Hide status warnings", action: () => void toggleStatusWarnings(client) },
-        ] : []),
-      ])}
+      onContextMenu={(event) => {
+        const isClient = client.status !== "Not a client";
+        const videoCall = client.huddle_template === "VIDEO_CALL";
+        const items: PepperMenuItem[] = [
+          { icon: Pencil, label: "Edit details", action: () => editClientIdentity(client), disabled: clientIsCached || busy },
+          { icon: FolderOpen, label: "Open client folder", action: () => void handleOpenFolder(client.path) },
+        ];
+        if (isClient) {
+          items.push(
+            { icon: Plus, label: "Add another video", action: () => actions.addAnotherVideo(client), disabled: clientIsCached || busy },
+            { icon: client.sponsored ? BadgeMinus : BadgeCheck, label: client.sponsored ? "Remove sponsorship" : "Mark as sponsored", action: () => void toggleClientSponsored(client), disabled: clientIsCached || busy || Boolean(publishingClientPath), separatorBefore: true },
+          );
+          if (isHuddleClientType(client.client_type) && videoCall) {
+            items.push({ icon: VideoIcon, label: creatingStudio ? "Creating session\u2026" : "Create session", action: () => void handleQuickCreateSession(client), disabled: creatingStudio || clientIsCached || busy });
+          }
+        }
+        if (client.approval_identity_changed && !published) {
+          items.push({
+            icon: RotateCw, label: "Regenerate approval with current companies",
+            disabled: busy || exports.approval_in_progress,
+            action: () => { void invoke("request_approval_identity_refresh", { clientPath: client.path })
+              .then(() => showToast("Approval refresh requested", "success")).catch(e => showToast(String(e), "error")); },
+          });
+        }
+        if (advancedMode && isClient) {
+          items.push({
+            section: "Advanced", icon: Pencil, label: "Override company name",
+            disabled: clientIsCached || busy || Boolean(publishingClientPath),
+            action: () => editClientIdentity(client, true),
+          });
+          items.push({
+            icon: warningsSuppressed ? Eye : EyeOff,
+            label: warningsSuppressed ? "Show status warnings" : "Hide status warnings",
+            action: () => void toggleStatusWarnings(client),
+          });
+          if (label.type === "HUDDLE") {
+            items.push({
+              icon: Clapperboard, label: videoCall ? "Interview type: Video Call" : "Set interview type to Video Call",
+              disabled: videoCall,
+              action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { showToast("Huddle interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => showToast(`Could not save interview type: ${String(error)}`, "error", 7000)); },
+            });
+          }
+          items.push({
+            icon: manuallyPublished ? CircleMinus : CircleCheck,
+            label: manuallyPublished ? "Remove published override" : "Mark as published",
+            action: () => void toggleManualPublished(client), disabled: !manuallyPublished && isFinalised(client),
+          });
+          if (published) {
+            items.push({ icon: Undo2, label: "Unpublish and return to pending", danger: true,
+              action: () => void handleUnpublish(client), disabled: Boolean(busy || publishingClientPath) });
+          }
+        }
+        openPepperContextMenu(event, [companyLabel(client.identity) || label.name, videoLabel(client.identity,client.displayNumber)].filter(Boolean).join(" \u00b7 "), items);
+      }}
       onDragOver={
         droppable
           ? (event) => {
@@ -730,7 +783,7 @@ const ClientListRow = memo(function ClientListRow({
           <span className="client-expand-icon" aria-hidden="true">
             {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </span>
-          <ClientLabel identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.sponsored}/>
+          <ClientLabel videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.sponsored}/>
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
@@ -812,7 +865,7 @@ const ClientListRow = memo(function ClientListRow({
       </div>
   </div>
   <ClientDetails open={expanded && !client.exportStatusLoading}>{() => (
-      <ClientWorkspace studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
+      <ClientWorkspace onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
         {client.approval_identity_changed&&!published&&<div style={{display:"flex",alignItems:"center",gap:12,padding:"8px 12px"}}><span>Company names changed.</span><button className="ghost" disabled={exports.approval_in_progress} onClick={()=>{void invoke("request_approval_identity_refresh",{clientPath:client.path}).then(()=>showToast("Approval refresh requested","success")).catch(e=>showToast(String(e),"error"));}}>Regenerate approval</button></div>}
       {sortedApprovalVersions.length === 0 ? (
         pendingApprovalEntry
@@ -1002,6 +1055,7 @@ const ClientListRow = memo(function ClientListRow({
 });
 
 export default function App() {
+  usePreventSpaceScroll();
   const backgroundActivities = useBackgroundActivities();
   const [screen] = useState<"home" | "sort">("sort");
   const [ingestOpen, setIngestOpen] = useState(false);
@@ -1020,23 +1074,33 @@ export default function App() {
   const [workspaceLocalMappings, setWorkspaceLocalMappings] = useState<Record<string, string>>({});
   const ingestOpenRef=useRef(ingestOpen);ingestOpenRef.current=ingestOpen;
   useEffect(() => {
+    setIngestProgress(null);
+    setIngestCopySession(null);
+    setLocalIngestActive(false);
+    setSharedIngestActive(false);
     if (!projectRoot) return;
     let active = true;
     let timer: number | undefined;
+    let leaseExpiry: number | undefined;
     const poll = async () => {
       try {
         const [next,lease,session]=await Promise.all([invoke<IngestProgress|null>("ingest_progress",{projectRoot}),invoke<{locked:boolean;own:boolean;stale:boolean}>('ingest_lease_status',{projectRoot}),invoke<CopySession|null>('ingest_copy_session',{projectRoot}).catch(()=>null)]);
-        if(active&&session)setIngestCopySession(previous=>JSON.stringify(previous)===JSON.stringify(session)?previous:session);
-        if(active){setLocalIngestActive(lease.locked&&lease.own&&!lease.stale);setSharedIngestActive(lease.locked&&!lease.stale);}
+        if(active)setIngestCopySession(previous=>JSON.stringify(previous)===JSON.stringify(session)?previous:session);
+        if(active){
+          window.clearTimeout(leaseExpiry);
+          setLocalIngestActive(lease.locked&&lease.own&&!lease.stale);
+          setSharedIngestActive(lease.locked&&!lease.stale);
+          leaseExpiry=window.setTimeout(()=>{setLocalIngestActive(false);setSharedIngestActive(false);},180_000);
+        }
         if (active) setIngestProgress(current =>
           current?.project_root === next?.project_root && current?.phase === next?.phase
             && current?.source === next?.source && current?.completed === next?.completed
             && current?.total === next?.total && current?.bytes_copied===next?.bytes_copied && current?.file_size===next?.file_size ? current : next);
-      } catch { /* Keep the last known state during a temporary disconnect. */ }
+      } catch { /* Brief disconnects retain progress; unconfirmed activity expires. */ }
       finally { if (active) timer = window.setTimeout(() => void poll(), 1500); }
     };
     void poll();
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => { active = false; window.clearTimeout(timer); window.clearTimeout(leaseExpiry); };
   }, [projectRoot]);
 
   const [projectRoots, setProjectRoots] = useState<ProjectRootOption[]>([]);
@@ -1050,7 +1114,20 @@ export default function App() {
   const [projectYear, setProjectYear] = useState(new Date().getFullYear());
   const [projectCreateBusy, setProjectCreateBusy] = useState(false);
   const [projectCreateError, setProjectCreateError] = useState("");
-  const [clients, setClients] = useState<ClientInfo[]>([]);
+  const [clientRows, setClients] = useState<ClientInfo[]>([]);
+  const clients = useMemo(() => {
+    // Count the whole project, including videos hidden by filters or status.
+    const companyKey = (row: ClientInfo) =>
+      normalizeClientInput(companyLabel(row.identity) || parseClientLabel(row.name).name).toLowerCase();
+    const counts = new Map<string, number>();
+    for (const row of clientRows) {
+      if (row.status === "Not a client") continue;
+      const key = companyKey(row);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return clientRows.map(row => row.status !== "Not a client" && (counts.get(companyKey(row)) || 0) > 1
+      ? { ...row, displayNumber: row.video_number || 1 } : row);
+  }, [clientRows]);
   const [pepperContextMenu, setPepperContextMenu] = useState<PepperContextMenu | null>(null);
   const [studioRequests, setStudioRequests] = useState<Record<string, number>>({});
   const [creatingStudioClients, setCreatingStudioClients] = useState<Set<string>>(() => new Set());
@@ -1069,6 +1146,10 @@ export default function App() {
   const frameIoStorageRequestRef = useRef(0);
   const [frameIoStorageLoading, setFrameIoStorageLoading] = useState(false);
   const [frameIoStorageError, setFrameIoStorageError] = useState<string | null>(null);
+  const [nasStorage, setNasStorage] = useState<NasStorage | null>(null);
+  const [nasStoragePath, setNasStoragePath] = useState("");
+  const [nasStorageLoading, setNasStorageLoading] = useState(false);
+  const [nasStorageError, setNasStorageError] = useState<string | null>(null);
   const [frameIoAccounts, setFrameIoAccounts] = useState<FrameIoOption[]>([]);
   const [frameIoProjects, setFrameIoProjects] = useState<FrameIoOption[]>([]);
   const [frameIoLoadingChoices, setFrameIoLoadingChoices] = useState(false);
@@ -1107,15 +1188,22 @@ export default function App() {
   const openPepperContextMenu = (event: MouseEvent, title: string, items: PepperMenuItem[]) => {
     event.preventDefault();
     event.stopPropagation();
-    const menuWidth = 230;
-    const menuHeight = items.length * 34 + 42;
-    setPepperContextMenu({
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8)),
-      title,
-      items,
-    });
+    setPepperContextMenu({ x: event.clientX, y: event.clientY, title, items });
   };
+  useLayoutEffect(() => {
+    const menu = pepperContextMenuRef.current;
+    if (!pepperContextMenu || !menu) return;
+    const position = () => {
+      const { x, y } = pepperContextMenu;
+      menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8))}px`;
+    };
+    position();
+    menu.scrollTop = 0;
+    menu.focus({ preventScroll: true });
+    window.addEventListener("resize", position);
+    return () => window.removeEventListener("resize", position);
+  }, [pepperContextMenu]);
   const copyFromContextMenu = (value: string, description: string) => {
     void writeText(value).then(() => showToast(`${description} copied to clipboard.`, "success"))
       .catch((error) => showToast(`Could not copy ${description.toLowerCase()}: ${String(error)}`, "error", 6000));
@@ -1187,17 +1275,18 @@ export default function App() {
   const pinSavePendingRef = useRef(false);
   const [manualPublishedPaths, setManualPublishedPaths] = useState<Record<string, boolean>>({});
   const [suppressedStatusPaths, setSuppressedStatusPaths] = useState<Record<string, boolean>>({});
-  const [newClientName, setNewClientName] = useState("");
-  const [newIdentity,setNewIdentity]=useState<ClientIdentity|null>(null);
+  const [newIdentity, setNewIdentity] = useState(() => identityFromName(""));
+  const newClientName = companyLabel(newIdentity);
   const [identityClient,setIdentityClient]=useState<ClientInfo|null>(null);
   const [identityDraft,setIdentityDraft]=useState<ClientIdentity>(identityFromName(""));
   const [identitySaving,setIdentitySaving]=useState(false);
   const [identitySaveError,setIdentitySaveError]=useState("");
-  const editClientIdentity=(client:ClientInfo)=>{setIdentityDraft(client.identity??identityFromName(parseClientLabel(client.name).name));setIdentityClient(client);setIdentitySaveError("");};
+  const [namesOnly,setNamesOnly]=useState(false);
+  const editClientIdentity=(client:ClientInfo, override=false)=>{setNamesOnly(override);setIdentityDraft(client.identity??identityFromName(parseClientLabel(client.name).name));setIdentityClient(client);setIdentitySaveError("");};
   const saveIdentity=async()=>{
     const issue=identityError(identityDraft);if(issue){setIdentitySaveError(issue);return;}
     if(!identityClient||identitySaving)return;setIdentitySaving(true);setIdentitySaveError("");
-    try{await invoke("set_client_identity",{clientPath:identityClient.path,identity:identityDraft});await refreshClients(undefined,false);setIdentityClient(null);}
+    try{await invoke(namesOnly ? "override_company_name" : "set_client_identity",{clientPath:identityClient.path,identity:identityDraft});await refreshClients(undefined,false);setIdentityClient(null);}
     catch(e){setIdentitySaveError(String(e));}finally{setIdentitySaving(false);}
   };
   const [newClientSponsored, setNewClientSponsored] = useState<boolean | null>(null);
@@ -1266,6 +1355,14 @@ export default function App() {
   const [notificationHistory, setNotificationHistory] = useState<NotificationEntry[]>(readNotificationHistory);
   const [showNotificationMenu, setShowNotificationMenu] = useState(false);
   const unreadNotificationCount = notificationHistory.filter((entry) => entry.unread).length;
+  const lowStorageWarnings = [
+    nasStorage && nasStoragePath === workspaceRoot && nasStorage.available_bytes <= 1024 ** 4
+      ? `NAS storage is low: ${formatStorage(nasStorage.available_bytes)} free (warning threshold: 1 TB).`
+      : null,
+    frameIoStorage && frameIoStorage.limitBytes - frameIoStorage.usedBytes <= 10 * 1024 ** 3
+      ? `Frame.io storage is low: ${formatStorage(Math.max(0, frameIoStorage.limitBytes - frameIoStorage.usedBytes))} free (warning threshold: 10 GB).`
+      : null,
+  ].filter((warning): warning is string => Boolean(warning));
   const notificationCenterRef = useRef<HTMLDivElement | null>(null);
 
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
@@ -1766,9 +1863,44 @@ export default function App() {
     }
   };
 
+  const loadNasStorage = async (path = workspaceRoot) => {
+    if (!path) {
+      setNasStorage(null);
+      setNasStoragePath("");
+      setNasStorageError("Choose a shared workspace to connect a NAS.");
+      return;
+    }
+    setNasStorageLoading(true);
+    setNasStorageError(null);
+    try {
+      const storage = await invoke<NasStorage>("nas_get_storage", { path });
+      if (workspaceRootRef.current !== path) return;
+      setNasStorage(storage);
+      setNasStoragePath(path);
+    } catch (error) {
+      if (workspaceRootRef.current !== path) return;
+      setNasStorage(null);
+      setNasStoragePath(path);
+      setNasStorageError(`NAS is unavailable: ${String(error)}`);
+    } finally {
+      if (workspaceRootRef.current === path) setNasStorageLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (workspaceRoot) void loadNasStorage(workspaceRoot);
+    if (frameIoConfig.clientId && frameIoConfig.accountId) void loadFrameIoStorage(frameIoConfig.accountId);
+    const timer = window.setInterval(() => {
+      if (workspaceRoot) void loadNasStorage(workspaceRoot);
+      if (frameIoConfig.clientId && frameIoConfig.accountId) void loadFrameIoStorage(frameIoConfig.accountId);
+    }, 15 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [workspaceRoot, frameIoConfig.clientId, frameIoConfig.accountId]);
+
   const openFrameIoSettings = () => {
     setSettingsSection("integrations");
     setShowAdvancedMenu(true);
+    void loadNasStorage();
     void invoke<"connected"|"disconnected">("restream_connection_status").then(setRestreamStatus).catch(()=>{});
     if (frameIoConfig.clientId) void loadFrameIoChoices().catch(() => undefined);
   };
@@ -2034,7 +2166,7 @@ export default function App() {
         const rightSeason = Number(right.season?.match(/\d+/)?.[0] ?? 0);
         if (leftSeason !== rightSeason) return rightSeason - leftSeason;
       }
-      const alphabetical = left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+      const alphabetical = compareVideoRows(left, right);
       const direction = clientSort.direction === "asc" ? 1 : -1;
       const leftPublished = left.cachePublished ?? (isFinalised(left) || Boolean(manualPublishedPaths[left.path]));
       const rightPublished = right.cachePublished ?? (isFinalised(right) || Boolean(manualPublishedPaths[right.path]));
@@ -2046,7 +2178,7 @@ export default function App() {
 
   const visibleClients = useMemo(() => {
     const query = search.toLowerCase();
-    return sortedClients.filter((client) => [client.name,companyLabel(client.identity),...(client.identity?.people.map(p=>`${p.name} ${p.title}`)??[])].join(" ").toLowerCase().includes(query));
+    return sortedClients.filter((client) => [client.name,companyLabel(client.identity),client.displayNumber ? `#${String(client.displayNumber).padStart(2,"0")}` : "",...(client.identity?.people.map(p=>`${p.name} ${p.title}`)??[])].join(" ").toLowerCase().includes(query));
   }, [sortedClients, search]);
 
   const clientListReady = clientCacheLoadedRoot === projectRoot
@@ -2080,7 +2212,7 @@ export default function App() {
   }, [visibleClients]);
   useEffect(() => {
     setShowNewClientForm(false);
-    setNewClientName("");
+    setNewIdentity(identityFromName(""));
     setNewClientSponsored(null);
     setNewClientType(defaultProjectClientType);
     setHuddleTemplate("VIDEO_CALL");
@@ -2356,7 +2488,7 @@ export default function App() {
         const rightSeason = Number(right.season?.match(/\d+/)?.[0] ?? 0);
         if (leftSeason !== rightSeason) return rightSeason - leftSeason;
       }
-      const alphabetical = left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+      const alphabetical = compareVideoRows(left, right);
       const direction = clientSort.direction === "asc" ? 1 : -1;
       const completionOrder = Number(Boolean(left.published)) - Number(Boolean(right.published));
       if (clientSort.column === "status") return completionOrder * direction || alphabetical;
@@ -2408,6 +2540,8 @@ export default function App() {
         publishedDividerBefore,
         sponsored: client.sponsored,
         identity: client.identity,
+        video_number: client.video_number,
+        client_type: client.client_type,
         pinned: client.pinned,
       };
     });
@@ -2806,8 +2940,9 @@ export default function App() {
       setError("Choose a Project Root first.");
       return;
     }
-    const baseName = (companyLabel(newIdentity)||newClientName).trim();
-    if(newIdentity&&identityError(newIdentity)){setError(identityError(newIdentity));return;}
+    const baseName = newClientName.trim();
+    const issue = identityError(newIdentity);
+    if (issue) { setError(issue); return; }
     if (!workspaceConfig || workspaceDiscovery?.status !== "valid") {
       setError("A validated shared workspace configuration is required before creating clients.");
       return;
@@ -2834,15 +2969,14 @@ export default function App() {
       await invoke("create_client", {
         projectRoot,
         clientName: normalized,
-        identity: newIdentity??identityFromName(newClientName),
+        identity: newIdentity,
         clientType: newClientType,
         sponsored: isHuddleClientType(newClientType) && newClientSponsored === true,
         season: needsProjectSeason ? projectSeasons.season : null,
         huddleTemplate: (selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 ? huddleTemplate : null,
         resourceMappings: workspaceLocalMappings,
       });
-      setNewClientName("");
-      setNewIdentity(null);
+      setNewIdentity(identityFromName(""));
       setNewClientSponsored(null);
       setNewClientType(defaultProjectClientType);
       setHuddleTemplate("VIDEO_CALL");
@@ -3237,6 +3371,20 @@ export default function App() {
   };
 
   const clientRowActions = useClientRowActions({
+    onIdentitySaved: (path,identity) => setClients(current => current.map(row => row.path === path ? {...row,identity} : row)),
+    addAnotherVideo: (client:ClientInfo) => {
+      const parsed = parseClientLabel(client.name);
+      const type = projectClientTypes.find(t => t.id.toLowerCase() === (client.client_type || parsed.type)?.toLowerCase());
+      if (!type) { showToast("This client type is unavailable in this project", "error"); return; }
+      const companies = client.identity?.companies.map(c => ({ id:crypto.randomUUID(), name:c.name }));
+      setNewIdentity(companies?.length ? {companies,people:[]} : identityFromName(parsed.name));
+      setNewClientType(type.id);
+      setNewClientSponsored(Boolean(client.sponsored));
+      setHuddleTemplate(client.huddle_template === "VIDEO_CALL" ? "VIDEO_CALL" : "PHYSICAL");
+      if (client.season) projectSeasons.setSeason(client.season);
+      setShowNewClientForm(true);
+      tableScrollRef.current?.scrollTo({top:0});
+    },
     editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
   });
 
@@ -3249,35 +3397,61 @@ export default function App() {
       }}
     >
       {identityClient && createPortal(<div style={{position:"fixed",inset:0,zIndex:10000,background:"#0009",display:"grid",placeItems:"center"}} onClick={e=>{if(e.target===e.currentTarget&&!identitySaving)setIdentityClient(null);}}>
-        <section className="identity-dialog" role="dialog" aria-modal="true" aria-label="Edit client details" onKeyDown={e=>{if(e.key==="Escape"&&!identitySaving)setIdentityClient(null);}}>
-          <h3>Edit details</h3><ClientIdentityEditor value={identityDraft} onChange={setIdentityDraft} disabled={identitySaving}/>
+        <section className={namesOnly ? "identity-dialog company-override" : "identity-dialog"} role="dialog" aria-modal="true" aria-label={namesOnly ? "Override company name" : "Edit client details"} onKeyDown={e=>{if(e.key==="Escape"&&!identitySaving)setIdentityClient(null);}}>
+          {namesOnly ? <>
+            <h3>Override company name</h3>
+            <fieldset className="identity-editor" disabled={identitySaving}>
+              {identityDraft.companies.map((company,index) => <div className="identity-line" key={company.id}>
+                <label>Company name<input autoFocus={index===0} value={company.name}
+                  onKeyDown={event=>{if(event.key==="Enter"&&!event.nativeEvent.isComposing){event.preventDefault();void saveIdentity();}}}
+                  onChange={event=>setIdentityDraft({...identityDraft,companies:identityDraft.companies.map(c=>c.id===company.id?{...c,name:event.target.value}:c)})}/></label>
+              </div>)}
+            </fieldset>
+            <small>Folder stays <strong>{identityClient.name}</strong></small>
+          </> : <><h3>Edit details</h3><ClientIdentityEditor value={identityDraft} onChange={setIdentityDraft} disabled={identitySaving}/></>}
           {identitySaveError&&<p role="alert">{identitySaveError}</p>}
           <footer><button className="ghost" disabled={identitySaving} onClick={()=>setIdentityClient(null)}>Cancel</button><button className="primary" disabled={identitySaving} onClick={()=>void saveIdentity()}>{identitySaving?"Saving?":"Save"}</button></footer>
         </section></div>,document.body)}
       {pepperContextMenu && (
         <div
           ref={pepperContextMenuRef}
-          className="pepper-context-menu"
+          className={`pepper-context-menu${pepperContextMenu.items[0]?.icon ? " client-menu" : ""}`}
           role="menu"
+          tabIndex={-1}
           aria-label={`${pepperContextMenu.title} menu`}
-          style={{ left: pepperContextMenu.x, top: pepperContextMenu.y }}
-          onContextMenu={(event) => event.preventDefault()}
+          onContextMenu={event => event.preventDefault()}
+          onKeyDown={event => {
+            if (event.key === "Tab") { setPepperContextMenu(null); return; }
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+            if (!buttons.length) return;
+            const current = buttons.findIndex(button => button === document.activeElement);
+            const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+              : event.key === "ArrowDown" ? (current + 1) % buttons.length
+              : (current <= 0 ? buttons.length : current) - 1;
+            buttons[next].focus();
+          }}
         >
-          <div className="pepper-context-menu-title">{pepperContextMenu.title}</div>
-          {pepperContextMenu.items.map((item, index) => (
-            <button
-              type="button"
-              role="menuitem"
-              className={`pepper-context-menu-item ${item.separatorBefore ? "has-separator" : ""}`}
-              key={`${item.label}-${index}`}
-              disabled={item.disabled}
-              onClick={() => {
-                setPepperContextMenu(null);
-                item.action();
-              }}
-            >
-              {item.label}
-            </button>
+          <div className="pepper-context-menu-title" title={pepperContextMenu.title}>{pepperContextMenu.title}</div>
+          {pepperContextMenu.items.map(({ icon: Icon, ...item }, index) => (
+            <Fragment key={`${item.label}-${index}`}>
+              {item.section && <div className="pepper-menu-section">{item.section}</div>}
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className={`pepper-context-menu-item${item.separatorBefore ? " has-separator" : ""}${item.danger ? " danger" : ""}`}
+                disabled={item.disabled}
+                onClick={() => {
+                  setPepperContextMenu(null);
+                  item.action();
+                }}
+              >
+                {Icon && <Icon size={14} aria-hidden="true"/>}
+                {item.label}
+              </button>
+            </Fragment>
           ))}
         </div>
       )}
@@ -3297,7 +3471,18 @@ export default function App() {
           <span className="topbar-brand-wordmark">Pepper</span>
         </div>
         <div className="topbar-actions window-controls">
+          <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showNewClientForm || showProjectMenu || identityClient ? "projects" : "overview"} />
           <div className="notification-center" ref={notificationCenterRef}>
+            {lowStorageWarnings.length > 0 && <button
+              type="button"
+              className="notification-storage-alert"
+              aria-label={`Low storage warning: ${lowStorageWarnings.join(" ")}`}
+              title={lowStorageWarnings.join("\n")}
+              onClick={() => {
+                setShowNotificationMenu(true);
+                setNotificationHistory((current) => current.map((entry) => ({ ...entry, unread: false })));
+              }}
+            ><TriangleAlert size={16} aria-hidden="true" /></button>}
             <button
               type="button"
               className="notification-bell"
@@ -3324,9 +3509,13 @@ export default function App() {
                   </div>
                   <button type="button" disabled={notificationHistory.length === 0} onClick={() => setNotificationHistory([])} aria-label="Clear notification history" title="Clear history"><Trash2 size={14} /></button>
                 </header>
+                {lowStorageWarnings.length > 0 && <div className="notification-storage-warnings" role="status">
+                  <TriangleAlert size={14} aria-hidden="true" />
+                  <ul>{lowStorageWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+                </div>}
                 <NotificationActivities activities={activeNotifications}/>
                 {notificationHistory.length === 0 ? (
-                  <p className="notification-empty">{activeNotifications.length ? "No recent notifications." : "No notifications yet."}</p>
+                  <p className="notification-empty">{activeNotifications.length ? "No recent notifications." : lowStorageWarnings.length ? "No other notifications yet." : "No notifications yet."}</p>
                 ) : (
                   <ul>
                     {notificationHistory.map((entry) => (
@@ -3622,18 +3811,7 @@ export default function App() {
           >
             <div className={`table client-list ${advancedMode ? "client-list-advanced" : ""}`}>
               {showNewClientForm && <form className="table-row add-client-inline" aria-label="Create client" aria-busy={creatingClient} onSubmit={(event) => { event.preventDefault(); void handleAddClient(); }}>
-                <label className="new-client-name">Client name
-                <input
-                  className="inline-input"
-                  autoFocus
-                  placeholder="e.g. Digitain"
-                  disabled={creatingClient}
-                  value={newClientName}
-                  onChange={(event) => setNewClientName(event.target.value)}
-                  readOnly={Boolean(newIdentity)}
-                />
-                </label>
-                <div style={{gridColumn:"1 / -1"}}>{newIdentity?<ClientIdentityEditor value={newIdentity} disabled={creatingClient} onChange={value=>{setNewIdentity(value);setNewClientName(companyLabel(value));}}/>:<button type="button" className="ghost" onClick={()=>setNewIdentity(identityFromName(newClientName))}><Plus size={14}/> Companies & people</button>}</div>
+                <ClientIdentityEditor autoFocus value={newIdentity} disabled={creatingClient} onChange={setNewIdentity} />
                 <fieldset className="new-client-types" disabled={creatingClient}><legend>Client type</legend>
                 <div className="inline-types">
                   {projectClientTypes.map((type) => (
@@ -3669,7 +3847,7 @@ export default function App() {
                     aria-label="Cancel adding client"
                     title="Cancel"
                     onClick={() => {
-                      setNewClientName("");
+                      setNewIdentity(identityFromName(""));
                       setNewClientSponsored(null);
                       setNewClientType(defaultProjectClientType);
                       setHuddleTemplate("VIDEO_CALL");
@@ -3813,12 +3991,11 @@ export default function App() {
       </footer>}
 
       {showAdvancedMenu && (
-        <SettingsDialog section={settingsSection} workspaceAvailable={advancedMode || workspaceSetupRequired} onClose={() => setShowAdvancedMenu(false)} onNavigate={(section) => {
+        <SettingsDialog section={settingsSection} workspaceAvailable onClose={() => setShowAdvancedMenu(false)} onNavigate={(section) => {
           if (section === "integrations") openFrameIoSettings();
           else setSettingsSection(section);
         }}>
           {settingsSection === "general" && <>
-            {workspaceRoot&&<ComputerNamesSettings machine={computerNames.machine} names={computerNames.names} onSave={computerNames.save}/>}
             {advancedMode && <section className="settings-group">
               <h4>Display</h4>
                 <label className="settings-toggle">
@@ -3895,6 +4072,9 @@ export default function App() {
                 )}
 
             </section>
+            {advancedMode && workspaceRoot && (
+              <ComputerNamesSettings machine={computerNames.machine} names={computerNames.names} onSave={computerNames.save} />
+            )}
             {advancedMode && <section className="settings-group"><h4>Maintenance</h4>
               <div className="settings-row"><div><strong>Last operation</strong><small>{lastSummary || "No operations to undo."}</small></div><button type="button" className="ghost" onClick={() => { setShowAdvancedMenu(false); setShowUndoConfirm(true); }} disabled={!lastBatch.length}>Undo last</button></div>
               <div className="settings-row"><div><strong>Project log</strong><small>View the current project's operation history.</small></div><button type="button" className="ghost" onClick={() => void handleLogOpen()} disabled={!projectRoot}>View log <ArrowUpRight size={13} /></button></div>
@@ -3902,6 +4082,33 @@ export default function App() {
           </>}
           {settingsSection === "integrations" && <div className="settings-integrations">
             <StudioMailSettings />
+            <section className="integration-provider" aria-labelledby="integration-nas-title">
+              <header className="integration-heading">
+                <h4 className="integration-brand integration-brand-nas"><HardDrive size={18} aria-hidden="true" /><span id="integration-nas-title">Connected NAS</span></h4>
+                <span className={`integration-status${nasStorage && nasStoragePath === workspaceRoot ? "" : " integration-issues"}`} role="status">
+                  {nasStorage && nasStoragePath === workspaceRoot ? "Connected" : nasStorageLoading ? "Checking" : "Unavailable"}
+                </span>
+              </header>
+              <div className="integration-storage" aria-live="polite">
+                <button type="button" className="integration-refresh" disabled={nasStorageLoading || !workspaceRoot} onClick={() => void loadNasStorage()} aria-label="Refresh NAS storage" title="Refresh storage"><RefreshCw size={13} className={nasStorageLoading ? "spinning" : ""} /></button>
+                {nasStorage && nasStoragePath === workspaceRoot && (() => {
+                  const percentage = nasStorage.total_bytes > 0 ? Math.min(100, nasStorage.used_bytes / nasStorage.total_bytes * 100) : 0;
+                  return <>
+                    <div className="integration-storage-numbers"><strong>{formatStorage(nasStorage.available_bytes)} free</strong><span>{formatStorage(nasStorage.used_bytes)} of {formatStorage(nasStorage.total_bytes)} used</span></div>
+                    <div className="frameio-storage-track" role="progressbar" aria-label="NAS storage used" aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
+                  </>;
+                })()}
+                {!nasStorageLoading && !(nasStorage && nasStoragePath === workspaceRoot) && <p className="frameio-storage-note">{nasStorageError ?? "NAS storage usage is unavailable."}</p>}
+              </div>
+              <details className="integration-options">
+                <summary aria-label="NAS connection options">Connection options</summary>
+                <div className="nas-connection-options">
+                  <label>Shared workspace<input readOnly value={workspaceRoot || "No workspace selected"} aria-label="Shared workspace path" /></label>
+                  <p className="frameio-help">Pepper stores shared projects and workspace settings in this location.</p>
+                  <div className="settings-actions"><button type="button" className="ghost" onClick={() => setSettingsSection("workspace")}>Workspace settings</button></div>
+                </div>
+              </details>
+            </section>
             <section className="integration-provider" aria-labelledby="integration-frameio-title">
               <header className="integration-heading">
                 <IntegrationBrand provider="frameio" />
@@ -4062,7 +4269,7 @@ export default function App() {
             setPendingPromotion(null);
           }}
         >
-          <header className="promotion-heading"><div><h2>Publish final</h2><p className="promotion-client-name">{parseClientLabel(pendingPromotion.name).name}</p></div><button type="button" className="promotion-close" aria-label="Close publish dialog" onClick={()=>setPendingPromotion(null)}><X size={17}/></button></header>
+          <header className="promotion-heading"><div><h2>Publish final</h2><p className="promotion-client-name">{parseClientLabel(pendingPromotion.name).name}</p></div><HelpLink topic="publish" /><button type="button" className="promotion-close" aria-label="Close publish dialog" onClick={()=>setPendingPromotion(null)}><X size={17}/></button></header>
           <div className="promotion-content">
           <nav className="cw-tabs cw-review-tabs promotion-tabs" role="tablist" aria-label="Publish views">
             <button type="button" id="publish-main-tab" role="tab" aria-selected={promotionTab==='main'} aria-controls="publish-main-panel" onClick={()=>setPromotionTab('main')}><VideoIcon size={14}/>Main video</button>

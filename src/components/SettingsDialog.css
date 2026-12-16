@@ -82,6 +82,8 @@
 .integration-heading .integration-status { margin-left: auto; padding-left: 8px; }
 .integration-issues { display: inline-flex; align-items: center; gap: 5px; }
 .integration-brand { display: flex; align-items: center; gap: 8px; height: 24px; color: var(--pepper-text); }
+.integration-heading .integration-brand-nas { display: flex; align-items: center; gap: 8px; height: 24px; color: var(--pepper-text); font-size: 15px; font-weight: 600; letter-spacing: var(--pepper-tracking); }
+.integration-brand-nas svg { width: 18px; height: 18px; color: var(--pepper-muted); }
 .integration-brand-frameio svg { width: 19px; height: 22px; }
 .integration-heading .integration-brand-frameio span { color: inherit; font-size: 15px; font-weight: 600; letter-spacing:var(--pepper-tracking); }
 .integration-brand-restream svg { width: 100px; height: 14px; }
@@ -101,6 +103,10 @@
 .integration-options[open] { padding-bottom: 2px; }
 .integration-options .frameio-config-grid { margin-bottom: 14px; }
 .integration-options .frameio-advanced-fields { padding: 0; }
+.nas-connection-options { display: grid; gap: 8px; }
+.nas-connection-options label { display: grid; gap: 5px; color: var(--pepper-muted); font-size: 10px; }
+.nas-connection-options input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 30px; padding: 6px 8px; border: 1px solid var(--pepper-line); border-radius: var(--pepper-radius-control, 4px); background: var(--pepper-surface); color: var(--pepper-text); font-size: 11px; }
+.nas-connection-options .frameio-help { margin: 0; }
 .integration-options .settings-actions { margin-bottom: 14px; }
 .integration-provider .settings-actions { gap: 6px; }
 .integration-provider:last-child .settings-actions { margin: 0; }

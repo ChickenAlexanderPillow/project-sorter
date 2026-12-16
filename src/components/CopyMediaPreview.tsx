@@ -1,3 +1,4 @@
+import { usePlayerSpace } from "./usePlayerSpace";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { AudioLines, Pause, Play, Volume2, VolumeX } from 'lucide-react';
@@ -15,6 +16,7 @@ export function CopyMediaPreview({ path, name }: { path: string; name: string })
   const kind = mediaKind(path);
   const media = useRef<HTMLMediaElement | null>(null);
   const playerRoot = useRef<HTMLElement|null>(null);
+  usePlayerSpace(playerRoot,togglePlayback);
   useTimeReadoutScrub(playerRoot);
   const attachMedia = useCallback((node: HTMLVideoElement | HTMLAudioElement | null) => {
     if (media.current && media.current !== node) media.current.pause();
