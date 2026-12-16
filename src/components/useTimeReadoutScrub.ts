@@ -17,13 +17,14 @@ export function useTimeReadoutScrub(root: RefObject<HTMLElement|null>) {
       const media=node.querySelector<HTMLMediaElement>('video,audio');
       if(event.button!==0||!target||!media||!Number.isFinite(media.duration)||media.duration<=0)return;
       drag={id:event.pointerId,x:event.clientX,lastX:event.clientX,time:media.currentTime,media,target,moved:false};
-      target.setPointerCapture(event.pointerId);
-      if(!target.matches('input'))event.preventDefault();event.stopPropagation();
+      // Keep the browser's click activation intact; the player time value uses
+      // it to toggle elapsed/remaining time. A real drag is cancelled in move().
+      event.stopPropagation();
     };
     const move=(event:PointerEvent)=>{
       if(!drag||event.pointerId!==drag.id)return;
       if(!drag.moved&&Math.abs(event.clientX-drag.x)<3)return;
-      if(!drag.moved){drag.media.pause();drag.moved=true;drag.target.classList.add('is-scrubbing');}
+      if(!drag.moved){drag.media.pause();drag.moved=true;drag.target.classList.add('is-scrubbing');drag.target.setPointerCapture(event.pointerId);}
       // Accumulate small deltas so changing Shift mid-drag never jumps the playhead.
       const secondsPerPixel=event.shiftKey ? .05 : .25;
       drag.time=Math.max(0,Math.min(drag.media.duration,drag.time+(event.clientX-drag.lastX)*secondsPerPixel));

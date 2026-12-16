@@ -280,6 +280,13 @@ fn drive_locations() -> Vec<MediaLocation> {
     locations
 }
 
+// Capture labels on the importing PC; another workstation may use the same
+// drive letter for a completely different card.
+pub(crate) fn ingest_source_devices()->Vec<(String,String,bool)>{
+    drive_locations().into_iter().filter(|device|device.available)
+        .map(|device|(device.path,device.name,device.kind=="removable")).collect()
+}
+
 #[tauri::command]
 pub async fn media_source_locations(project_root: String) -> Result<Vec<MediaLocation>, String> {
     tauri::async_runtime::spawn_blocking(move || {

@@ -4366,3 +4366,34 @@ input[type="radio"] {
 
 /* Neutral text selection throughout Pepper, including editable fields. */
 ::selection{background:#fff;color:#202020;text-shadow:none}
+
+
+.table-row.client-row > .client-pin {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #888;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: none;
+}
+.table-row.client-row:hover > .client-pin,
+.table-row.client-row > .client-pin:focus-visible,
+.table-row.client-row > .client-pin.is-pinned { opacity: 1; pointer-events: auto; }
+.table-row.client-row > .client-pin.is-pinned { color: #ddd; }
+.client-pin.is-pinned svg { fill: currentColor; }
+.table-row.client-row > .client-pin:hover { background: transparent; color: #fff; box-shadow: none; }
+.client-pin:hover svg { fill: currentColor; }
+.table-row.client-row > .client-pin:focus-visible { outline: 2px solid var(--pepper-focus); outline-offset: 2px; }
+.table-row.client-row > .client-pin:disabled { cursor: wait; }

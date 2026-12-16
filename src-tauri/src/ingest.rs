@@ -5,6 +5,14 @@ use std::{fs, io::{Read, Write}, path::{Path, PathBuf}};
 use uuid::Uuid;
 #[path = "recording_metadata.rs"]
 mod recording_metadata;
+#[path = "ingest_session.rs"]
+mod session;
+#[path = "ingest_live_progress.rs"]
+mod live_progress;
+#[tauri::command]
+pub async fn ingest_copy_session(project_root:String)->Result<Option<session::CopySession>,String>{
+    crate::background::run(move||session::read_session(Path::new(&project_root))).await?
+}
 pub(crate) use recording_metadata::RecordingMetadata;
 
 // Client browsing is read-only. Retained ingest evidence is used only when the
@@ -97,13 +105,29 @@ pub struct IngestFile {
 struct WriterLease { path: PathBuf, last_heartbeat: std::cell::Cell<std::time::Instant> }
 impl WriterLease { fn heartbeat(&self)->Result<(),String>{if self.last_heartbeat.get().elapsed()<std::time::Duration::from_secs(10){return Ok(());}filetime::set_file_mtime(&self.path,filetime::FileTime::from_system_time(std::time::SystemTime::now())).map_err(|e|e.to_string())?;self.last_heartbeat.set(std::time::Instant::now());Ok(())} }
 impl Drop for WriterLease { fn drop(&mut self) { let _ = fs::remove_file(&self.path); } }
-fn acquire_lease(root: &Path) -> Result<WriterLease, String> {
+fn acquire_lease(root: &Path) -> Result<WriterLease, String> { acquire_named_lease(root,"writer.lock") }
+fn acquire_named_lease(root: &Path, name: &str) -> Result<WriterLease, String> {
     let dir = root.join("_INGEST/state"); fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
-    let path=dir.join("writer.lock");
+    let path=dir.join(name);
     let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e|format!("Ingest is locked by another writer ({}): {e}",path.display()))?;
     let machine=std::env::var("COMPUTERNAME").unwrap_or_else(|_|"unknown".into());let owner=format!("machine={machine}\npid={}\nstarted={}\n",std::process::id(),chrono::Utc::now().to_rfc3339());
     use std::io::Write; f.write_all(owner.as_bytes()).map_err(|e|e.to_string())?; f.sync_all().map_err(|e|e.to_string())?;
     Ok(WriterLease{path,last_heartbeat:std::cell::Cell::new(std::time::Instant::now())})
+}
+
+// Classification and filing can overlap a short collector commit on SMB.
+// Retry that brief contention; keep long-running writers visibly exclusive.
+fn acquire_edit_lease(root:&Path)->Result<WriterLease,String>{
+    for attempt in 0..20 {
+        match acquire_lease(root){
+            Ok(lease)=>return Ok(lease),
+            Err(error)=>{
+                if attempt==19||!root.join("_INGEST/state/writer.lock").exists(){return Err(error);}
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+    unreachable!()
 }
 
 fn manifest_path(root: &Path) -> PathBuf { root.join("_INGEST/state/manifest.json") }
@@ -197,12 +221,13 @@ fn available_space(path:&Path)->Result<u64,String>{
 }
 
 #[derive(Serialize)]
-pub struct LeaseStatus{locked:bool,owner:Option<String>,stale:bool}
+pub struct LeaseStatus{locked:bool,owner:Option<String>,stale:bool,own:bool,collecting:bool,stopping:bool}
 #[derive(Serialize,Deserialize,Clone)]
 pub struct IngestProgress{pub project_root:String,pub phase:String,pub source:String,pub completed:usize,pub total:usize,#[serde(default)]pub bytes_copied:u64,#[serde(default)]pub file_size:u64,#[serde(default)]pub completed_sources:Vec<String>,pub updated_at:String}
 fn write_progress(root:&Path,phase:&str,source:&str,completed:usize,total:usize)->Result<(),String>{
     let previous=fs::read(root.join("_INGEST/state/progress.json")).ok().and_then(|data|serde_json::from_slice::<IngestProgress>(&data).ok());
-    write_progress_detail(root,phase,source,completed,total,0,0,previous.map_or_else(Vec::new,|p|p.completed_sources))
+    let (bytes,size)=previous.as_ref().filter(|p|phase=="verifying"&&p.source==source).map_or((0,0),|p|(p.bytes_copied,p.file_size));
+    write_progress_detail(root,phase,source,completed,total,bytes,size,previous.map_or_else(Vec::new,|p|p.completed_sources))
 }
 fn write_progress_detail(root:&Path,phase:&str,source:&str,completed:usize,total:usize,bytes_copied:u64,file_size:u64,completed_sources:Vec<String>)->Result<(),String>{
     let path=root.join("_INGEST/state/progress.json");
@@ -221,26 +246,21 @@ fn write_progress_detail(root:&Path,phase:&str,source:&str,completed:usize,total
 // Progress is a display hint, not a commit record. A reader/scanner holding this
 // sidecar must not stop collection or filing. The next update will try again.
 fn report_progress(root:&Path,phase:&str,source:&str,completed:usize,total:usize){
+    if root.join("_INGEST/state/collector.lock").exists() && phase=="filing" {return;}
     if let Err(error)=write_progress(root,phase,source,completed,total){
-        let _=append_journal(root,serde_json::json!({"action":"progress_update_deferred","at":chrono::Utc::now().to_rfc3339(),"error":error}));
+        let _=append_journal(root,serde_json::json!({"action":"progress_update_deferred","at":chrono::Utc::now().to_rfc3339(),"error":error,"progress":live_progress::snapshot(root,phase,source,completed,total,0,0,None)}));
     }
 }
 fn report_copy_progress(root:&Path,source:&Path,completed:usize,total:usize,bytes_copied:u64,file_size:u64,completed_sources:&[String]){
     if let Err(error)=write_progress_detail(root,"collecting",&source.to_string_lossy(),completed,total,bytes_copied,file_size,completed_sources.to_vec()){
-        let _=append_journal(root,serde_json::json!({"action":"progress_update_deferred","at":chrono::Utc::now().to_rfc3339(),"error":error}));
+        let _=append_journal(root,serde_json::json!({"action":"progress_update_deferred","at":chrono::Utc::now().to_rfc3339(),"error":error,"progress":live_progress::snapshot(root,"collecting",&source.to_string_lossy(),completed,total,bytes_copied,file_size,Some(completed_sources))}));
     }
 }
 #[tauri::command]
 pub async fn ingest_progress(project_root:String)->Result<Option<IngestProgress>,String>{
     // This is polled while browsing clients. A slow NAS must not block the UI thread.
-    tauri::async_runtime::spawn_blocking(move || {
-        let path=PathBuf::from(project_root).join("_INGEST/state/progress.json");
-        match fs::read(path) {
-            Ok(bytes)=>serde_json::from_slice(&bytes).map(Some).map_err(|e|e.to_string()),
-            Err(error) if error.kind()==std::io::ErrorKind::NotFound=>Ok(None),
-            Err(error)=>Err(error.to_string()),
-        }
-    }).await.map_err(|error|error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || live_progress::read(Path::new(&project_root)))
+        .await.map_err(|error|error.to_string())?
 }
 #[derive(Serialize)]
 pub struct SourceAvailability{pub source:String,pub available:bool}
@@ -333,9 +353,11 @@ pub async fn ingest_lease_status(project_root:String)-> Result<LeaseStatus, Stri
 }
 
 pub fn ingest_lease_status_sync(project_root:String)->LeaseStatus{
- let path=PathBuf::from(project_root).join("_INGEST/state/writer.lock");if !path.exists(){return LeaseStatus{locked:false,owner:None,stale:false}}
+ let dir=PathBuf::from(project_root).join("_INGEST/state");let collecting=dir.join("collector.lock").exists();let path=dir.join(if collecting{"collector.lock"}else{"writer.lock"});if !path.exists(){return LeaseStatus{locked:false,owner:None,stale:false,own:false,collecting:false,stopping:false}}
  let owner=fs::read_to_string(&path).ok();let stale=fs::metadata(&path).ok().and_then(|m|m.modified().ok()).and_then(|t|t.elapsed().ok()).map(|e|e>std::time::Duration::from_secs(180)).unwrap_or(false);
- LeaseStatus{locked:true,owner,stale}
+ let machine=std::env::var("COMPUTERNAME").unwrap_or_else(|_|"unknown".into());
+ let own=owner.as_ref().is_some_and(|o|o.lines().any(|l|l==format!("machine={machine}"))&&o.lines().any(|l|l==format!("pid={}",std::process::id())));
+ LeaseStatus{locked:true,owner,stale,own,collecting,stopping:collecting&&dir.join("stop-request").exists()}
 }
 #[tauri::command]
 pub async fn ingest_recover_stale_lease(project_root:String)-> Result<(), String> {
@@ -343,7 +365,7 @@ pub async fn ingest_recover_stale_lease(project_root:String)-> Result<(), String
 }
 
 pub fn ingest_recover_stale_lease_sync(project_root:String)->Result<(),String>{
- let root=PathBuf::from(project_root);let path=root.join("_INGEST/state/writer.lock");let age=fs::metadata(&path).and_then(|m|m.modified()).and_then(|t|t.elapsed().map_err(std::io::Error::other)).map_err(|e|e.to_string())?;
+ let root=PathBuf::from(project_root);let path=root.join(if root.join("_INGEST/state/collector.lock").exists(){"_INGEST/state/collector.lock"}else{"_INGEST/state/writer.lock"});let age=fs::metadata(&path).and_then(|m|m.modified()).and_then(|t|t.elapsed().map_err(std::io::Error::other)).map_err(|e|e.to_string())?;
  if age<std::time::Duration::from_secs(180){return Err("Writer lease heartbeat is recent; recovery is not available yet".into());}
  let claimed=path.with_file_name(format!("writer.recovered.{}.lock",Uuid::new_v4()));fs::rename(&path,&claimed).map_err(|e|format!("Lease changed during recovery; retry: {e}"))?;
  fs::remove_file(&claimed).map_err(|e|e.to_string())?;
@@ -362,8 +384,11 @@ pub fn ingest_load_sync(project_root: String) -> Result<Manifest, String>{ read_
 
 #[tauri::command]
 pub async fn ingest_collect(project_root: String, sources: Vec<String>) -> Result<Manifest, String> {
-    let root=PathBuf::from(&project_root);let result=tauri::async_runtime::spawn_blocking(move || { let files=crate::media_browser::resolve_paths(sources)?; if files.is_empty(){return Err("No supported media files were found.".into());} collect_sync(project_root,files.into_iter().map(|f|f.path).collect()) }).await.map_err(|e|e.to_string())?;
-    if let Ok(_lease)=acquire_lease(&root){let _=write_progress(&root,if result.is_ok(){"complete"}else{"paused"},"",1,1);}result
+    tauri::async_runtime::spawn_blocking(move || {
+        let files=crate::media_browser::resolve_paths(sources)?;
+        if files.is_empty(){return Err("No supported media files were found.".into());}
+        collect_sync(project_root,files.into_iter().map(|f|f.path).collect())
+    }).await.map_err(|e|e.to_string())?
 }
 
 fn same_source_path(a:&Path,b:&Path)->bool{
@@ -378,8 +403,16 @@ fn same_source_path(a:&Path,b:&Path)->bool{
 fn collect_sync(project_root: String, sources: Vec<String>) -> Result<Manifest, String> {
     let root = PathBuf::from(project_root);
     if !root.is_dir() { return Err("Project folder is unavailable".into()); }
-    let _lease=acquire_lease(&root)?;
-    collect_with_lease(&root, sources, &_lease)
+    let lease=acquire_named_lease(&root,"collector.lock")?;
+    let _=fs::remove_file(root.join("_INGEST/state/stop-request"));
+    session::publish_session(&root,&sources)?;
+    let _=write_progress_detail(&root,"inventorying","",0,sources.len(),0,0,Vec::new());
+    let result=collect_with_lease(&root, sources, &lease);
+    let stopped=root.join("_INGEST/state/stop-request").exists();
+    if let Ok(data)=fs::read(root.join("_INGEST/state/progress.json")){
+        if let Ok(previous)=serde_json::from_slice::<IngestProgress>(&data){let _=write_progress_detail(&root,if result.is_err()||stopped{"paused"}else{"complete"},"",previous.completed,previous.total,0,0,previous.completed_sources);}
+    }
+    result
 }
 
 // Upgrade old records only from their hash-verified originals. The dates saved
@@ -418,8 +451,13 @@ fn backfill_recording_metadata(root: &Path, state: &mut Manifest, lease: &Writer
 fn collect_with_lease(root: &Path, sources: Vec<String>, _lease: &WriterLease) -> Result<Manifest, String> {
     let inbox = root.join("_INGEST/sources"); fs::create_dir_all(&inbox).map_err(|e| e.to_string())?;
     let mut state = read_manifest(&root)?;
-    backfill_recording_metadata(root,&mut state,_lease)?;
+    let concurrent=_lease.path.file_name().is_some_and(|n|n=="collector.lock");
+    if concurrent { let _write=acquire_lease(root)?; backfill_recording_metadata(root,&mut state,_lease)?; }
+    else { backfill_recording_metadata(root,&mut state,_lease)?; }
+    let mut total=sources.len();let mut completed=0;let mut completed_sources:Vec<String>=Vec::new();
     for source in sources {
+        if concurrent && root.join("_INGEST/state/stop-request").exists(){break;}
+
         let src = PathBuf::from(&source);
         if !src.exists() { return Err(format!("Source is unavailable: {source}")); }
         let reserved=root.join("_INGEST");if src.starts_with(&reserved)&&!src.starts_with(&inbox){return Err("Choose files from _INGEST/sources; ingest state files are reserved".into());}
@@ -433,9 +471,12 @@ fn collect_with_lease(root: &Path, sources: Vec<String>, _lease: &WriterLease) -
         let free=available_space(&inbox)?;if required>free.saturating_sub(free/20){return Err(format!("Not enough destination space: need {required} bytes, have {free} bytes available"));}
         fs::create_dir_all(&batch_dir).map_err(|e| e.to_string())?;
         append_journal(&root,serde_json::json!({"action":"source_started","at":chrono::Utc::now().to_rfc3339(),"source":source.clone(),"batch_id":id.clone()}))?;
-        let total=candidates.len();let mut completed=0;let mut completed_sources:Vec<String>=Vec::new();
-        report_progress(&root,"inventorying",&source,0,total);
+        total+=candidates.len().saturating_sub(1);
+        report_progress(&root,"inventorying",&source,completed,total);
         for original in candidates {
+            if concurrent && root.join("_INGEST/state/stop-request").exists(){break;}
+            if concurrent {state=read_manifest(root)?;}
+
             if state.files.iter().any(|f|Path::new(&f.inbox_path)==original){continue;}
             let rel = original.strip_prefix(&selected_root).map_err(|e| e.to_string())?;
             let mut dest = batch_dir.join(rel);
@@ -498,14 +539,97 @@ fn collect_with_lease(root: &Path, sources: Vec<String>, _lease: &WriterLease) -
             let role = match crate::media_browser::media_kind(&original) {Some("video")=>"Full-resolution video",Some("audio")=>"Raw audio",Some("image")=>"Stills",_=>"Unclassified supporting file"};
             let file_id=Uuid::new_v4().to_string();let duplicate_of=state.files.iter().find(|f|f.sha256==original_hash).map(|f|f.id.clone());
             state.files.push(IngestFile { id:file_id, batch_id:id.clone(), collected_at:Some(chrono::Utc::now().to_rfc3339()), newly_collected:true, name: original.file_name().unwrap_or_default().to_string_lossy().into_owned(), source: source.clone(), source_name:src.file_name().unwrap_or_default().to_string_lossy().into_owned(), relative_path: rel.to_string_lossy().into_owned(), inbox_path: dest.to_string_lossy().into_owned(), role: role.into(), size: before.len(), sha256: original_hash.clone(), source_modified: modified, source_created: created, recording_metadata, timestamp_warning, status: "Verified".into(), group_id: None, group_name: None, client: None, clients:Vec::new(),client_paths:Vec::new(),destinations:Vec::new(),duplicate_of,counterpart_id:None });
-            write_manifest(&root,&state)?;
+            if concurrent {
+                // Filing and classification can run while bytes copy. Merge only
+                // the new verified file under the short manifest writer lease.
+                let added=state.files.pop().unwrap();
+                state=commit_collected_file(root,added,_lease)?;
+            }else{write_manifest(root,&state)?;}
             append_journal(&root,serde_json::json!({"action":"collected","at":chrono::Utc::now().to_rfc3339(),"file_id":state.files.last().unwrap().id,"sha256":original_hash}))?;
             completed+=1;completed_sources.push(original.to_string_lossy().into_owned());report_copy_progress(&root,&original,completed,total,before.len(),before.len(),&completed_sources);
         }
         append_journal(&root,serde_json::json!({"action":"source_complete","at":chrono::Utc::now().to_rfc3339(),"source":source.clone(),"batch_id":id,"files":completed}))?;
         if fs::read_dir(&batch_dir).map(|mut d|d.next().is_none()).unwrap_or(false){let _=fs::remove_dir(&batch_dir);}
     }
-    write_manifest(&root, &state)?; Ok(state)
+    if concurrent {read_manifest(root)}else{write_manifest(root,&state)?;Ok(state)}
+}
+
+fn commit_collected_file(root:&Path,mut added:IngestFile,collector:&WriterLease)->Result<Manifest,String>{
+    if let Ok(plan)=read_source_plan(root){
+        if let Some(role)=plan.sources.iter().find(|v|v.get("path").and_then(|v|v.as_str())==Some(added.source.as_str())).and_then(|v|v.get("role")).and_then(|v|v.as_str()){
+            if role_destination(role).is_some(){added.role=role.into();}
+        }
+    }
+    let _write=loop{match acquire_lease(root){Ok(lease)=>break lease,Err(error)=>{
+        let writer=root.join("_INGEST/state/writer.lock");
+        if !writer.exists(){return Err(error);}
+        if fs::metadata(&writer).ok().and_then(|m|m.modified().ok()).and_then(|t|t.elapsed().ok()).is_some_and(|age|age>std::time::Duration::from_secs(180)){
+            return Err("The manifest writer became inactive. Recover the inactive session, then resume copying.".into());
+        }
+        collector.heartbeat()?;std::thread::sleep(std::time::Duration::from_millis(100));
+    }}};
+    let mut state=read_manifest(root)?;
+    state.reviewed_groups.retain(|g|g!="ungrouped");state.files.push(added);
+    write_manifest(root,&state)?;Ok(state)
+}
+
+/// Only manifest IDs are accepted: callers cannot supply filesystem deletion paths.
+#[tauri::command]
+pub async fn ingest_delete_collected(project_root:String,file_ids:Vec<String>)->Result<Manifest,String>{
+    crate::background::run(move||delete_collected_sync(Path::new(&project_root),file_ids)).await?
+}
+fn delete_collected_sync(root:&Path,file_ids:Vec<String>)->Result<Manifest,String>{
+    if file_ids.is_empty(){return Err("Select at least one collected file".into());}
+    let _collector=acquire_named_lease(root,"collector.lock")?;
+    let _writer=acquire_lease(root)?;
+    let mut state=read_manifest(root)?;
+    let ids:std::collections::HashSet<_>=file_ids.into_iter().collect();
+    if ids.iter().any(|id|!state.files.iter().any(|file|&file.id==id)){
+        return Err("The media selection changed. Refresh and try again.".into());
+    }
+    let canonical_root=root.canonicalize().map_err(|e|e.to_string())?;
+    let inbox=root.join("_INGEST/sources").canonicalize().map_err(|e|e.to_string())?;
+    if !inbox.starts_with(&canonical_root){return Err("The project inbox points outside this project".into());}
+    let mut paths=Vec::new();
+    for file in state.files.iter().filter(|file|ids.contains(&file.id)){
+        if file.status=="Filed"||!file.destinations.is_empty(){return Err(format!("{} has already been organised",file.name));}
+        let path=Path::new(&file.inbox_path);
+        let candidate=match path.canonicalize(){Ok(path)=>path,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e.to_string())};
+        if !candidate.starts_with(&inbox)||!candidate.is_file(){return Err(format!("{} is outside the collected media inbox",file.name));}
+        // In-place imports are originals, even though they live in the inbox.
+        let source=Path::new(&file.source);
+        if [source.to_path_buf(),source.join(&file.relative_path)].iter().any(|original|original.canonicalize().is_ok_and(|original|original==candidate)){
+            continue;
+        }
+        if state.files.iter().any(|other|!ids.contains(&other.id)&&Path::new(&other.inbox_path).canonicalize().is_ok_and(|other|other==candidate)){
+            return Err(format!("{} shares a collected copy with unselected media",file.name));
+        }
+        if !paths.contains(&candidate){paths.push(candidate);}
+    }
+    append_journal(root,serde_json::json!({"action":"remove_collected","at":chrono::Utc::now().to_rfc3339(),"file_ids":ids}))?;
+    // Stage removals beside each copy; a failed manifest commit can restore them.
+    let mut moved:Vec<(PathBuf,PathBuf)>=Vec::new();
+    let result=(||{
+        for path in paths {
+            let removed=path.with_file_name(format!(".removed-{}",Uuid::new_v4()));
+            fs::rename(&path,&removed).map_err(|e|format!("Could not delete collected copy {}: {e}",path.display()))?;
+            moved.push((path,removed));
+        }
+        state.files.retain(|file|!ids.contains(&file.id));
+        for file in &mut state.files {
+            if file.duplicate_of.as_ref().is_some_and(|id|ids.contains(id)){file.duplicate_of=None;}
+            if file.counterpart_id.as_ref().is_some_and(|id|ids.contains(id)){file.counterpart_id=None;}
+        }
+        state.reviewed_groups.clear();
+        write_manifest(root,&state)
+    })();
+    if let Err(error)=result{
+        let mut restore_errors=Vec::new();
+        for (original,removed) in moved.iter().rev(){if let Err(e)=fs::rename(removed,original){restore_errors.push(format!("{}: {e}",removed.display()));}}
+        return Err(if restore_errors.is_empty(){error}else{format!("{error}. Could not restore staged copies: {}",restore_errors.join("; "))});
+    }
+    for (_,removed) in moved {fs::remove_file(&removed).map_err(|e|format!("Removed from Collect, but could not clean up {}: {e}",removed.display()))?;}
+    Ok(state)
 }
 
 #[tauri::command]
@@ -514,7 +638,7 @@ pub async fn ingest_save(project_root: String, manifest: Manifest) -> Result<(),
 }
 
 pub fn ingest_save_sync(project_root: String, manifest: Manifest) -> Result<(), String>{
-    let root=PathBuf::from(project_root);let _lease=acquire_lease(&root)?;
+    let root=PathBuf::from(project_root);let _lease=acquire_edit_lease(&root)?;
     let current=read_manifest(&root)?;
     if manifest.files.iter().any(|f|!current.files.iter().any(|c|c.id==f.id)) {return Err("Manifest includes unknown files; refresh ingest state before saving".into());}
     let mut merged=current;
@@ -531,14 +655,14 @@ pub fn ingest_save_sync(project_root: String, manifest: Manifest) -> Result<(), 
 #[tauri::command]
 pub async fn ingest_file(project_root:String,eligible_client_paths:Option<Vec<String>>)->Result<Manifest,String>{
     let root=PathBuf::from(&project_root);let result=tauri::async_runtime::spawn_blocking(move||file_selected_sync(project_root,eligible_client_paths)).await.map_err(|e|e.to_string())?;
-    if let Ok(_lease)=acquire_lease(&root){let _=write_progress(&root,if result.is_ok(){"complete"}else{"paused"},"",1,1);}result
+    if !root.join("_INGEST/state/collector.lock").exists(){if let Ok(_lease)=acquire_lease(&root){let _=write_progress(&root,if result.is_ok(){"complete"}else{"paused"},"",1,1);}}result
 }
 #[tauri::command]
 pub async fn ingest_file_ids(project_root:String,file_ids:Vec<String>)->Result<Manifest,String>{
     if file_ids.is_empty(){return Err("Choose at least one staged file to organise".into());}
     let root=PathBuf::from(&project_root);let ids:std::collections::HashSet<String>=file_ids.into_iter().collect();
     let result=tauri::async_runtime::spawn_blocking(move||file_selected_sync_filtered(project_root,None,Some(ids))).await.map_err(|e|e.to_string())?;
-    if let Ok(_lease)=acquire_lease(&root){let _=write_progress(&root,if result.is_ok(){"complete"}else{"paused"},"",1,1);}result
+    if !root.join("_INGEST/state/collector.lock").exists(){if let Ok(_lease)=acquire_lease(&root){let _=write_progress(&root,if result.is_ok(){"complete"}else{"paused"},"",1,1);}}result
 }
 #[cfg(test)]
 fn file_sync(project_root:String)->Result<Manifest,String>{file_selected_sync(project_root,None)}
@@ -546,7 +670,7 @@ fn file_selected_sync(project_root:String,eligible_client_paths:Option<Vec<Strin
     file_selected_sync_filtered(project_root,eligible_client_paths,None)
 }
 fn file_selected_sync_filtered(project_root:String,eligible_client_paths:Option<Vec<String>>,eligible_file_ids:Option<std::collections::HashSet<String>>)->Result<Manifest,String>{
-    let root=PathBuf::from(project_root);let _lease=acquire_lease(&root)?;let mut state=read_manifest(&root)?;
+    let root=PathBuf::from(project_root);let _lease=acquire_edit_lease(&root)?;let mut state=read_manifest(&root)?;
     file_with_lease(&root, &mut state, eligible_client_paths, eligible_file_ids, &_lease)
 }
 fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option<Vec<String>>, eligible_file_ids:Option<std::collections::HashSet<String>>, _lease:&WriterLease)->Result<Manifest,String>{
@@ -621,6 +745,7 @@ fn copy_project_media_sync(project_root:String,client_path:String,files:Vec<Proj
             if !unique.insert(normalized_path(&source)){return Err("The same source was selected more than once".into());}
             selected.push((source,file.role));
         }
+        let _collector=acquire_named_lease(&root,"collector.lock")?;
         let lease=acquire_lease(&root)?;
         let mut state=collect_with_lease(&root,selected.iter().map(|(p,_)|p.to_string_lossy().into_owned()).collect(),&lease)?;
         let mut ids=std::collections::HashSet::new();
@@ -662,6 +787,56 @@ fn copy_project_media_sync(project_root:String,client_path:String,files:Vec<Proj
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_collected_removes_multiple_copies_and_preserves_sources_and_other_media(){
+        let temp=tempfile::tempdir().unwrap();let root=temp.path().join("show");fs::create_dir_all(&root).unwrap();
+        let sources:Vec<_>=(0..3).map(|n|{let path=temp.path().join(format!("Take_{n}.wav"));fs::write(&path,format!("audio {n}")).unwrap();path}).collect();
+        let state=collect_sync(root.to_string_lossy().into_owned(),sources.iter().map(|p|p.to_string_lossy().into_owned()).collect()).unwrap();
+        let removed:Vec<_>=state.files[..2].iter().map(|file|file.id.clone()).collect();
+        let next=delete_collected_sync(&root,removed).unwrap();
+        assert_eq!(next.files.len(),1);
+        assert_eq!(next.files[0].id,state.files[2].id);
+        for (n,source) in sources.iter().enumerate(){assert_eq!(fs::read(source).unwrap(),format!("audio {n}").as_bytes());}
+        for file in &state.files[..2]{assert!(!Path::new(&file.inbox_path).exists());}
+        assert!(Path::new(&next.files[0].inbox_path).exists());
+        assert_eq!(read_manifest(&root).unwrap().files.len(),1);
+    }
+    #[test]
+    fn delete_collected_rejects_external_paths_filed_media_and_active_collection(){
+        let temp=tempfile::tempdir().unwrap();let root=temp.path().join("show");fs::create_dir_all(&root).unwrap();
+        let source=temp.path().join("Take.wav");fs::write(&source,b"original").unwrap();
+        let mut state=collect_sync(root.to_string_lossy().into_owned(),vec![source.to_string_lossy().into_owned()]).unwrap();
+        let ids=vec![state.files[0].id.clone()];let inbox=state.files[0].inbox_path.clone();
+        let lease=acquire_named_lease(&root,"collector.lock").unwrap();
+        assert!(delete_collected_sync(&root,ids.clone()).is_err());drop(lease);
+        state.files[0].inbox_path=source.to_string_lossy().into_owned();write_manifest(&root,&state).unwrap();
+        assert!(delete_collected_sync(&root,ids.clone()).err().unwrap().contains("outside"));
+        assert_eq!(fs::read(&source).unwrap(),b"original");assert!(Path::new(&inbox).exists());
+        state.files[0].inbox_path=inbox;state.files[0].status="Filed".into();write_manifest(&root,&state).unwrap();
+        assert!(delete_collected_sync(&root,ids).err().unwrap().contains("organised"));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn delete_collected_restores_copies_if_one_is_locked(){
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp=tempfile::tempdir().unwrap();let root=temp.path().join("show");fs::create_dir_all(&root).unwrap();
+        let sources:Vec<_>=(0..2).map(|n|{let path=temp.path().join(format!("Take_{n}.wav"));fs::write(&path,format!("audio {n}")).unwrap();path.to_string_lossy().into_owned()}).collect();
+        let state=collect_sync(root.to_string_lossy().into_owned(),sources).unwrap();
+        let lock=fs::OpenOptions::new().read(true).share_mode(0).open(&state.files[1].inbox_path).unwrap();
+        assert!(delete_collected_sync(&root,state.files.iter().map(|file|file.id.clone()).collect()).is_err());
+        drop(lock);
+        assert_eq!(read_manifest(&root).unwrap().files.len(),2);
+        for file in &state.files{assert_eq!(hash(Path::new(&file.inbox_path)).unwrap(),file.sha256);}
+    }
+    #[test]
+    fn delete_collected_preserves_in_place_originals(){
+        let temp=tempfile::tempdir().unwrap();let root=temp.path().join("show");let inbox=root.join("_INGEST/sources/card");
+        fs::create_dir_all(&inbox).unwrap();let source=inbox.join("Take.wav");fs::write(&source,b"original").unwrap();
+        let state=collect_sync(root.to_string_lossy().into_owned(),vec![source.to_string_lossy().into_owned()]).unwrap();
+        let next=delete_collected_sync(&root,vec![state.files[0].id.clone()]).unwrap();
+        assert!(next.files.is_empty());assert_eq!(fs::read(source).unwrap(),b"original");
+    }
 
     fn copy_request(source:&Path)->ProjectMediaCopy{ProjectMediaCopy{source:source.to_string_lossy().into_owned(),role:"Raw audio".into()}}
     fn copy_to(root:&Path,client:&Path,files:Vec<ProjectMediaCopy>)->Result<ProjectMediaCopyResult,String>{
@@ -975,5 +1150,130 @@ mod tests {
         let lock=root.join("_INGEST/state/writer.lock");fs::create_dir_all(lock.parent().unwrap()).unwrap();fs::write(&lock,b"dead owner").unwrap();filetime::set_file_mtime(&lock,filetime::FileTime::from_unix_time(0,0)).unwrap();
         append_journal(&root,serde_json::json!({"action":"transfer_started","temp_path":tmp})).unwrap();ingest_recover_stale_lease_sync(root.to_string_lossy().into_owned()).unwrap();
         assert!(!tmp.exists());assert!(!lock.exists());
+    }
+}
+
+#[derive(Serialize,Deserialize,Clone,Default)]
+pub struct SourcePlan { revision:String, sources:Vec<serde_json::Value> }
+fn read_source_plan(root:&Path)->Result<SourcePlan,String>{
+    let path=root.join("_INGEST/state/selection.json");
+    match fs::read(path){Ok(data)=>serde_json::from_slice(&data).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(SourcePlan::default()),Err(e)=>Err(e.to_string())}
+}
+#[tauri::command]
+pub async fn ingest_source_plan(project_root:String)->Result<SourcePlan,String>{
+    crate::background::run(move||read_source_plan(Path::new(&project_root))).await?
+}
+#[tauri::command]
+pub async fn ingest_stage_sources(project_root:String,revision:String,sources:Vec<serde_json::Value>)->Result<SourcePlan,String>{
+    crate::background::run(move||{
+        let root=Path::new(&project_root);let _lease=acquire_edit_lease(root)?;
+        if root.join("_INGEST/state/collector.lock").exists(){return Err("Wait until copying stops before changing the source selection.".into());}
+        if read_source_plan(root)?.revision!=revision{return Err("The media selection changed on another PC. Refresh and try again.".into());}
+        let plan=SourcePlan{revision:Uuid::new_v4().to_string(),sources};
+        let path=root.join("_INGEST/state/selection.json");let temp=path.with_extension(format!("{}.tmp",Uuid::new_v4()));
+        let mut file=fs::File::create(&temp).map_err(|e|e.to_string())?;
+        serde_json::to_writer(&mut file,&plan).map_err(|e|e.to_string())?;file.sync_all().map_err(|e|e.to_string())?;drop(file);atomic_replace(&temp,&path)?;Ok(plan)
+    }).await?
+}
+#[tauri::command]
+pub async fn ingest_stop(project_root:String)->Result<(),String>{
+    crate::background::run(move||{
+        let root=Path::new(&project_root);
+        if !root.join("_INGEST/state/collector.lock").exists(){return Ok(());}
+        fs::write(root.join("_INGEST/state/stop-request"),b"stop after current verified file").map_err(|e|e.to_string())
+    }).await?
+}
+
+#[tauri::command]
+pub async fn ingest_eject_source(project_root:String,path:String)->Result<(),String>{
+    crate::background::run(move||{
+        let root=Path::new(&project_root);
+        session::ensure_can_eject(root,&path)?;
+        eject_removable_volume(&path)
+    }).await?
+}
+#[cfg(windows)]
+fn eject_removable_volume(path:&str)->Result<(),String>{
+    use std::os::windows::{ffi::OsStrExt,io::{FromRawHandle,AsRawHandle}};
+    let bytes=path.as_bytes();
+    if bytes.len()!=3||!bytes[0].is_ascii_alphabetic()||bytes[1]!=b':'||!matches!(bytes[2],b'/'|b'\\'){return Err("Choose a removable drive root.".into());}
+    let wide:Vec<u16>=std::ffi::OsStr::new(path).encode_wide().chain(Some(0)).collect();
+    #[link(name="kernel32")] unsafe extern "system" {
+        fn GetDriveTypeW(root:*const u16)->u32;
+        fn CreateFileW(name:*const u16,access:u32,share:u32,security:*mut std::ffi::c_void,creation:u32,flags:u32,template:*mut std::ffi::c_void)->*mut std::ffi::c_void;
+        fn DeviceIoControl(device:*mut std::ffi::c_void,code:u32,input:*mut std::ffi::c_void,input_size:u32,output:*mut std::ffi::c_void,output_size:u32,returned:*mut u32,overlapped:*mut std::ffi::c_void)->i32;
+    }
+    if unsafe{GetDriveTypeW(wide.as_ptr())}!=2{return Err("Only removable media can be ejected here.".into());}
+    let device=format!(r"\\.\{}",&path[..2]);let device:Vec<u16>=std::ffi::OsStr::new(&device).encode_wide().chain(Some(0)).collect();
+    let handle=unsafe{CreateFileW(device.as_ptr(),0xC0000000,3,std::ptr::null_mut(),3,0,std::ptr::null_mut())};
+    if handle as isize == -1{return Err(format!("Could not open the drive for safe ejection: {}",std::io::Error::last_os_error()));}
+    let file=unsafe{fs::File::from_raw_handle(handle)};
+    // Windows refuses the lock if another app still has files open. Never
+    // force removal or report success when the device rejects safe ejection.
+    for code in [0x00090018,0x00090020,0x002D4808] {
+        let mut returned=0;
+        if unsafe{DeviceIoControl(file.as_raw_handle(),code,std::ptr::null_mut(),0,std::ptr::null_mut(),0,&mut returned,std::ptr::null_mut())}==0{
+            return Err(format!("Could not safely eject the drive. Close any previews or apps using it and retry: {}",std::io::Error::last_os_error()));
+        }
+    }
+    Ok(())
+}
+#[cfg(not(windows))]
+fn eject_removable_volume(_path:&str)->Result<(),String>{Err("Eject this device using your operating system.".into())}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    fn setup()->(tempfile::TempDir,PathBuf,PathBuf){
+        let temp=tempfile::tempdir().unwrap();let root=temp.path().join("project");fs::create_dir(&root).unwrap();
+        let source=temp.path().join("recording.wav");fs::write(&source,b"source recording").unwrap();(temp,root,source)
+    }
+    #[test]
+    fn reopened_collector_has_local_identity_and_accepts_stop_without_unlocking(){
+        let (_temp,root,_source)=setup();let lease=acquire_named_lease(&root,"collector.lock").unwrap();
+        let status=ingest_lease_status_sync(root.to_string_lossy().into_owned());
+        assert!(status.collecting&&status.own&&!status.stale);
+        assert!(acquire_named_lease(&root,"collector.lock").is_err());
+        tauri::async_runtime::block_on(ingest_stop(root.to_string_lossy().into_owned())).unwrap();
+        assert!(ingest_lease_status_sync(root.to_string_lossy().into_owned()).stopping);
+        assert!(lease.path.exists());drop(lease);
+        assert!(!ingest_lease_status_sync(root.to_string_lossy().into_owned()).locked);
+    }
+    #[test]
+    fn stopped_collection_keeps_queue_and_resume_verifies_without_duplicates(){
+        let (_temp,root,source)=setup();let original=fs::read(&source).unwrap();
+        let lease=acquire_named_lease(&root,"collector.lock").unwrap();
+        fs::write(root.join("_INGEST/state/stop-request"),b"stop").unwrap();
+        assert!(collect_with_lease(&root,vec![source.to_string_lossy().into_owned()],&lease).unwrap().files.is_empty());drop(lease);
+        let next=collect_sync(root.to_string_lossy().into_owned(),vec![source.to_string_lossy().into_owned()]).unwrap();
+        assert_eq!(next.files.len(),1);assert_eq!(fs::read(&source).unwrap(),original);
+        assert_eq!(hash(Path::new(&next.files[0].inbox_path)).unwrap(),next.files[0].sha256);
+        let again=collect_sync(root.to_string_lossy().into_owned(),vec![source.to_string_lossy().into_owned()]).unwrap();assert_eq!(again.files.len(),1);
+    }
+    #[test]
+    fn grouping_and_filing_while_collecting_survive_the_next_commit(){
+        let (_temp,root,source)=setup();let mut state=collect_sync(root.to_string_lossy().into_owned(),vec![source.to_string_lossy().into_owned()]).unwrap();
+        fs::create_dir_all(root.join("Client/01_MEDIA/040_AUDIO_RAW")).unwrap();
+        let collector=acquire_named_lease(&root,"collector.lock").unwrap();
+        state.files[0].group_name=Some("Keep group".into());state.files[0].clients=vec!["Client".into()];state.files[0].client_paths=vec!["Client".into()];
+        let mut added=state.files[0].clone();added.id=Uuid::new_v4().to_string();added.source="next.wav".into();added.clients.clear();added.client_paths.clear();added.group_name=None;
+        ingest_save_sync(root.to_string_lossy().into_owned(),state).unwrap();
+        let filed=file_selected_sync(root.to_string_lossy().into_owned(),None).unwrap();assert_eq!(filed.files[0].status,"Filed");
+        let merged=commit_collected_file(&root,added,&collector).unwrap();assert_eq!(merged.files.len(),2);
+        assert_eq!(merged.files[0].status,"Filed");assert_eq!(merged.files[0].group_name.as_deref(),Some("Keep group"));assert_eq!(merged.files[0].destinations.len(),1);
+    }
+    #[test]
+    fn shared_selection_rejects_stale_writers_and_preserves_source_types(){
+        let (_temp,root,source)=setup();
+        let plan=tauri::async_runtime::block_on(ingest_stage_sources(root.to_string_lossy().into_owned(),"".into(),vec![serde_json::json!({"path":source,"role":"Clean audio"})])).unwrap();
+        assert!(!plan.revision.is_empty());
+        assert!(tauri::async_runtime::block_on(ingest_stage_sources(root.to_string_lossy().into_owned(),"".into(),Vec::new())).is_err());
+        let state=collect_sync(root.to_string_lossy().into_owned(),vec![source.to_string_lossy().into_owned()]).unwrap();assert_eq!(state.files[0].role,"Clean audio");
+        assert_eq!(read_source_plan(&root).unwrap().revision,plan.revision);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn ejection_rejects_arbitrary_paths_and_local_drives(){
+        assert!(eject_removable_volume("C:/folder").is_err());assert!(eject_removable_volume("C:/").is_err());
     }
 }

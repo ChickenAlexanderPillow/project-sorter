@@ -1,0 +1,27 @@
+{
+  "run": "d7c02703f50b4e2f89f5ca2598ee81ec",
+  "mode": "pair",
+  "outcome": "failed",
+  "build": "a164a116793a1fa3ef272b1623da44e82cab52f9e456c147457bdc23f99652e3",
+  "failureAtJob": "job046",
+  "roles": {
+    "a": {
+      "machine": "bab9664c215ff1a9",
+      "accountHash": "9d5e12ca4d7f0a7e",
+      "wins": 23,
+      "readyIntervalMedianMs": 7635.5,
+      "elapsedToFailureMs": 468088,
+      "failure": "TimeoutException"
+    },
+    "b": {
+      "machine": "0ff349bdaadafa3c",
+      "accountHash": "1fae3e4dcfff2315",
+      "wins": 23,
+      "readyIntervalMedianMs": 8175.0,
+      "elapsedToFailureMs": 513053,
+      "failure": "TimeoutException"
+    }
+  },
+  "denialSha256": "0dfda11aea6d418144f0e66a6fbf16529706298f80ecb6dca35169b487b190ac",
+  "details": "Both timed out. PC B reported waiting for a-job046-denied.json. Its valid digest was confirmed from A. No claim or completion for job046."
+}

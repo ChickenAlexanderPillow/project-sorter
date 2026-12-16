@@ -27,9 +27,14 @@ mod file_locations;
 mod takehome;
 mod workspace;
 mod background;
+mod computer_names;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 struct ClientInfo {
+    #[serde(default)]
+    identity: Option<ClientIdentity>,
+    #[serde(default)]
+    approval_identity_changed: bool,
     name: String,
     path: String,
     #[serde(default)]
@@ -38,10 +43,40 @@ struct ClientInfo {
     huddle_template: Option<String>,
     #[serde(default)]
     sponsored: bool,
+    #[serde(default)]
+    pinned: bool,
     season: Option<String>,
     status: String,
     missing: Vec<String>,
     export_status: ExportStatus,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct IdentityCompany { id: String, name: String }
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct IdentityPerson { id: String, name: String, #[serde(default)] title: String, company_id: String }
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct ClientIdentity { companies: Vec<IdentityCompany>, #[serde(default)] people: Vec<IdentityPerson> }
+impl ClientIdentity {
+    fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new(); let mut names = HashSet::new();
+        if self.companies.is_empty() { return Err("Add at least one company".into()); }
+        for company in &self.companies {
+            if company.id.trim().is_empty() || company.name.trim().is_empty() || company.name.chars().any(char::is_control)
+                || !ids.insert(company.id.clone()) || !names.insert(company.name.trim().to_lowercase()) {
+                return Err("Company names and IDs must be nonempty and unique".into());
+            }
+        }
+        if self.people.len() > 4 { return Err("Add up to four people".into()); }
+        let mut people = HashSet::new();
+        for person in &self.people {
+            if person.id.trim().is_empty() || person.name.trim().is_empty() || !ids.contains(&person.company_id) || !people.insert(&person.id)
+                || person.name.chars().chain(person.title.chars()).any(char::is_control) {
+                return Err("Each person needs a unique ID, name and valid company".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -818,7 +853,10 @@ fn read_frameio_record(video_path: &Path) -> Option<FrameIoRecord> {
 fn scan_approval_versions(exports_dir: &Path) -> Result<Vec<ExportVersion>, String> {
     let approval_dir = exports_dir.join("APPROVAL");
     let mut files = Vec::new();
-    let approval_dirs = [approval_dir.clone(), approval_dir.join("SUPERSEDED")];
+    let mut approval_dirs = vec![approval_dir.clone(), approval_dir.join("SUPERSEDED")];
+    if let Ok(entries)=fs::read_dir(approval_dir.join("SUPERSEDED")){
+        approval_dirs.extend(entries.flatten().filter(|entry|entry.file_type().is_ok_and(|kind|kind.is_dir())&&entry.file_name().to_string_lossy().starts_with("IDENTITY-")).map(|entry|entry.path()));
+    }
     for directory in approval_dirs {
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
@@ -871,7 +909,7 @@ fn scan_approval_versions(exports_dir: &Path) -> Result<Vec<ExportVersion>, Stri
             .then_with(|| left.filename.to_lowercase().cmp(&right.filename.to_lowercase()))
     });
     let mut seen_names = HashSet::new();
-    files.retain(|file| seen_names.insert(file.filename.to_lowercase()));
+    files.retain(|file| file.relative_path.contains("IDENTITY-") || seen_names.insert(file.filename.to_lowercase()));
     Ok(files)
 }
 
@@ -1992,10 +2030,12 @@ fn affected_clients(event: &Event, root: &Path) -> (bool, HashSet<String>) {
 fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
     let metadata = fs::read(path.join(".pepper-client.json")).ok()
         .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok());
+    let identity = metadata.as_ref().and_then(|v| v.get("identity")).and_then(|v| serde_json::from_value::<ClientIdentity>(v.clone()).ok()).filter(|v| v.validate().is_ok());
     let client_type = metadata.as_ref().and_then(|v|v.get("client_type")).and_then(|v|v.as_str()).map(str::to_owned);
     let huddle_template = metadata.as_ref().and_then(|v|v.get("huddle_template")).and_then(|v|v.as_str()).map(str::to_owned);
     let sponsored = metadata.as_ref().and_then(|value| value.get("sponsored")).and_then(|value| value.as_bool())
         .unwrap_or_else(|| name.to_ascii_uppercase().split('_').any(|token| token == "SPONSORED"));
+    let pinned = metadata.as_ref().and_then(|value| value.get("pinned")).and_then(|value| value.as_bool()).unwrap_or(false);
     let season = path.parent()
         .and_then(|parent| parent.file_name())
         .and_then(|value| value.to_str())
@@ -2003,11 +2043,14 @@ fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
         .map(str::to_string);
     if name.starts_with("XX") {
         return ClientInfo {
+            approval_identity_changed: false,
+            identity: identity.clone(),
             name: name.to_string(),
             path: path.to_string_lossy().to_string(),
             client_type,
             huddle_template,
             sponsored,
+            pinned,
             season,
             status: "Not a client".to_string(),
             missing: Vec::new(),
@@ -2068,11 +2111,14 @@ fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
     };
 
     ClientInfo {
+        approval_identity_changed: approval_identity_changed(path,identity.as_ref()),
+        identity,
         name: name.to_string(),
         path: path.to_string_lossy().to_string(),
         client_type,
         huddle_template,
         sponsored,
+        pinned,
         season,
         status: status.to_string(),
         missing,
@@ -2797,8 +2843,8 @@ fn set_watch_root_sync(
 }
 
 #[tauri::command]
-async fn create_client(project_root:String,client_name:String,client_type:String,huddle_template:Option<String>,season:Option<String>,resource_mappings:HashMap<String,String>,sponsored:Option<bool>)->Result<(),String>{
-    tauri::async_runtime::spawn_blocking(move||create_client_with_resources(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored.unwrap_or(false))).await.map_err(|error|error.to_string())?
+async fn create_client(project_root:String,client_name:String,client_type:String,huddle_template:Option<String>,season:Option<String>,resource_mappings:HashMap<String,String>,sponsored:Option<bool>,identity:Option<ClientIdentity>)->Result<(),String>{
+    tauri::async_runtime::spawn_blocking(move||create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored.unwrap_or(false),identity)).await.map_err(|error|error.to_string())?
 }
 
 #[tauri::command]
@@ -2835,12 +2881,79 @@ fn set_client_huddle_template_sync(client_path:String,huddle_template:String)->R
 }
 
 /// Sponsorship is shared with thumbnail ingestion through the client manifest.
+fn approval_identity_changed(root:&Path,identity:Option<&ClientIdentity>)->bool{
+    let Some(identity)=identity else{return false};
+    let label=identity.companies.iter().map(|c|c.name.trim()).collect::<Vec<_>>().join(" & ");
+    let Ok(versions)=scan_approval_versions(&root.join("03_EXPORTS")) else{return false};
+    let Some(version)=versions.first() else{return false};
+    let path=root.join("03_EXPORTS/APPROVAL/JSON").join(format!("{}.review.json",version.filename));
+    fs::read(path).ok().and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|v|v.get("client").and_then(|v|v.as_str()).map(|v|v!=label)).unwrap_or(false)
+}
+
+#[tauri::command]
+async fn request_approval_identity_refresh(client_path:String)->Result<(),String>{
+    crate::background::run(move||{
+        let root=PathBuf::from(client_path);
+        if !root.is_dir(){return Err("Client folder is unavailable".into())}
+        if root.join("04_FINAL").read_dir().map(|entries|entries.flatten().any(|e|is_video_file(&e.path()))).unwrap_or(false){return Err("This entry is already published".into())}
+        let exports=root.join("03_EXPORTS");
+        let versions=scan_approval_versions(&exports)?;
+        let version=versions.first().ok_or("No approval copy is available")?;
+        let stem=version.filename.strip_suffix("_APPROVAL_1080p_WM_TC.mp4").ok_or("Unsupported approval filename")?;
+        let filename=format!("{stem}.mp4");
+        let pending=exports.join("APPROVAL/PENDING").join(&filename);
+        let source=if pending.is_file(){format!("APPROVAL/PENDING/{filename}")}else if exports.join(&filename).is_file(){filename}else{return Err("The original clean export is unavailable".into())};
+        let marker=exports.join(".pepper-approval-refresh.json");
+        let mut file=fs::OpenOptions::new().write(true).create_new(true).open(marker).map_err(|e|format!("An approval refresh is already pending or cannot be requested ({e})"))?;
+        file.write_all(&serde_json::to_vec(&serde_json::json!({"request_id":uuid::Uuid::new_v4().to_string(),"source":source})).map_err(|e|e.to_string())?).and_then(|_|file.sync_all()).map_err(|e|e.to_string())
+    }).await?
+}
+
+#[tauri::command]
+async fn set_client_identity(client_path: String, identity: ClientIdentity) -> Result<(), String> {
+    crate::background::run(move || {
+        identity.validate()?;
+        let root = PathBuf::from(client_path);
+        if !root.is_dir() { return Err("Client folder is unavailable".into()); }
+        let lock_path = root.join(".pepper-client-metadata.lock");
+        let lock = fs::OpenOptions::new().write(true).create_new(true).open(&lock_path)
+            .map_err(|e| format!("Client details are being updated elsewhere; retry shortly ({e})"))?;
+        let result = (|| {
+            let path = root.join(".pepper-client.json");
+            let mut metadata = match fs::read(&path) {
+                Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|e| e.to_string())?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => serde_json::json!({"schema_version":1}),
+                Err(e) => return Err(e.to_string()),
+            };
+            metadata.as_object_mut().ok_or("Client metadata must be an object")?.insert("identity".into(), serde_json::to_value(identity).map_err(|e|e.to_string())?);
+            let temp=root.join(format!(".pepper-client-{}.tmp",uuid::Uuid::new_v4()));
+            let result=(|| {
+                let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e|e.to_string())?;
+                file.write_all(&serde_json::to_vec_pretty(&metadata).map_err(|e|e.to_string())?).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
+                drop(file); replace_client_metadata(&temp,&path)
+            })();
+            if result.is_err(){let _=fs::remove_file(temp);} result
+        })();
+        drop(lock);let _=fs::remove_file(lock_path);result
+    }).await?
+}
+
 #[tauri::command]
 async fn set_client_sponsored(client_path: String, sponsored: bool) -> Result<(), String> {
     crate::background::run(move || set_client_sponsored_sync(client_path, sponsored)).await?
 }
 
+#[tauri::command]
+async fn set_client_pinned(client_path: String, pinned: bool, only_if_unset: Option<bool>) -> Result<(), String> {
+    crate::background::run(move || set_client_flag_sync(client_path, "pinned", pinned, only_if_unset.unwrap_or(false))).await?
+}
+
 fn set_client_sponsored_sync(client_path: String, sponsored: bool) -> Result<(), String> {
+    set_client_flag_sync(client_path, "sponsored", sponsored, false)
+}
+
+fn set_client_flag_sync(client_path: String, flag: &str, value: bool, only_if_unset: bool) -> Result<(), String> {
     let root = PathBuf::from(client_path);
     if !root.is_dir() { return Err("Client folder is unavailable".into()); }
     let metadata_path = root.join(".pepper-client.json");
@@ -2855,7 +2968,8 @@ fn set_client_sponsored_sync(client_path: String, sponsored: bool) -> Result<(),
             Err(error) => return Err(format!("Could not read client metadata: {error}")),
         };
         let object = metadata.as_object_mut().ok_or("Client metadata must be a JSON object")?;
-        object.insert("sponsored".into(), serde_json::json!(sponsored));
+        if only_if_unset && object.contains_key(flag) { return Ok(()); }
+        object.insert(flag.into(), serde_json::json!(value));
         let temp = root.join(format!(".pepper-client-{}.tmp", uuid::Uuid::new_v4()));
         let result = (|| {
             let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)
@@ -2893,6 +3007,7 @@ fn create_client_sync(
     create_client_with_resources(project_root, client_name, client_type, huddle_template, season, HashMap::new(), false)
 }
 
+#[cfg(test)]
 fn create_client_with_resources(
     project_root: String,
     client_name: String,
@@ -2902,6 +3017,23 @@ fn create_client_with_resources(
     resource_mappings: HashMap<String, String>,
     sponsored: bool,
 ) -> Result<(), String> {
+    create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored,None)
+}
+
+fn create_client_with_identity(
+    project_root: String,
+    client_name: String,
+    client_type: String,
+    huddle_template: Option<String>,
+    season: Option<String>,
+    resource_mappings: HashMap<String, String>,
+    sponsored: bool,
+    identity: Option<ClientIdentity>,
+) -> Result<(), String> {
+    let identity=Some(identity.unwrap_or_else(||ClientIdentity {
+        companies:vec![IdentityCompany{id:uuid::Uuid::new_v4().to_string(),name:client_name.strip_suffix(&format!("_{}",client_type.to_uppercase())).unwrap_or(&client_name).replace('_'," ")}],people:vec![]
+    }));
+    if let Some(value) = &identity { value.validate()?; }
     let project_root = PathBuf::from(project_root);
     let workspace_root = project_root.parent().map(Path::to_path_buf);
     let config = workspace::load_for_project(&project_root)?;
@@ -3006,6 +3138,7 @@ fn create_client_with_resources(
             .unwrap_or_default();
         let metadata = serde_json::json!({
             "schema_version": 1,
+            "identity": identity,
             "client_type": client_type,
             "sponsored": sponsored,
             "huddle_template": if client_type.eq_ignore_ascii_case("HUDDLE") { huddle_template.as_deref() } else { None },
@@ -3548,6 +3681,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ingest::ingest_load,
+            computer_names::computer_names_load,
+            computer_names::computer_name_save,
             media_browser::media_valid_client_paths,
             media_browser::media_source_locations,
             media_browser::media_browse_folder,
@@ -3565,7 +3700,13 @@ pub fn run() {
             file_drag::client_files_start_drag,
             ingest::ingest_progress,
             ingest::ingest_collect,
+            ingest::ingest_source_plan,
+            ingest::ingest_copy_session,
+            ingest::ingest_stage_sources,
+            ingest::ingest_stop,
+            ingest::ingest_eject_source,
             ingest::ingest_save,
+            ingest::ingest_delete_collected,
             ingest::ingest_file,
             ingest::ingest_file_ids,
             ingest::ingest_copy_project_media,
@@ -3605,8 +3746,11 @@ pub fn run() {
             migrate_project_finals,
             set_watch_root,
             create_client,
+            set_client_identity,
+            request_approval_identity_refresh,
             set_client_huddle_template,
             set_client_sponsored,
+            set_client_pinned,
             file_locations::open_folder,
             file_locations::open_file_location,
             project_has_sort_logs,
@@ -3656,6 +3800,31 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::fs;
+    #[test]
+    fn identity_can_add_people_and_companies_later_without_renaming() {
+        let temp=tempfile::tempdir().unwrap();let client=temp.path().join("Original_EXHIBITOR");fs::create_dir(&client).unwrap();
+        let manifest=client.join(".pepper-client.json");fs::write(&manifest,br#"{"sponsored":true,"custom":"keep"}"#).unwrap();
+        let mut identity=ClientIdentity{companies:vec![IdentityCompany{id:"a".into(),name:"Playtech".into()}],people:vec![]};
+        tauri::async_runtime::block_on(set_client_identity(client.to_string_lossy().into_owned(),identity.clone())).unwrap();
+        identity.companies.push(IdentityCompany{id:"b".into(),name:"Pragmatic Play".into()});
+        identity.people.push(IdentityPerson{id:"john".into(),name:"John Smith".into(),title:"CEO".into(),company_id:"a".into()});
+        tauri::async_runtime::block_on(set_client_identity(client.to_string_lossy().into_owned(),identity)).unwrap();
+        let scanned=scan_client_folders("Original_EXHIBITOR",&client);assert_eq!(scanned.name,"Original_EXHIBITOR");
+        assert_eq!(scanned.identity.unwrap().companies.len(),2);
+        let saved:serde_json::Value=serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        assert_eq!(saved["custom"],"keep");assert_eq!(saved["sponsored"],true);
+    }
+
+    #[test]
+    fn identity_rejects_unknown_company_and_preserves_invalid_manifest() {
+        let temp=tempfile::tempdir().unwrap();let client=temp.path();let path=client.join(".pepper-client.json");fs::write(&path,b"broken").unwrap();
+        let mut identity=ClientIdentity{companies:vec![IdentityCompany{id:"a".into(),name:"Playtech".into()}],people:vec![]};
+        assert!(tauri::async_runtime::block_on(set_client_identity(client.to_string_lossy().into_owned(),identity.clone())).is_err());
+        assert_eq!(fs::read(path).unwrap(),b"broken");assert!(!client.join(".pepper-client-metadata.lock").exists());
+        identity.people.push(IdentityPerson{id:"john".into(),name:"John".into(),title:"".into(),company_id:"missing".into()});
+        assert!(identity.validate().is_err());
+    }
+
 
     #[test]
     fn sponsored_client_creation_and_later_changes_keep_shared_metadata() {
@@ -3687,6 +3856,34 @@ mod tests {
         assert!(scan_client_folders("Example_SPONSORED_HUDDLE", &client).sponsored);
         let event = Event::new(notify::EventKind::Any).add_path(client.join(".pepper-client.json"));
         assert!(affected_clients(&event, temp.path()).1.contains("Example_SPONSORED_HUDDLE"));
+    }
+
+    #[test]
+    fn shared_pins_preserve_metadata_and_respect_existing_unpins() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = temp.path().join("Example_HUDDLE");
+        fs::create_dir(&client).unwrap();
+        let path = client.join(".pepper-client.json");
+        fs::write(&path, br#"{"sponsored":true,"custom":"preserve"}"#).unwrap();
+        let client_path = client.to_string_lossy().into_owned();
+        assert!(!scan_client_folders("Example_HUDDLE", &client).pinned);
+        set_client_flag_sync(client_path.clone(), "pinned", true, true).unwrap();
+        assert!(scan_client_folders("Example_HUDDLE", &client).pinned);
+        set_client_sponsored_sync(client_path.clone(), false).unwrap();
+        assert!(scan_client_folders("Example_HUDDLE", &client).pinned);
+        set_client_flag_sync(client_path.clone(), "pinned", false, false).unwrap();
+        set_client_flag_sync(client_path.clone(), "pinned", true, true).unwrap();
+        assert!(!scan_client_folders("Example_HUDDLE", &client).pinned);
+        let metadata: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(metadata["custom"], "preserve");
+        let event = Event::new(notify::EventKind::Any).add_path(path.clone());
+        assert!(affected_clients(&event, temp.path()).1.contains("Example_HUDDLE"));
+        fs::write(client.join(".pepper-client-metadata.lock"), b"other writer").unwrap();
+        assert!(set_client_flag_sync(client_path.clone(), "pinned", true, false).is_err());
+        fs::remove_file(client.join(".pepper-client-metadata.lock")).unwrap();
+        fs::write(&path, b"broken").unwrap();
+        assert!(set_client_flag_sync(client_path, "pinned", true, false).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"broken");
     }
 
     #[test]

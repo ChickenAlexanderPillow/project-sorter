@@ -10,10 +10,7 @@ export function advanceCollectProgress(previous:CollectProgressState,sources:{pa
   const keys=sources.map(file=>normalizeIngestPath(file.path));
   const current=keys.indexOf(normalizeIngestPath(progress.source));
   const completed=new Set(previous.completed);
-  if(progress.phase==='collecting')for(const path of progress.completed_sources||[]){const key=normalizeIngestPath(path);if(keys.includes(key))completed.add(key);}
-  if(progress.phase==='complete')keys.forEach(path=>completed.add(path));
-  // Sources are processed sequentially, even if small files finish between polls.
-  if(current>=0)keys.slice(0,current).forEach(path=>completed.add(path));
+  for(const path of progress.completed_sources||[]){const key=normalizeIngestPath(path);if(keys.includes(key))completed.add(key);}
   const copying=new Set(previous.copying);
   if(current>=0&&progress.phase==='collecting')copying.add(keys[current]);
   let fraction=0;
@@ -32,4 +29,29 @@ export function pendingCollectFiles<T extends {status:string}>(files:T[]):T[]{re
 export function recategorizePendingFiles<T extends {id:string;status:string;role:string;destinations?:string[]}>(files:T[],ids:string[],role:string):T[]{
   const selected=new Set(ids);
   return files.map(file=>selected.has(file.id)&&file.status!=='Filed'&&!file.destinations?.length?{...file,role}:file);
+}
+
+export function copySessionActive(lease:{locked:boolean;stale:boolean;collecting?:boolean},progress:{phase:string}|null):boolean{
+  return lease.locked&&!lease.stale&&(Boolean(lease.collecting)||['collecting','inventorying','metadata','verifying'].includes(progress?.phase||''));
+}
+export function currentFilePercent(progress:{phase:string;bytes_copied:number;file_size:number}|null):number|null{
+  return progress?.phase==='collecting'&&progress.file_size>0?Math.min(100,Math.max(0,Math.floor(progress.bytes_copied/progress.file_size*100))):null;
+}
+export function ingestActivityLabel(progress:{phase:string;source:string;bytes_copied:number;file_size:number}|null):string{
+  const phase=progress?.phase==='collecting'?'Copying':progress?.phase==='verifying'?'Checking':progress?.phase==='metadata'?'Reading metadata':progress?.phase==='filing'?'Organising':'Finding media';
+  const name=progress?.source.split(/[\\/]/).filter(Boolean).pop();const percent=currentFilePercent(progress);
+  return `${phase}${name?` ${name}`:''}${percent!==null?` - ${percent}%`:''}`;
+}
+
+/** Size-weighted progress for the complete published batch. Legacy per-file
+ * counters cannot supply an overall percentage without this inventory. */
+export function overallCopiedPercent(progress:IngestProgressSnapshot|null,sources:{path:string;size:number}[]):number|null{
+  if(!progress||!sources.length||progress.total!==sources.length||sources.some(file=>!Number.isFinite(file.size)||file.size<=0))return null;
+  const key=(path:string)=>normalizeIngestPath(path);
+  const current=key(progress.source),completed=new Set((progress.completed_sources||[]).map(key));
+  if(progress.source&&!sources.some(file=>key(file.path)===current))return null;
+  const total=sources.reduce((sum,file)=>sum+file.size,0);
+  const copied=sources.reduce((sum,file)=>sum+(completed.has(key(file.path))?file.size:key(file.path)===current&&['collecting','verifying'].includes(progress.phase)?Math.min(file.size,Math.max(0,progress.bytes_copied)):0),0);
+  const allVerified=sources.every(file=>completed.has(key(file.path)));
+  return Math.min(allVerified?100:99,Math.floor(copied/total*100));
 }

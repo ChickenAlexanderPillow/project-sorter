@@ -903,7 +903,7 @@ fn acquire_lock(metadata: &Path) -> Result<WorkspaceLock, String> {
 }
 
 #[cfg(windows)]
-fn atomic_replace(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn atomic_replace(from: &Path, to: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Storage::FileSystem::{
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
@@ -921,7 +921,7 @@ fn atomic_replace(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn atomic_replace(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn atomic_replace(from: &Path, to: &Path) -> Result<(), String> {
     fs::rename(from, to).map_err(|error| error.to_string())
 }
 

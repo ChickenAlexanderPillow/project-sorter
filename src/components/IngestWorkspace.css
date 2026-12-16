@@ -372,3 +372,18 @@
 .ig-source-imported-tick{display:inline-flex;align-items:center;gap:4px;font-size:9px;font-weight:400;color:#969e92}
 @media(max-width:680px){.ig-footer-summary.working{flex-basis:100%;max-width:none;padding-right:0}.ig-confirm-actions:has(.ig-ingest-progress){flex-wrap:wrap}.ig-confirm-actions .ig-ingest-progress{flex-basis:100%;max-width:none;margin:0 0 8px}}
 @media(prefers-reduced-motion:reduce){.ig-ingest-progress-track>span{transition:none}.ig-ingest-progress-track>span.indeterminate{animation:none}}
+
+.ig-eject-actions{display:flex;gap:8px;margin:0 0 12px}
+
+
+.ig-source-status-list{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.ig-source-status{display:flex;align-items:center;gap:9px;min-width:220px;max-width:420px;flex:1 1 240px;padding:9px 11px;background:#272727;border:1px solid #3b3b3b;border-radius:6px;color:#aaa}
+.ig-source-status.active{border-color:#62675f;background:#2c2e2b}
+.ig-source-status-name{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.ig-source-status-name strong{font-size:12px;font-weight:500;color:#d0d0d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ig-source-status-name small{font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ig-source-status-count{font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ig-source-status .ig-icon-button{flex:none}
+.ig-source-transfer-label{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:10px;margin-top:7px;color:#bbb}
+
+.ig-ingest-computer{font-size:10px;color:#999;padding-left:20px;line-height:1.4}

@@ -1,0 +1,157 @@
+{
+  "scope": "Single Windows PC only. No physical pair result. Final build rehearsals.",
+  "runs": [
+    {
+      "run": "53b1b8fa5f3e49f7a50aba1f68748725",
+      "mode": "local",
+      "build": "a164a116793a1fa3ef272b1623da44e82cab52f9e456c147457bdc23f99652e3",
+      "machineA": "bab9664c215ff1a9",
+      "machineB": "bab9664c215ff1a9",
+      "aWins": 50,
+      "bWins": 50,
+      "aMs": 10571,
+      "bMs": 10586,
+      "aTests": {
+        "noReplaceRaces": 12,
+        "deniedWithPeerProof": 0,
+        "visibleBeats": 5,
+        "stalePromotionsDenied": 2,
+        "atomicReads": 52,
+        "distinctVersions": 25
+      },
+      "bTests": {
+        "noReplaceRaces": 12,
+        "deniedWithPeerProof": 0,
+        "visibleBeats": 5,
+        "uncertainCommitReconciled": true,
+        "atomicReads": 51,
+        "distinctVersions": 25
+      },
+      "fixtureSha256": "43a9b2726b7f7dc37d6261c4a477ffd954e1c6880df37d3d190ba5d64b9c888f",
+      "checkedJsonEnvelopes": 816,
+      "checkedTerminalWavs": 105,
+      "aRole": {
+        "accountHash": "9d5e12ca4d7f0a7e",
+        "contestMedianMs": 36.5,
+        "contestP95Ms": 41,
+        "contestMaxMs": 55,
+        "resultsSha256": "d1c92abb556d216cf265eedb2c870034776c88f8ede7975a3fa05de51feb67ad",
+        "verifiedUtc": "2026-12-15T10:08:06.9318741Z"
+      },
+      "bRole": {
+        "accountHash": "9d5e12ca4d7f0a7e",
+        "contestMedianMs": 38.5,
+        "contestP95Ms": 40,
+        "contestMaxMs": 55,
+        "resultsSha256": "f2f752acf1afa3452828dca91b0af3f5b1dabaf74ce6eb6d6f269ebee10e9887",
+        "verifiedUtc": "2026-12-15T10:08:06.9298176Z"
+      },
+      "mountReceipts": []
+    },
+    {
+      "run": "9ec2a2f3362444d98787e41cf76884aa",
+      "mode": "nas",
+      "build": "a164a116793a1fa3ef272b1623da44e82cab52f9e456c147457bdc23f99652e3",
+      "machineA": "bab9664c215ff1a9",
+      "machineB": "bab9664c215ff1a9",
+      "aWins": 50,
+      "bWins": 50,
+      "aMs": 20101,
+      "bMs": 20087,
+      "aTests": {
+        "noReplaceRaces": 12,
+        "deniedWithPeerProof": 2,
+        "visibleBeats": 5,
+        "stalePromotionsDenied": 2,
+        "atomicReads": 59,
+        "distinctVersions": 25
+      },
+      "bTests": {
+        "noReplaceRaces": 12,
+        "deniedWithPeerProof": 2,
+        "visibleBeats": 5,
+        "uncertainCommitReconciled": true,
+        "atomicReads": 67,
+        "distinctVersions": 25
+      },
+      "fixtureSha256": "43a9b2726b7f7dc37d6261c4a477ffd954e1c6880df37d3d190ba5d64b9c888f",
+      "checkedJsonEnvelopes": 816,
+      "checkedTerminalWavs": 105,
+      "aRole": {
+        "accountHash": "9d5e12ca4d7f0a7e",
+        "contestMedianMs": 98.5,
+        "contestP95Ms": 115,
+        "contestMaxMs": 129,
+        "resultsSha256": "0ac28ca1b347fa8363a84bf0201d5f418f4c35e7efe227fdb38c72687aba01d8",
+        "verifiedUtc": "2026-12-15T10:08:27.9281596Z"
+      },
+      "bRole": {
+        "accountHash": "9d5e12ca4d7f0a7e",
+        "contestMedianMs": 98.0,
+        "contestP95Ms": 117,
+        "contestMaxMs": 133,
+        "resultsSha256": "bb3ae34a7deb447645cc40c067c0883025665a25b81f9bfb25ac44f8b6cff1b6",
+        "verifiedUtc": "2026-12-15T10:08:27.9286742Z"
+      },
+      "mountReceipts": []
+    },
+    {
+      "run": "ada7aaad277048c491bc7dfb60f804e0",
+      "mode": "nas",
+      "build": "a164a116793a1fa3ef272b1623da44e82cab52f9e456c147457bdc23f99652e3",
+      "machineA": "bab9664c215ff1a9",
+      "machineB": "bab9664c215ff1a9",
+      "aWins": 49,
+      "bWins": 51,
+      "aMs": 20635,
+      "bMs": 20635,
+      "aTests": {
+        "noReplaceRaces": 12,
+        "deniedWithPeerProof": 1,
+        "visibleBeats": 5,
+        "stalePromotionsDenied": 2,
+        "atomicReads": 63,
+        "distinctVersions": 25
+      },
+      "bTests": {
+        "noReplaceRaces": 12,
+        "deniedWithPeerProof": 2,
+        "visibleBeats": 5,
+        "uncertainCommitReconciled": true,
+        "atomicReads": 65,
+        "distinctVersions": 25
+      },
+      "fixtureSha256": "43a9b2726b7f7dc37d6261c4a477ffd954e1c6880df37d3d190ba5d64b9c888f",
+      "checkedJsonEnvelopes": 816,
+      "checkedTerminalWavs": 105,
+      "aRole": {
+        "accountHash": "9d5e12ca4d7f0a7e",
+        "contestMedianMs": 99.0,
+        "contestP95Ms": 134,
+        "contestMaxMs": 162,
+        "resultsSha256": "e730a70516d692953cf0348f098e5190681b5a08226b59f2c2e1dff0f480a10b",
+        "verifiedUtc": "2026-12-15T10:08:49.5627331Z"
+      },
+      "bRole": {
+        "accountHash": "9d5e12ca4d7f0a7e",
+        "contestMedianMs": 99.0,
+        "contestP95Ms": 132,
+        "contestMaxMs": 147,
+        "resultsSha256": "3218023e20c2ea368800f4e69064832aab2fbd4db6c9b65592686932b9296946",
+        "verifiedUtc": "2026-12-15T10:08:49.5649183Z"
+      },
+      "mountReceipts": [
+        {
+          "run": "ada7aaad277048c491bc7dfb60f804e0",
+          "role": "a",
+          "machine": "bab9664c215ff1a9",
+          "utc": "2026-12-15T10:09:17.3800625Z",
+          "sentinelSha256": "4fa346afcdcd918da2defd3174b6965db6bf44f465e1337e47210d6a38734239",
+          "nonce": "cc1061d951b6443c801941e42ce6c056",
+          "bothPaths": true,
+          "windowsExclusiveFromLinux": "read-denied"
+        }
+      ]
+    }
+  ]
+}

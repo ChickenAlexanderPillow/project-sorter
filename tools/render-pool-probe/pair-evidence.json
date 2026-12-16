@@ -1,0 +1,81 @@
+{
+  "run": "a2e0b988db464471adf684e04d8ae873",
+  "mode": "pair",
+  "build": "c8f03985e93884491654b6afd3409f30bbc8182ff57a8926c636918815e849f0",
+  "fixtureSha256": "43a9b2726b7f7dc37d6261c4a477ffd954e1c6880df37d3d190ba5d64b9c888f",
+  "sentinelSha256": "0d00daac8df2aa6af0d4837e6bc30d08835c7c2f4954221ce24d3549b5a9c288",
+  "jsonEnvelopes": 826,
+  "acceptedClaims": 108,
+  "terminalWavs": 105,
+  "staleRecoveryWinner": "a",
+  "a": {
+    "machine": "bab9664c215ff1a9",
+    "accountHash": "9d5e12ca4d7f0a7e",
+    "wins": 89,
+    "tests": {
+      "delayedMoveReads": 0,
+      "moveReadWaitMs": 0,
+      "noReplaceRaces": 12,
+      "deniedWithPeerProof": 0,
+      "visibleBeats": 5,
+      "stalePromotionsDenied": 2,
+      "readbackMs-midwrite-s2.json": 3560,
+      "replacementRetries": 0,
+      "atomicReads": 234,
+      "distinctVersions": 3,
+      "quietIntervals": 2,
+      "visibilityMs": 43884
+    },
+    "elapsedMs": 171285,
+    "contestMedianMs": 244.0,
+    "contestP95Ms": 715,
+    "contestMaxMs": 825,
+    "readyIntervalMedianMs": 500,
+    "verifiedUtc": "2026-12-15T10:52:22.1677996Z",
+    "resultsSha256": "012a6d7182b9eded2d341a4a12970547c772ed13a7c65163032f70e60e77e394"
+  },
+  "b": {
+    "machine": "0ff349bdaadafa3c",
+    "accountHash": "1fae3e4dcfff2315",
+    "wins": 11,
+    "tests": {
+      "delayedMoveReads": 0,
+      "moveReadWaitMs": 0,
+      "noReplaceRaces": 12,
+      "deniedWithPeerProof": 0,
+      "beat2ReadMs": 59,
+      "beat3ReadMs": 54,
+      "beat4ReadMs": 67,
+      "beat5ReadMs": 38,
+      "visibleBeats": 5,
+      "uncertainCommitReconciled": true,
+      "atomicReads": 219,
+      "distinctVersions": 3,
+      "quietIntervals": 2,
+      "visibilityMs": 44137,
+      "replacementRetries": 0
+    },
+    "elapsedMs": 171670,
+    "contestMedianMs": 380.5,
+    "contestP95Ms": 738,
+    "contestMaxMs": 937,
+    "readyIntervalMedianMs": 509,
+    "verifiedUtc": "2026-12-15T10:52:44.6690738Z",
+    "resultsSha256": "b5736f84628e85c9ec042a80ee827e091a6d2fc2cfc038eb01a5a95bc073a8af"
+  },
+  "mounts": [
+    {
+      "run": "a2e0b988db464471adf684e04d8ae873",
+      "role": "a",
+      "machine": "bab9664c215ff1a9",
+      "utc": "2026-12-15T10:49:19.6974462Z",
+      "sentinelSha256": "0d00daac8df2aa6af0d4837e6bc30d08835c7c2f4954221ce24d3549b5a9c288",
+      "nonce": "db3d19df3d774279b2708037ad2a9cdf",
+      "bothPaths": true,
+      "windowsExclusiveFromLinux": "read-denied"
+    }
+  ],
+  "missingMountRoles": [
+    "b"
+  ]
+}

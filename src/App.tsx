@@ -1,3 +1,8 @@
+import { ClientIdentityEditor } from "./components/ClientIdentityEditor";
+import { companyLabel, identityFromName, identityError, type ClientIdentity } from "./components/clientIdentity";
+import type {CopySession} from "./components/ingestSources";
+import {ComputerNamesSettings,useComputerNames} from "./components/ComputerNamesSettings";
+import {ingestActivityLabel,currentFilePercent,overallCopiedPercent} from "./components/ingestProgress";
 import { NotificationActivities } from "./components/NotificationActivities";
 import { activityPercent, type NotificationActivity } from "./components/notificationActivity";
 import { useBackgroundActivities } from "./components/useBackgroundActivities";
@@ -26,7 +31,7 @@ import type { PepperUpdate } from "./components/updateProgress";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { InlineVideoPlayer } from "./components/InlineVideoPlayer";
 import { Video as VideoIcon } from "lucide-react";
-import { ArrowUpDown, ArrowUpRight, Bell, Check, ChevronDown, ChevronRight, ChevronsUpDown, CirclePlay, Clapperboard, CloudUpload, Copy, FileCheck2, FolderInput, FolderKanban, FolderOpen, Link2, LoaderCircle, Minus, Plus, RefreshCw, Search, Settings, Settings2, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, ArrowUpRight, Bell, Check, ChevronDown, ChevronRight, ChevronsUpDown, CirclePlay, Clapperboard, CloudUpload, Copy, FileCheck2, FolderInput, FolderKanban, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Settings2, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { ProjectSeasonSelect, useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
 import { isNativeFileDragActive } from "./components/nativeFileDrag";
@@ -52,7 +57,8 @@ import type { WorkspaceConfig, WorkspaceDiscovery } from "./components/workspace
 type ClientStatus = "OK" | "Missing folders" | "Not a client";
 type ClientSort = { column: "name" | "status"; direction: "asc" | "desc" };
 type PromotionClip = { name:string; path:string; size:number; modified_ms:number; sha256:string; published:boolean; current:boolean };
-type IngestProgress = { project_root:string; phase:string; source:string; completed:number; total:number };
+type IngestProgress = { project_root:string; phase:string; source:string; completed:number; total:number; bytes_copied:number; file_size:number; completed_sources:string[] };
+const activeIngestPhases=["collecting","inventorying","filing","metadata","verifying"];
 type PepperMenuItem = { label: string; action: () => void; disabled?: boolean; separatorBefore?: boolean };
 type PepperContextMenu = { x: number; y: number; title: string; items: PepperMenuItem[] };
 
@@ -162,11 +168,14 @@ function ExportStatusTooltip({
 }
 
 type ClientInfo = {
+  identity?: ClientIdentity | null;
+  approval_identity_changed?: boolean;
   name: string;
   path: string;
   client_type?: string | null;
   huddle_template?: string | null;
   sponsored?: boolean;
+  pinned?: boolean;
   season?: string | null;
   status: ClientStatus;
   cachePublished?: boolean;
@@ -176,7 +185,7 @@ type ClientInfo = {
   export_status: ExportStatus;
   exportStatusLoading?: boolean;
 };
-type CachedClientRow = Pick<ClientInfo, "name" | "path" | "season" | "sponsored"> & {
+type CachedClientRow = Pick<ClientInfo, "name" | "path" | "season" | "sponsored" | "pinned" | "identity"> & {
   status?: ClientStatus;
   published?: boolean;
   publishedDividerBefore?: boolean;
@@ -372,6 +381,7 @@ type ClientRowActions = {
   updateClientDropChoices: (clientPath: string, choices: DropChoices) => void;
   cancelClientDrop: (clientPath: string) => void;
   toggleClientExpanded: (name: string) => void;
+  editClientIdentity: (client:ClientInfo) => void;
   openPepperContextMenu: (event: MouseEvent, title: string, items: PepperMenuItem[]) => void;
   handleOpenFolder: (path: string) => Promise<void>;
   copyFromContextMenu: (value: string, description: string) => void;
@@ -379,6 +389,7 @@ type ClientRowActions = {
   refreshClients: (rootOverride?: string | undefined, showLoading?: boolean, force?: boolean, replaceExisting?: boolean, clientNames?: string[] | undefined) => Promise<void>;
   handleUnpublish: (client: ClientInfo) => Promise<void>;
   toggleClientSponsored: (client: ClientInfo) => Promise<void>;
+  toggleClientPinned: (client: ClientInfo) => Promise<void>;
   handlePublishClip: (client: ClientInfo, clip: ClientClip) => Promise<void>;
   showToast: (message: string, tone?: "info" | "success" | "error", duration?: number | null) => void;
   toggleManualPublished: (client: ClientInfo) => Promise<void>;
@@ -431,6 +442,8 @@ type ClientListRowProps = {
   activeProject: ProjectRootOption | undefined;
   clientIsCached: boolean;
   expanded: boolean;
+  pinned: boolean;
+  pinSaving: boolean;
   manuallyPublished: boolean;
   warningsSuppressed: boolean;
   publishFailedOverride: boolean;
@@ -445,9 +458,9 @@ type ClientListRowProps = {
 };
 
 const ClientListRow = memo(function ClientListRow({
-  client, index, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, actions,
+  client, index, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, actions,
 }: ClientListRowProps) {
-  const { confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
+  const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
 
   const [showIssues, setShowIssues] = useState(false);
   const label = parseClientLabel(client.name);
@@ -641,8 +654,11 @@ const ClientListRow = memo(function ClientListRow({
       data-client={droppable ? client.name : undefined}
       onClick={() => { if (!dragOver && !pendingDrop) toggleClientExpanded(client.name); }}
       onContextMenu={(event) => openPepperContextMenu(event, label.name, [
+        ...(client.approval_identity_changed&&!published?[{label:"Regenerate approval with current companies",disabled:busy||exports.approval_in_progress,action:()=>{void invoke("request_approval_identity_refresh",{clientPath:client.path}).then(()=>showToast("Approval refresh requested","success")).catch(e=>showToast(String(e),"error"));}}]:[]),
+        { label: "Edit details", action: () => editClientIdentity(client), disabled: clientIsCached || busy },
         { label: "Open client folder", action: () => void handleOpenFolder(client.path) },
         { label: "Copy client name", action: () => copyFromContextMenu(client.name, "Client name") },
+        ...(client.status !== "Not a client" ? [{ label: pinned ? "Unpin client" : "Pin client to top", action: () => void toggleClientPinned(client), disabled: pinSaving, separatorBefore: true }] : []),
         ...(isHuddleClientType(client.client_type) && client.huddle_template === "VIDEO_CALL" && client.status !== "Not a client" ? [{ label: creatingStudio ? "Creating session?" : "Create session", action: () => void handleQuickCreateSession(client), disabled: creatingStudio || clientIsCached || busy, separatorBefore: true }] : []),
         ...(client.status !== "Not a client" ? [{ label: client.sponsored ? "Remove sponsorship" : "Mark as sponsored", action: () => void toggleClientSponsored(client), disabled: clientIsCached || busy || Boolean(publishingClientPath) }] : []),
         { label: "Refresh project", action: () => void refreshClients(projectRoot, true, true, true) },
@@ -694,6 +710,15 @@ const ClientListRow = memo(function ClientListRow({
       {pendingDrop && <ClientDropConfirm folder={pendingDrop.folder} clientName={label.name} preview={pendingDrop.preview} error={pendingDrop.error} disabled={busy} choices={pendingDrop.choices} onChoicesChange={choices => updateClientDropChoices(client.path, choices)} onConfirm={choices => confirmClientDrop(client.path, choices)} onCancel={() => cancelClientDrop(client.path)} />}
       {transferProgress && <ClientRowTransfer progress={transferProgress} />}
       {droppable && <ClientMediaDrop key={client.path} clientPath={client.path} kinds={dragKinds} active={dragOver} />}
+      {client.status !== "Not a client" && <button
+        type="button"
+        className={`client-pin ${pinned ? "is-pinned" : ""}`}
+        aria-label={`${pinned ? "Unpin" : "Pin"} ${label.name}${pinned ? "" : " to top"}`}
+        aria-pressed={pinned}
+        title={pinned ? "Unpin client" : "Pin client to top"}
+        disabled={pinSaving}
+        onClick={(event) => { event.stopPropagation(); void toggleClientPinned(client); }}
+      ><Pin size={13} aria-hidden="true" /></button>}
       <button
         type="button"
         className="client-row-disclosure"
@@ -705,7 +730,7 @@ const ClientListRow = memo(function ClientListRow({
           <span className="client-expand-icon" aria-hidden="true">
             {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </span>
-          <ClientLabel name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.sponsored}/>
+          <ClientLabel identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.sponsored}/>
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
@@ -788,6 +813,7 @@ const ClientListRow = memo(function ClientListRow({
   </div>
   <ClientDetails open={expanded && !client.exportStatusLoading}>{() => (
       <ClientWorkspace studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
+        {client.approval_identity_changed&&!published&&<div style={{display:"flex",alignItems:"center",gap:12,padding:"8px 12px"}}><span>Company names changed.</span><button className="ghost" disabled={exports.approval_in_progress} onClick={()=>{void invoke("request_approval_identity_refresh",{clientPath:client.path}).then(()=>showToast("Approval refresh requested","success")).catch(e=>showToast(String(e),"error"));}}>Regenerate approval</button></div>}
       {sortedApprovalVersions.length === 0 ? (
         pendingApprovalEntry
           ? <VersionHistory label={`${label.name} approval versions`}>{pendingApprovalEntry}</VersionHistory>
@@ -856,7 +882,7 @@ const ClientListRow = memo(function ClientListRow({
               return (
                 <div
                   className={`version-entry ${selected ? "selected" : ""} ${isLatest && !approvalIsBeingRendered ? "latest-version" : ""} ${approvalIsBeingRendered ? "version-pending" : ""}`}
-                  key={`${approvalVersion.version}-${approvalVersion.filename}`}
+                  key={approvalVersion.relative_path}
                   onContextMenu={(event) => openPepperContextMenu(event, `V${approvalVersion.version}`, approvalIsBeingRendered ? [
                     { label: "Creating approval copy", action: () => undefined, disabled: true },
                   ] : [
@@ -887,6 +913,7 @@ const ClientListRow = memo(function ClientListRow({
                   >
                     <span className="version-option-heading">
                       <span className="version-option-number version-label">V{approvalVersion.version}</span>
+                      {approvalVersion.relative_path.includes("IDENTITY-")&&<span className="version-latest">Earlier details</span>}
                       {approvalIsBeingRendered ? (
                         <span role="img" aria-label={exportProgressLabel} title={exportProgressLabel}>
                           <LoaderCircle className="approval-progress-spinner" size={15} aria-hidden="true" />
@@ -980,8 +1007,12 @@ export default function App() {
   const [ingestOpen, setIngestOpen] = useState(false);
   const [ingestOperationBusy, setIngestOperationBusy] = useState(false);
   const [ingestProgress,setIngestProgress]=useState<IngestProgress|null>(null);
+  const [ingestCopySession,setIngestCopySession]=useState<CopySession|null>(null);
+  const [localIngestActive,setLocalIngestActive]=useState(false);
+  const [sharedIngestActive,setSharedIngestActive]=useState(false);
   const [projectRoot, setProjectRoot] = useState<string>("");
   const [workspaceRoot, setWorkspaceRoot] = useState<string>("");
+  const computerNames=useComputerNames(workspaceRoot);
   const workspaceRootRef = useRef(workspaceRoot);
   const [workspaceDiscovery, setWorkspaceDiscovery] = useState<WorkspaceDiscovery | null>(null);
   const [workspaceConfig, setWorkspaceConfig] = useState<WorkspaceConfig | null>(null);
@@ -994,11 +1025,13 @@ export default function App() {
     let timer: number | undefined;
     const poll = async () => {
       try {
-        const next = await invoke<IngestProgress | null>("ingest_progress", { projectRoot });
+        const [next,lease,session]=await Promise.all([invoke<IngestProgress|null>("ingest_progress",{projectRoot}),invoke<{locked:boolean;own:boolean;stale:boolean}>('ingest_lease_status',{projectRoot}),invoke<CopySession|null>('ingest_copy_session',{projectRoot}).catch(()=>null)]);
+        if(active&&session)setIngestCopySession(previous=>JSON.stringify(previous)===JSON.stringify(session)?previous:session);
+        if(active){setLocalIngestActive(lease.locked&&lease.own&&!lease.stale);setSharedIngestActive(lease.locked&&!lease.stale);}
         if (active) setIngestProgress(current =>
           current?.project_root === next?.project_root && current?.phase === next?.phase
             && current?.source === next?.source && current?.completed === next?.completed
-            && current?.total === next?.total ? current : next);
+            && current?.total === next?.total && current?.bytes_copied===next?.bytes_copied && current?.file_size===next?.file_size ? current : next);
       } catch { /* Keep the last known state during a temporary disconnect. */ }
       finally { if (active) timer = window.setTimeout(() => void poll(), 1500); }
     };
@@ -1150,16 +1183,30 @@ export default function App() {
   const [advancedModeRequested, setAdvancedModeRequested] = useState(false);
   const [advancedPassword, setAdvancedPassword] = useState("");
   const [advancedPasswordError, setAdvancedPasswordError] = useState("");
+  const [pinSaving, setPinSaving] = useState(false);
+  const pinSavePendingRef = useRef(false);
   const [manualPublishedPaths, setManualPublishedPaths] = useState<Record<string, boolean>>({});
   const [suppressedStatusPaths, setSuppressedStatusPaths] = useState<Record<string, boolean>>({});
   const [newClientName, setNewClientName] = useState("");
+  const [newIdentity,setNewIdentity]=useState<ClientIdentity|null>(null);
+  const [identityClient,setIdentityClient]=useState<ClientInfo|null>(null);
+  const [identityDraft,setIdentityDraft]=useState<ClientIdentity>(identityFromName(""));
+  const [identitySaving,setIdentitySaving]=useState(false);
+  const [identitySaveError,setIdentitySaveError]=useState("");
+  const editClientIdentity=(client:ClientInfo)=>{setIdentityDraft(client.identity??identityFromName(parseClientLabel(client.name).name));setIdentityClient(client);setIdentitySaveError("");};
+  const saveIdentity=async()=>{
+    const issue=identityError(identityDraft);if(issue){setIdentitySaveError(issue);return;}
+    if(!identityClient||identitySaving)return;setIdentitySaving(true);setIdentitySaveError("");
+    try{await invoke("set_client_identity",{clientPath:identityClient.path,identity:identityDraft});await refreshClients(undefined,false);setIdentityClient(null);}
+    catch(e){setIdentitySaveError(String(e));}finally{setIdentitySaving(false);}
+  };
   const [newClientSponsored, setNewClientSponsored] = useState<boolean | null>(null);
   const [showNewClientForm, setShowNewClientForm] = useState(false);
   const [newClientType, setNewClientType] = useState<string>("exhibitor");
   const [creatingClient, setCreatingClient] = useState(false);
   const closeOperationActiveRef = useRef(false);
   const updateInProgressRef = useRef(false);
-  closeOperationActiveRef.current = Boolean(busy || publishingClientPath || frameIoBusyPath || creatingClient || ingestOperationBusy || backgroundActivities.length > 0);
+  closeOperationActiveRef.current = Boolean(busy || publishingClientPath || frameIoBusyPath || creatingClient || ingestOperationBusy || localIngestActive || backgroundActivities.length > 0);
   useEffect(() => {
     let active = true;
     const handler = createCloseRequestHandler({
@@ -1325,6 +1372,20 @@ export default function App() {
       const savedMode = await CONFIG_STORE.get<string>("lastMode");
       const savedAlwaysOnTop = await CONFIG_STORE.get<boolean>("alwaysOnTop");
       const savedFrameIo = await CONFIG_STORE.get<typeof frameIoConfig>("frameIoConfig");
+      const savedPins = await CONFIG_STORE.get<Record<string, boolean>>("pinnedClients");
+      if (savedPins && typeof savedPins === "object" && !Array.isArray(savedPins)) {
+        const remainingPins: Record<string, boolean> = {};
+        for (const [clientPath, pinned] of Object.entries(savedPins)) {
+          if (pinned !== true) continue;
+          try {
+            await invoke("set_client_pinned", { clientPath, pinned: true, onlyIfUnset: true });
+          } catch (error) {
+            remainingPins[clientPath] = true;
+            console.warn("Could not migrate local client pin", error);
+          }
+        }
+        await saveConfigValue("pinnedClients", remainingPins);
+      }
       const savedManualPublished = await CONFIG_STORE.get<Record<string, boolean>>("manualPublishedClients");
       if (savedManualPublished && typeof savedManualPublished === "object") setManualPublishedPaths(savedManualPublished);
       const savedSuppressedStatus = await CONFIG_STORE.get<Record<string, boolean>>("suppressedClientStatusWarnings");
@@ -1866,8 +1927,9 @@ export default function App() {
     const client=clients.find(client=>path.replace(/\\/g,'/').toLowerCase().startsWith(`${client.path.replace(/\\/g,'/').toLowerCase()}/`));
     activeNotifications.push({id:`review:${path}`,kind:'review',title:reviewStates[current?.state] || 'Updating Frame.io',context:client ? clientContext(client.path) : 'Frame.io',detail:fileContext(path),percent:current?.state==='uploading'?activityPercent(current.uploaded,current.total):null});
   });
-  const importing = ['collecting','inventorying','filing'].includes(ingestProgress?.phase || '');
-  if (importing || ingestOperationBusy) activeNotifications.push({id:'import',kind:'import',title:ingestProgress?.phase==='inventorying'?'Finding media':ingestProgress?.phase==='filing'?'Organising media':'Importing media',context:ingestProgress?.project_root ? fileContext(ingestProgress.project_root) : '',detail:ingestProgress?.source ? fileContext(ingestProgress.source) : 'Preparing media\u2026',percent:importing?activityPercent(ingestProgress?.completed,ingestProgress?.total):null});
+  const ingestOverallPercent=overallCopiedPercent(ingestProgress,ingestCopySession?.sources||[]);
+  const importing = sharedIngestActive&&activeIngestPhases.includes(ingestProgress?.phase || '');
+  if (importing || ingestOperationBusy) activeNotifications.push({id:'import',kind:'import',title:ingestProgress?.phase==='inventorying'?'Finding media':ingestProgress?.phase==='filing'?'Organising media':'Importing media',context:ingestProgress?.project_root ? fileContext(ingestProgress.project_root) : '',detail:ingestProgress?.source ? fileContext(ingestProgress.source) : 'Preparing media\u2026',percent:importing?(ingestProgress?.total?activityPercent(ingestProgress?.completed,ingestProgress?.total):currentFilePercent(ingestProgress)):null});
   if (busy && !sortingClientPath) activeNotifications.push({id:'undo',kind:'other',title:'Undoing transfer',context:'',detail:'Restoring the previous file operation',percent:null});
   if (creatingClient) activeNotifications.push({id:'create-client',kind:'other',title:'Creating client',context:newClientName,detail:'Preparing client folders',percent:null});
 
@@ -1962,6 +2024,8 @@ export default function App() {
   const sortedClients = useMemo(() => {
     const filtered = clients.filter((client) => showNonClients || client.status !== "Not a client");
     return filtered.sort((left, right) => {
+      const pinOrder = Number(Boolean(right.pinned)) - Number(Boolean(left.pinned));
+      if (pinOrder) return pinOrder;
       const leftCachedOrder = left.cacheOrder ?? Number.MAX_SAFE_INTEGER;
       const rightCachedOrder = right.cacheOrder ?? Number.MAX_SAFE_INTEGER;
       if (leftCachedOrder !== rightCachedOrder) return leftCachedOrder - rightCachedOrder;
@@ -1982,7 +2046,7 @@ export default function App() {
 
   const visibleClients = useMemo(() => {
     const query = search.toLowerCase();
-    return sortedClients.filter((client) => client.name.toLowerCase().includes(query));
+    return sortedClients.filter((client) => [client.name,companyLabel(client.identity),...(client.identity?.people.map(p=>`${p.name} ${p.title}`)??[])].join(" ").toLowerCase().includes(query));
   }, [sortedClients, search]);
 
   const clientListReady = clientCacheLoadedRoot === projectRoot
@@ -2343,6 +2407,8 @@ export default function App() {
         published,
         publishedDividerBefore,
         sponsored: client.sponsored,
+        identity: client.identity,
+        pinned: client.pinned,
       };
     });
     try {
@@ -2740,7 +2806,8 @@ export default function App() {
       setError("Choose a Project Root first.");
       return;
     }
-    const baseName = newClientName.trim();
+    const baseName = (companyLabel(newIdentity)||newClientName).trim();
+    if(newIdentity&&identityError(newIdentity)){setError(identityError(newIdentity));return;}
     if (!workspaceConfig || workspaceDiscovery?.status !== "valid") {
       setError("A validated shared workspace configuration is required before creating clients.");
       return;
@@ -2767,6 +2834,7 @@ export default function App() {
       await invoke("create_client", {
         projectRoot,
         clientName: normalized,
+        identity: newIdentity??identityFromName(newClientName),
         clientType: newClientType,
         sponsored: isHuddleClientType(newClientType) && newClientSponsored === true,
         season: needsProjectSeason ? projectSeasons.season : null,
@@ -2774,6 +2842,7 @@ export default function App() {
         resourceMappings: workspaceLocalMappings,
       });
       setNewClientName("");
+      setNewIdentity(null);
       setNewClientSponsored(null);
       setNewClientType(defaultProjectClientType);
       setHuddleTemplate("VIDEO_CALL");
@@ -2867,6 +2936,23 @@ export default function App() {
       setManualPublishedPaths(next);
       showToast(next[client.path] ? "Client marked as published" : "Published override removed", "success");
     } catch (error) { setError(`Could not save published status: ${String(error)}`); }
+  };
+
+  const toggleClientPinned = async (client: ClientInfo) => {
+    if (pinSavePendingRef.current) return;
+    pinSavePendingRef.current = true;
+    setPinSaving(true);
+    const pinned = !client.pinned;
+    try {
+      await invoke("set_client_pinned", { clientPath: client.path, pinned });
+      // Cached startup positions may include an earlier pin order.
+      setClients(current => current.map(({ cacheOrder: _order, ...item }) => item.path === client.path ? { ...item, pinned } : item));
+    } catch (error) {
+      showToast(`Could not save client pin: ${String(error)}`, "error", 7000);
+    } finally {
+      pinSavePendingRef.current = false;
+      setPinSaving(false);
+    }
   };
 
   const toggleClientSponsored = async (client: ClientInfo) => {
@@ -3151,7 +3237,7 @@ export default function App() {
   };
 
   const clientRowActions = useClientRowActions({
-    confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
+    editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
   });
 
   return (
@@ -3162,6 +3248,12 @@ export default function App() {
         event.preventDefault();
       }}
     >
+      {identityClient && createPortal(<div style={{position:"fixed",inset:0,zIndex:10000,background:"#0009",display:"grid",placeItems:"center"}} onClick={e=>{if(e.target===e.currentTarget&&!identitySaving)setIdentityClient(null);}}>
+        <section className="identity-dialog" role="dialog" aria-modal="true" aria-label="Edit client details" onKeyDown={e=>{if(e.key==="Escape"&&!identitySaving)setIdentityClient(null);}}>
+          <h3>Edit details</h3><ClientIdentityEditor value={identityDraft} onChange={setIdentityDraft} disabled={identitySaving}/>
+          {identitySaveError&&<p role="alert">{identitySaveError}</p>}
+          <footer><button className="ghost" disabled={identitySaving} onClick={()=>setIdentityClient(null)}>Cancel</button><button className="primary" disabled={identitySaving} onClick={()=>void saveIdentity()}>{identitySaving?"Saving?":"Save"}</button></footer>
+        </section></div>,document.body)}
       {pepperContextMenu && (
         <div
           ref={pepperContextMenuRef}
@@ -3295,7 +3387,7 @@ export default function App() {
       {error && <div className="banner error">{error}</div>}
       {toast && <div className={`toast ${toast.tone}`}>{toast.message}</div>}
 
-      {ingestOpen ? <IngestWorkspace projectRoot={projectRoot} projectTitle={formatProjectName(projectRoot.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={setIngestOperationBusy} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} /> : <div className="app-content">
+      {ingestOpen ? <IngestWorkspace computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={projectRoot} projectTitle={formatProjectName(projectRoot.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={setIngestOperationBusy} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} /> : <div className="app-content">
         <section className="panel">
           <div className="panel-project-root">
             <div className="project-switcher">
@@ -3382,7 +3474,7 @@ export default function App() {
                 </>
               )}
             </div>
-            {(["collecting","inventorying","filing"].includes(ingestProgress?.phase||""))&&ingestProgress?.project_root===projectRoot&&<button type="button" className="ingest-progress-entry" onClick={()=>setIngestOpen(true)}><LoaderCircle size={14} className="spin"/> {ingestProgress.phase==="inventorying"?"Finding media":ingestProgress.phase==="filing"?`Organising ${ingestProgress.completed}/${ingestProgress.total}`:`Copying ${ingestProgress.completed}/${ingestProgress.total}`} · View import</button>}
+            {importing&&ingestProgress?.project_root===projectRoot&&<button type="button" className="ingest-progress-entry" onClick={()=>setIngestOpen(true)}><LoaderCircle size={14} className="spin"/> {ingestActivityLabel(ingestProgress)} <span className="ingest-overall">· Overall {ingestOverallPercent===null?'\u2014':`${ingestOverallPercent}%`}</span></button>}
             <button type="button" className="media-import-entry" aria-label="Import media" title="Import media" disabled={!projectRoot} onClick={()=>setIngestOpen(true)}><FolderInput size={17}/></button>
           </div>
           {advancedMode && (
@@ -3538,8 +3630,10 @@ export default function App() {
                   disabled={creatingClient}
                   value={newClientName}
                   onChange={(event) => setNewClientName(event.target.value)}
+                  readOnly={Boolean(newIdentity)}
                 />
                 </label>
+                <div style={{gridColumn:"1 / -1"}}>{newIdentity?<ClientIdentityEditor value={newIdentity} disabled={creatingClient} onChange={value=>{setNewIdentity(value);setNewClientName(companyLabel(value));}}/>:<button type="button" className="ghost" onClick={()=>setNewIdentity(identityFromName(newClientName))}><Plus size={14}/> Companies & people</button>}</div>
                 <fieldset className="new-client-types" disabled={creatingClient}><legend>Client type</legend>
                 <div className="inline-types">
                   {projectClientTypes.map((type) => (
@@ -3650,6 +3744,8 @@ export default function App() {
                   activeProject={activeProject}
                   clientIsCached={cachedClientNames.has(client.name)}
                   expanded={expandedClients.has(client.name)}
+                  pinned={Boolean(client.pinned)}
+                  pinSaving={pinSaving}
                   manuallyPublished={Boolean(manualPublishedPaths[client.path])}
                   warningsSuppressed={Boolean(suppressedStatusPaths[client.path])}
                   publishFailedOverride={publishFailedClientPaths.has(client.path)}
@@ -3722,6 +3818,7 @@ export default function App() {
           else setSettingsSection(section);
         }}>
           {settingsSection === "general" && <>
+            {workspaceRoot&&<ComputerNamesSettings machine={computerNames.machine} names={computerNames.names} onSave={computerNames.save}/>}
             {advancedMode && <section className="settings-group">
               <h4>Display</h4>
                 <label className="settings-toggle">
@@ -4007,7 +4104,7 @@ export default function App() {
       {pendingUpdate && (
         <UpdateDialog
           update={pendingUpdate}
-          operationActive={Boolean(busy || publishingClientPath || frameIoBusyPath || creatingClient || ingestOperationBusy)}
+          operationActive={Boolean(busy || publishingClientPath || frameIoBusyPath || creatingClient || ingestOperationBusy || localIngestActive)}
           onBusyChange={value => { updateInProgressRef.current = value; }}
           onDismiss={dismissUpdate}
         />

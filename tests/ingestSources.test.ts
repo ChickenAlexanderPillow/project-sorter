@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {visibleIngestSources,ingestSourceGroups,sourceContains,type CopySession} from '../src/components/ingestSources.ts';
+const file=(path:string,root='E:/',label='Camera card')=>({path,name:path.split('/').pop()!,kind:'video',role:'Full-resolution video',size:100,modified:'123',source_root:root,source_label:label,device_root:root,removable:true});
+const a=file('E:/A.mp4'),b=file('E:/B.mp4'),c=file('F:/C.mp4','F:/','Audio recorder');
+const progress={phase:'collecting',source:b.path,bytes_copied:42,file_size:100,completed_sources:[a.path]};
+const session:CopySession={id:'copy',machine:'IMPORT-PC',local:false,sources:[a,b,c]};
+const verified=(source:typeof a)=>({source:source.path,relative_path:source.name,inbox_path:'Z:/project/_INGEST/'+source.name,size:source.size,source_modified:source.modified,status:'Verified',sha256:'verified'});
+test('a receiving PC sees every queued file despite a different local draft',()=>{
+ const draft=[file('G:/Local.mp4','G:/','My card')];
+ const visible=visibleIngestSources(draft,session,progress,true);
+ assert.deepEqual(visible.map(f=>f.path),[a.path,b.path,c.path,draft[0].path]);
+ assert.ok(visible.slice(0,3).every(f=>f.remote&&f.source_machine==='IMPORT-PC'));
+ const groups=ingestSourceGroups(visible,[verified(a)],progress,true);
+ assert.equal(groups[0].status,'copying');assert.equal(groups[0].current?.name,b.name);
+ assert.equal(groups[0].done,1);assert.equal(groups[0].total,2);assert.equal(groups[1].status,'queued');
+});
+test('a completed card is ready while another card is copying',()=>{
+ const visible=visibleIngestSources([], {...session,local:true}, {...progress,source:c.path},true);
+ const groups=ingestSourceGroups(visible,[verified(a),verified(b)],{...progress,source:c.path},true);
+ assert.equal(groups[0].status,'copied');assert.equal(groups[0].done,2);assert.equal(groups[1].status,'copying');
+});
+test('progress hints cannot mark a source copied before its manifest commit',()=>{
+ const groups=ingestSourceGroups([a],[],{...progress,source:a.path,completed_sources:[a.path]},true);
+ assert.equal(groups[0].done,0);assert.equal(groups[0].status,'copying');
+});
+test('older importers still expose their current file when no shared queue exists',()=>{
+ const visible=visibleIngestSources([],null,progress,true);
+ assert.equal(visible.length,1);assert.equal(visible[0].path,b.path);assert.equal(visible[0].size,100);assert.equal(visible[0].remote,true);
+ assert.equal(visibleIngestSources([],null,{...progress,source:'reading metadata'},true).length,0);
+});
+test('a new local selection supersedes the previous finished version',()=>{
+ const changed={...a,size:200,modified:'456'};
+ const visible=visibleIngestSources([changed],{...session,local:true},null,false);
+ assert.equal(visible.find(f=>f.path===a.path)?.size,200);
+ assert.equal(ingestSourceGroups(visible,[verified(a)],null,false)[0].done,0);
+});
+test('volume membership is bounded and path separators are normalised',()=>{
+ assert.equal(sourceContains('E:/','e:\\DCIM\\A.mp4'),true);
+ assert.equal(sourceContains('E:/Card','E:/Card Two/A.mp4'),false);
+});

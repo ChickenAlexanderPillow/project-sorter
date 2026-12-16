@@ -23,7 +23,7 @@ export function mediaRoleIcon(path:string, role:string) {
   return SquarePen;
 }
 
-export type SourceMedia = {path:string; name:string; kind:string; size:number; role:string; created?:string|null; modified?:string|null};
+export type SourceMedia = {path:string; name:string; kind:string; size:number; role:string; created?:string|null; modified?:string|null; source_root?:string; source_label?:string; device_root?:string|null; removable?:boolean; remote?:boolean; source_machine?:string; in_session?:boolean; unknown_queue?:boolean};
 export function mediaKind(path:string) {
   const ext = path.split('.').pop()?.toLowerCase();
   if (ext && ['mp4','mov','mxf','mkv','avi','webm','m4v','r3d','mpg','mpeg'].includes(ext)) return 'video';
@@ -39,7 +39,7 @@ export const MEDIA_ROLES_BY_KIND: Record<string, readonly string[]> = {
   other: ['Miscellaneous'],
   image: ['Stills', 'Graphics', 'Stock', 'Miscellaneous'],
 };
-export function MediaTypeRail({items,onChange,disabled=false}:{items:{path:string;role:string}[];onChange:(role:string)=>void;disabled?:boolean}) {
+export function MediaTypeRail({items,onChange,disabled=false,showSelectionTick=true}:{items:{path:string;role:string}[];onChange:(role:string)=>void;disabled?:boolean;showSelectionTick?:boolean}) {
   const videos=items.filter(item=>mediaKind(item.path)==='video');
   const audio=items.filter(item=>mediaKind(item.path)==='audio');
   const images=items.filter(item=>mediaKind(item.path)==='image');
@@ -47,13 +47,13 @@ export function MediaTypeRail({items,onChange,disabled=false}:{items:{path:strin
   const labels:Record<string,string>={'Proxy video':'Proxy','Full-resolution video':'Full resolution','Raw audio':'Raw','Clean audio':'Clean','Miscellaneous':'Misc'};
   const options=(videos.length||audio.length||images.length?MEDIA_ROLES_BY_KIND[kind]:[]).map(role=>({role,label:labels[role]??role,Icon:mediaRoleIcon('still.png',role)}));
   const relevant=videos.length?videos:audio.length?audio:images;
-  return <MediaClassificationGrid options={options} selectedRole={relevant.every(item=>item.role===relevant[0]?.role)?relevant[0]?.role:undefined} disabled={disabled} onChange={onChange} label={videos.length?'Video type':audio.length?'Audio type':'Still type'}/>;
+  return <MediaClassificationGrid showSelectionTick={showSelectionTick} options={options} selectedRole={relevant.every(item=>item.role===relevant[0]?.role)?relevant[0]?.role:undefined} disabled={disabled} onChange={onChange} label={videos.length?'Video type':audio.length?'Audio type':'Still type'}/>;
 }
 
 type ClassificationOption = {role:string;label:string;Icon:LucideIcon};
 
 // Balance complete rows: 3 -> 3, 4 -> 2+2, 5 -> 3+2, 7 -> 3+2+2.
-export function MediaClassificationGrid({options,selectedRole,onChange,disabled=false,label}:{options:ClassificationOption[];selectedRole?:string;onChange:(role:string)=>void;disabled?:boolean;label:string}) {
+export function MediaClassificationGrid({options,selectedRole,onChange,disabled=false,label,showSelectionTick=true}:{options:ClassificationOption[];selectedRole?:string;onChange:(role:string)=>void;disabled?:boolean;label:string;showSelectionTick?:boolean}) {
   if(!options.length)return null;
   const rows=Math.ceil(options.length/3);
   let remaining=options.length, index=0;
@@ -65,7 +65,7 @@ export function MediaClassificationGrid({options,selectedRole,onChange,disabled=
   return <div className="ig-media-type-control"><div className="ig-type-rail" data-columns={Math.ceil(options.length/rows)} role="group" aria-label={label}>
     {cells.map(({role,label:optionLabel,Icon,span})=>{
       const active=selectedRole===role;
-      const StateIcon=active?Check:Icon;
+      const StateIcon=active&&showSelectionTick?Check:Icon;
       return <button type="button" key={role} style={{gridColumn:`span ${span}`}} aria-pressed={active} disabled={disabled} onClick={()=>onChange(role)} title={optionLabel}><StateIcon size={15} aria-hidden="true"/><span>{optionLabel}</span></button>;
     })}
   </div></div>;
