@@ -7,6 +7,9 @@ $out = Join-Path $env:TEMP ("PepperInventory-" + [guid]::NewGuid())
 & $SevenZip x $Installer "-o$out" -y | Out-Null
 if ($LASTEXITCODE) { throw 'NSIS extraction failed' }
 $manifest = Get-Content src-tauri/approval-manifest.json -Raw | ConvertFrom-Json
+if ($manifest.workspace -cne '' -or @($manifest.files.PSObject.Properties).Count -ne 9) {
+    throw 'Expected nine unbound approval resources'
+}
 # Tauri restores the unsigned Cargo output after bundling. Verify the installed PE.
 & "$PSScriptRoot/sign.ps1" "$out/pepper.exe" -VerifyOnly
 $expected = @{}
@@ -21,8 +24,16 @@ foreach ($path in $expected.Keys) {
         throw "Installer mismatch at $path"
     }
 }
-if (@(Get-ChildItem "$out\resources" -Recurse -File).Count -ne $expected.Count) {
-    throw 'Unexpected bundled resources'
+# 7-Zip also exposes NSIS plugins that run during installation.
+$allowed = @('pepper.exe') + @($expected.Keys)
+foreach ($plugin in 'modern-wizard.bmp','nsDialogs.dll','NSISdl.dll','nsis_tauri_utils.dll','StartMenu.dll','System.dll') {
+    $allowed += '$PLUGINSDIR\' + $plugin
+}
+$actual = Get-ChildItem -LiteralPath $out -Force -Recurse -File | ForEach-Object {
+    $_.FullName.Substring($out.Length + 1)
+}
+if (Compare-Object $allowed @($actual) -CaseSensitive) {
+    throw 'Unexpected installer file inventory'
 }
 node tools/render-pool/check-worker.cjs "$out\resources"
 if ($LASTEXITCODE) { throw 'Extracted worker check failed' }
