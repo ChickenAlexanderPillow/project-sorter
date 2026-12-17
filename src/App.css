@@ -2805,6 +2805,7 @@ button.ghost,
 
 .client-list {
   --client-status-width: clamp(210px, 25%, 280px);
+  --client-type-width: clamp(152px, 18vw, 232px);
   grid-template-columns: minmax(190px, 1fr) var(--client-status-width) max-content;
 }
 .client-list > * { grid-column: 1 / -1; }
@@ -2838,6 +2839,10 @@ button.ghost,
   min-width: 0;
 }
 .table-row.table-head > .client-column-heading { padding-left: 36px; }
+.client-column-heading .client-type-heading {
+  margin-left: auto;
+  flex: 0 0 var(--client-type-width);
+}
 .table-row.table-head > .actions-column-heading { justify-content: flex-start; }
 
 .table-head .column-sort,

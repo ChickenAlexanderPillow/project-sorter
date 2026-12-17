@@ -22,8 +22,36 @@ test("Help articles have unique, stable destinations", () => {
     "frameio",
     "publish",
     "thumbnail",
+    "drive",
+    "faq",
+    "status",
   ])
     assert.ok(ids.includes(key));
+});
+
+test("Frequently Asked Questions contains grouped, expandable answers", () => {
+  const faq = guide.split("<!-- faq -->")[1].split(/^## /m)[0];
+  const questions = faq
+    .split(/\n\n+/)
+    .filter((block) => block.startsWith("### ") && block.includes("?"));
+  assert.ok(questions.length >= 30);
+  for (const block of questions) assert.match(block, /^### [^\n]+\?\n\S.+/);
+});
+
+test("The status guide illustrates both stages of export and delivery problems", () => {
+  const status = guide.split("<!-- status -->")[1].split(/^## /m)[0];
+  for (const name of [
+    "active-status",
+    "clean-export",
+    "approval-export",
+    "uploading",
+    "publishing",
+    "outdated",
+    "unverified",
+    "publish-failed",
+  ]) {
+    assert.ok(status.includes("docs/screenshots/" + name + ".jpg"), name);
+  }
 });
 
 test("Each Help illustration exists and its callouts fit inside the image", () => {

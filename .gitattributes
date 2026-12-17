@@ -1,3 +1,6 @@
 *.rs text eol=lf
 *.tsx text eol=lf
 *.css text eol=lf
+tools/render-pool/vendor/* -text -whitespace
+tools/render-pool/*.mjs -text whitespace=cr-at-eol,-blank-at-eof
+tools/render-pool/*.cs -text whitespace=cr-at-eol

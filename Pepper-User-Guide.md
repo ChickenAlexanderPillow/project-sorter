@@ -20,14 +20,15 @@ Open **Thumbnail Generator** after publishing if the video needs artwork.
 
 Use **Current project** to check the production before adding footage. The example below follows Northline through Design Week. Your client types and folders depend on the workspace.
 
-![The production list for Design Week](docs/screenshots/production.jpg "44,8 91,8 65,30 88,60")
+![Northline in Design Week with the guest name and Sponsored booking visible](docs/screenshots/production.jpg "44,11 91,11 44,42 64,42 88,85")
 
 1. **Current project** switches productions. Search for a client in the field below it.
 2. **Import media** opens the project inbox. The **+** beside the search field creates a client.
-3. **Status** shows which files are ready. Click a client name to open its workspace.
-4. **Open FINAL folder** takes you to a published delivery. Check the file before you share it.
+3. **Video type** shows the format. Hover over a Huddle row or open it to see **Sponsored** or **Paid**.
+4. **Status** shows which files are ready. Click the client name to open its workspace.
+5. **Open FINAL folder** takes you to a published delivery. Check the file before you share it.
 
-> **Tip** Press **F1** from the screen you need help with. Choose **Enlarge** for a closer look. Press **Esc** to return to your work.
+> **Tip** Press **F1** from the screen you need help with. Click an image or its top-right icon to enlarge it. Press **Esc** to go back.
 
 ## Projects & clients
 <!-- projects -->
@@ -46,7 +47,7 @@ Search the production list first. If the client is missing, choose **+** beside 
 
 1. Enter the **Company name**. Use **Add person** for the guest and **Add company** for another organisation in the same video.
 2. Choose the **Client type** and any session, sponsorship or season options. The type controls which folders and features Pepper creates.
-3. Select **Create client**. Expand the new row and check the details before importing.
+3. Select **Create client**. Check the guest name under the company and the **Video type** before importing. If there are several videos without guest names, use the video number to tell them apart.
 
 > **Tip** If an existing client is missing expected folders, use **Fix client** when offered. It adds missing folders and preserves existing media. Ask the workspace owner if a type is missing.
 
@@ -128,6 +129,27 @@ Open **Studio** for a supported video-call session. If prompted, connect Restrea
 When recordings are available, open the recordings control, choose **Download** for the file you need and select a save location. Import the saved recording into the correct client.
 
 > **Check the session number** The bin starts deletion. Read the confirmation before continuing.
+
+## Drive transfers
+<!-- drive -->
+
+Use **Drive** in Advanced mode to take an entire client home or bring edits back to the project.
+
+![Choose the portable drive on the right and check the transfer direction](docs/screenshots/drive.jpg)
+
+### Take a client home
+
+1. Check the client name under **Project NAS**. Choose **Select drive** and pick the destination on your portable drive.
+2. Choose **To drive**. Keep the drive connected until the transfer finishes.
+3. Open the project from the portable drive. If Premiere asks you to relink, point it to the media on that drive.
+
+### Bring edits back
+
+1. Select the same drive folder and choose **To NAS**.
+2. Read the changes before confirming. If both copies changed, your drive copy wins and Pepper saves the previous NAS version. Files that only exist on the NAS stay there.
+3. Confirm the sync and wait for it to finish. Open **Drive options** and choose **Saved versions** to review earlier copies.
+
+> **Check before updating the drive** Bring your home edits back first if Pepper asks you to. Confirm the client and destination before you start either transfer.
 
 ## Review versions
 <!-- review -->
@@ -234,7 +256,23 @@ If **Link Folder** appears, choose the client's **04_FINAL** folder. Check both 
 ## Status & actions
 <!-- status -->
 
-Hover a status icon in Production for its meaning. The number beside it identifies the version.
+Hover a status icon in Production for its meaning. The number beside it identifies the version. Open **Review → Main video** for a closer look at an export.
+
+### While the video exports
+
+![Production status icons during export and when a file needs attention](docs/screenshots/active-status.jpg "13,29 13,50 13,72 13,93")
+
+1. **Single ring · Clean export in progress** — the editing software is still writing the video. Let it finish.
+2. **Ring with a centre dot · Approval export in progress** — Pepper is preparing the watermarked review copy.
+3. **Document with a tick · Export ready** — the clean file is available. Wait for **Approval ready** before sending a review.
+4. **Warning triangle · Client issues** — click the triangle to see what needs attention.
+
+![Exporting · The clean video is being made](docs/screenshots/clean-export.jpg)
+![Rendering · The review copy is being made](docs/screenshots/approval-export.jpg)
+
+> **Check the version** In both examples, V3 is still in progress. V2 is the latest playable copy. Wait until V3 is ready before checking and sharing the new edit.
+
+### Ready, shared and published
 
 ![Production status icons and their available actions](docs/screenshots/status.jpg "7,19 7,33 7,47 7,89")
 
@@ -243,7 +281,22 @@ Hover a status icon in Production for its meaning. The number beside it identifi
 3. **Clapperboard · Awaiting export** — finish the edit and export to the client folder.
 4. **Tick · Published** — choose the folder icon to check the current delivery.
 
-During processing, wait for the active operation to finish. A newer export can make a previous final outdated. Compare the latest source with the approved cut before publishing again.
+### Uploading and publishing
+
+![Frame.io upload in Review](docs/screenshots/uploading.jpg)
+![Publishing in Production](docs/screenshots/publishing.jpg)
+
+During a Frame.io upload, wait for **Shared** before copying the link. When publishing, the progress bar replaces the status icon and **Publish** is disabled. Keep Pepper open until the transfer finishes.
+
+### When a warning appears
+
+![A newer export is available](docs/screenshots/outdated.jpg)
+![Pepper cannot match the final to the latest export](docs/screenshots/unverified.jpg)
+![The last publish did not finish](docs/screenshots/publish-failed.jpg)
+
+- **FINAL outdated** — compare the newer edit with the approved version before publishing again.
+- **FINAL unverified** — open the final folder and check the delivered file against the approved export.
+- **Publish failed** — check the shared folder is available and the export is complete, then choose **Retry publish**.
 
 ### Common actions
 
@@ -262,10 +315,21 @@ Choose the cog next to Help in the title bar. Check which workspace you are usin
 2. **Workspace** controls which projects, client types and folders your team sees. Ask the workspace owner about missing options.
 3. **Integrations** is where you check connections for review and recording services. Confirm the intended account and project before sharing.
 
-## Troubleshooting
-<!-- troubleshooting -->
+## Frequently Asked Questions
+<!-- faq -->
 
-Choose the symptom that matches what you see. If it persists, give support the project, client, version, exact error and what you tried.
+Choose a question to see the answer. You can also search Help for a word such as **card**, **watermark** or **thumbnail**.
+
+### Projects and importing
+
+### Where is my client or destination?
+Check **Current project** and refresh. If the client is still missing, ask the workspace owner to check the project before creating another client.
+
+### Can I import a card that contains several clients?
+Yes. Leave **Assign to** set to **Unassigned**. In **Import media**, select the recordings for one client, drag them to that client and repeat for the next one.
+
+### Does importing change my original files?
+Pepper copies your recordings into the project inbox and leaves the originals on the card. Keep the originals until your team has verified its backups.
 
 ### Why is media waiting or verifying?
 Keep the source connected. Watch the current file and wait for verification. Use **Resume import** for outstanding files when the current transfer stops. Only ticked files are ready to organise.
@@ -273,23 +337,83 @@ Keep the source connected. Watch the current file and wait for verification. Use
 ### Why is Review and organise disabled?
 Assign at least one verified file to an available client. Wait for Pepper to save and check destinations. Check for an active import on another computer before attempting recovery.
 
-### Where is my client or destination?
-Check **Current project** and refresh. If the client is still missing, ask the workspace owner to check the project before creating another client.
+### Can I organise files while the rest are copying?
+Yes. Files with a tick are ready. **Review and organise** includes verified files with a destination. Leave the remaining files to finish copying.
+
+### How do I pause an import or change cards?
+Choose **Stop after current file** if available. Wait until the transfer stops before ejecting the card. Reconnect the original card and choose **Resume import** to finish its remaining files.
+
+### What if I assigned footage to the wrong client?
+Before confirming, choose **Back to import** and drag the files to the correct client. If you already organised them, check whether anyone has started editing before moving files. Moving them can break links in an edit.
+
+### Why does Pepper say a filename already exists?
+Another file at the destination has the same name. Compare the files. If you need both, accept the available name for the new copy. Go back if you selected the wrong recording.
+
+### Editing and Studio
+
+### Why is a video missing from Files?
+Check whether it is still in the inbox. Expand the assigned client in **Import media**, finish **Review and organise**, then look under **Files → Video** or **All**. Clear any search filter.
+
+### Who can see my edit notes?
+Notes are shared with other editors working on the same client. Add a timestamp to make the moment easy to find. Tick the note when done and look under **Completed** to find it again.
+
+### Why can’t I see Studio?
+**Studio** appears for supported video-call sessions. Check the client and interview type first. If Studio asks you to connect Restream, open **Settings → Integrations**.
+
+### Does Send link open my email app?
+**Send link** sends the Studio invitation directly. Check the address before selecting it. To write your own message, use the copy icon instead.
+
+### Where are my Studio recordings?
+Open the correct numbered session in **Studio** and check its recordings. Choose **Download** and a save location. Use **Import media** to add the saved file to the client.
+
+### Review and Frame.io
+
+### Does Approval ready mean the client approved it?
+It means the review copy is ready to watch. Get the client’s approval for that version before publishing.
 
 ### Why is my approval missing or unplayable?
 Check the export finished in the correct folder. Wait for approval processing, refresh and try playback again. If other videos work, report the affected filename and version.
 
+### Why does the previous version still say Latest?
+The next version may still be **Exporting** or **Rendering**. The previous version stays available while you wait. Check the number beside the new copy before sharing it.
+
 ### Why is the Frame.io link missing?
 Confirm the active project and connection. Wait until upload activity ends. If the upload finished but the link failed, choose **Send for review** again on the same version. Check the latest version for a reused link.
+
+### How do I copy a review link that already exists?
+Open **Review → Main video** and find **Shared**. The chain opens the review. The two squares copy the link. A tick confirms you can paste it into a message.
+
+### Why do two versions have the same link?
+Frame.io can keep revisions together. Pepper shows the shared link controls beside **Latest**. Open the link to confirm the intended version is visible before sending it.
+
+### Why is there a watermark on my video?
+The review copy includes a watermark and timecode for feedback. Check **Publish → Main video** for the clean version. If that preview also has a watermark, check your export before publishing.
 
 ### Which version should I send?
 Match the preview and version to the edit the client approved. Send a review link for feedback and the clean final for delivery. If uncertain, confirm with the approver first.
 
+### Publishing and thumbnails
+
 ### Why is Publish disabled or failing?
 Check that the latest clean export is complete and the shared location is available. Wait for any active publish to finish. Use the offered retry after a failure, then refresh and verify **04_FINAL**.
+
+### Can I keep working while Pepper publishes?
+Yes. Leave Pepper open and check progress in **Notifications**. Wait for the main video and any selected clips to finish before sharing the delivery.
+
+### Why is the main video published but a clip is missing?
+Clips can finish later. Check **Review → Clips** for progress and confirm the clip was selected. If it was left out, use the clip’s publish action when available.
+
+### What happens to the previous final if I publish again?
+Pepper keeps the previous final in the client’s archive. Check the new delivery with **Open FINAL folder** before sending it to anyone.
 
 ### Why is the project missing from Thumbnail Generator?
 Check that the video is **Published** in Pepper. Sending it for review alone will not add it to the generator. Wait a few minutes, then search by guest and company. If it still does not appear, ask support before creating a duplicate.
 
 ### Why is my thumbnail or INFO.txt missing?
 **Save project** stores edits. Open the thumbnail preview's **Publish** control, confirm the linked client folder and complete the publish dialog. Check the success message and refresh the folder.
+
+### Which folder should I choose in Link Folder?
+Use **Open FINAL folder** in Pepper to check the correct location. Match the production and client in Thumbnail Generator, then choose that client’s **04_FINAL** folder.
+
+### What should I send support if I’m still stuck?
+Include the project, client, filename or version, what you clicked and the exact message you saw. A screenshot helps if you can share it without exposing private material.

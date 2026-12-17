@@ -234,6 +234,10 @@ fn season_remap(project_path: &Path, original: &str) -> Option<PathBuf> {
 }
 
 fn is_nas_reference(original: &Path, _project_path: &Path) -> bool {
+    is_network_path(original)
+}
+
+pub(crate) fn is_network_path(original: &Path) -> bool {
     let original_text = clean_project_path(&original.to_string_lossy());
     if original_text.starts_with(r"\\") {
         return true;

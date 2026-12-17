@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  HardDrive,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -39,20 +40,21 @@ const icons = {
   organise: Tags,
   files: FileVideo,
   studio: Video,
+  drive: HardDrive,
   review: Clapperboard,
   frameio: Link2,
   publish: CloudUpload,
   thumbnail: Images,
   status: ListChecks,
   settings: Settings,
-  troubleshooting: LifeBuoy,
+  faq: LifeBuoy,
 };
 type Topic = keyof typeof icons;
 const groups: [string, Topic[]][] = [
   ["Getting started", ["overview", "production", "projects"]],
-  ["Production", ["import", "organise", "files", "studio"]],
+  ["Production", ["import", "organise", "files", "studio", "drive"]],
   ["Review & delivery", ["review", "frameio", "publish", "thumbnail"]],
-  ["Reference", ["status", "settings", "troubleshooting"]],
+  ["Reference", ["status", "settings", "faq"]],
 ];
 const illustrations = import.meta.glob<string>(
   ["../../docs/screenshots/*.jpg", "../../docs/*.svg"],
@@ -70,7 +72,9 @@ const articles = guide
       key,
       title,
       blocks: lines.join("\n").trim().split(/\n\n+/),
-      search: section.toLowerCase().replace(/[*_]/g, " "),
+      search:
+        section.toLowerCase().replace(/[*_]/g, " ") +
+        (key === "faq" ? " faqs troubleshooting" : ""),
     };
   });
 function inline(text: string) {
@@ -101,12 +105,20 @@ function FigureView({
       <button
         type="button"
         className="ph-picture"
+        title={expanded ? "Close image" : "Enlarge"}
         aria-label={expanded ? "Close image" : "Enlarge " + caption}
         onClick={() => setZoom(!zoom)}
       >
         <img src={url} alt={caption} />
+        <span className="ph-zoom-icon" aria-hidden="true">
+          {expanded ? <X size={16} /> : <Maximize2 size={15} />}
+        </span>
         {points.map(([x, y], i) => (
-          <span key={i} style={{ left: x + "%", top: y + "%" }}>
+          <span
+            className="ph-marker"
+            key={i}
+            style={{ left: x + "%", top: y + "%" }}
+          >
             {i + 1}
           </span>
         ))}
@@ -124,10 +136,6 @@ function FigureView({
             <Play size={13} /> Show drag
           </button>
         )}
-        <button type="button" onClick={() => setZoom(!zoom)}>
-          {expanded ? <X size={15} /> : <Maximize2 size={14} />}
-          {expanded ? "Close" : "Enlarge"}
-        </button>
       </figcaption>
       {zoom && !expanded && (
         <Zoom figure={figure} close={() => setZoom(false)} />
@@ -154,6 +162,15 @@ function Zoom({ figure, close }: { figure: Figure; close: () => void }) {
   );
 }
 function Block({ block }: { block: string }) {
+  if (block.startsWith("![") && block.includes("\n![")) {
+    return (
+      <div className="ph-comparison">
+        {block.split("\n").map((line) => (
+          <Block key={line} block={line} />
+        ))}
+      </div>
+    );
+  }
   const image = block.match(
     /^!\[(.*?)\]\((\S+\.(?:jpg|svg))(?: "([^"]+)")?\)$/,
   );
@@ -201,8 +218,7 @@ function Block({ block }: { block: string }) {
 }
 function Handbook({ start, close }: { start: Topic; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null),
-    scroll = useRef<HTMLDivElement>(null),
-    search = useRef<HTMLInputElement>(null);
+    scroll = useRef<HTMLDivElement>(null);
   const [topic, setTopic] = useState(start),
     [query, setQuery] = useState("");
   const index = Math.max(
@@ -217,16 +233,39 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
   const results = articles.filter((a) =>
     words.every((word) => a.search.includes(word)),
   );
-  function go(key: Topic) {
+  const questions = words.length
+    ? (articles
+        .find((a) => a.key === "faq")
+        ?.blocks.flatMap((block, id) => {
+          if (
+            !block.startsWith("### ") ||
+            !block.includes("\n") ||
+            !words.every((word) => block.toLowerCase().includes(word))
+          )
+            return [];
+          return [{ id, title: block.slice(4, block.indexOf("\n")) }];
+        }) ?? [])
+    : [];
+  function go(key: Topic, question?: number) {
     setTopic(key);
     setQuery("");
     scroll.current?.scrollTo(0, 0);
     scroll.current?.focus();
+    if (question !== undefined) {
+      requestAnimationFrame(() => {
+        const detail = scroll.current?.querySelector<HTMLDetailsElement>(
+          `[data-question="${question}"]`,
+        );
+        if (!detail) return;
+        detail.open = true;
+        detail.scrollIntoView({ block: "start" });
+      });
+    }
   }
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
-    search.current?.focus();
+    scroll.current?.focus({ preventScroll: true });
     function keys(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -276,13 +315,21 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
             <Search size={15} />
             <input
               type="search"
-              ref={search}
               placeholder="Search Help"
               aria-label="Search Help"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && results.length) go(results[0].key);
+                if (e.key !== "Enter") return;
+                if (
+                  questions.length &&
+                  (results.length === 1 ||
+                    questions[0].title
+                      .toLowerCase()
+                      .includes(query.trim().toLowerCase()))
+                )
+                  go("faq", questions[0].id);
+                else if (results.length) go(results[0].key);
               }}
             />
           </label>
@@ -301,7 +348,12 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
                       type="button"
                       key={a.key}
                       aria-current={topic === a.key ? "page" : undefined}
-                      onClick={() => go(a.key)}
+                      onClick={() =>
+                        go(
+                          a.key,
+                          a.key === "faq" ? questions[0]?.id : undefined,
+                        )
+                      }
                     >
                       <Icon size={16} />
                       {a.title}
@@ -311,15 +363,29 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
               </section>
             ) : null;
           })}
+          {questions.length > 0 && (
+            <section>
+              <h2>Matching questions</h2>
+              {questions.map(({ id, title }) => (
+                <button type="button" key={id} onClick={() => go("faq", id)}>
+                  {title}
+                </button>
+              ))}
+            </section>
+          )}
         </nav>
         <div className="ph-scroll" ref={scroll} tabIndex={-1}>
           {articles.map((a, i) => (
             <article key={a.key} data-topic={a.key} hidden={i !== index}>
               <h1>{a.title}</h1>
               {a.blocks.map((block, j) => {
-                if (a.key === "troubleshooting" && j > 0)
+                if (
+                  a.key === "faq" &&
+                  block.startsWith("### ") &&
+                  block.includes("\n")
+                )
                   return (
-                    <details key={j}>
+                    <details key={j} data-question={j}>
                       <summary>{block.split("\n")[0].slice(4)}</summary>
                       <p>{inline(block.slice(block.indexOf("\n") + 1))}</p>
                     </details>
@@ -379,24 +445,40 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
     document.body,
   );
 }
-export function HelpLink({ topic }: { topic: Topic }) {
+export function HelpLink({
+  topic,
+  caption,
+}: {
+  topic: Topic;
+  caption?: string;
+}) {
+  const label =
+    "Help with " + articles.find((article) => article.key === topic)?.title;
   return (
     <button
       type="button"
       className="ph-link"
-      title="Help with this step"
-      aria-label={"Help with " + topic}
+      title={label}
+      aria-label={caption ?? label}
       onClick={() =>
         window.dispatchEvent(new CustomEvent("pepper-help", { detail: topic }))
       }
     >
-      <CircleHelp size={16} />
+      {caption ?? <CircleHelp size={16} />}
     </button>
   );
 }
 export function Help({ context }: { context: Topic }) {
   const [open, setOpen] = useState<Topic | null>(null);
   function current(): Topic {
+    if (document.querySelector(".client-issues-dialog[open]")) return "status";
+    if (context === "import" && document.querySelector(".ig-browser"))
+      return "import";
+    if (
+      context === "import" &&
+      document.querySelector(".ig-new-client-heading")
+    )
+      return "projects";
     if (context === "import" && document.querySelector(".ig-confirm-dialog"))
       return "organise";
     if (context !== "overview") return context;

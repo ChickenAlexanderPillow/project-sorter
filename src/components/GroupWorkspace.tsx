@@ -11,7 +11,7 @@ import './GroupWorkspace.css';
 import { RecordingTimeline, RecordingPill } from './RecordingTimeline';
 
 type File = Recording & {remote?:boolean;inbox_path:string;role:string;status:string;client:string|null;clients:string[];client_paths:string[];destinations?:string[]};
-type Client = {identity?:import("./clientIdentity").ClientIdentity|null;displayNumber?:number;name:string;path:string;client_type?:string|null};
+type Client = {sponsored?:boolean;identity?:import("./clientIdentity").ClientIdentity|null;displayNumber?:number;name:string;path:string;client_type?:string|null};
 export function GroupWorkspace({focus,onMove,onRemove,projectRoot,files,clients,disabled,onAssign,onType,onCreateClient,clientTypes,defaultClientType}:{focus:{ids:string[];client:string}|null;onMove:(id:string,role:string)=>void;onRemove?:(paths:string[])=>void;projectRoot:string;files:File[];clients:Client[];disabled:boolean;onAssign:(ids:string[],paths:string[],share?:boolean)=>void;onType?:(ids:string[],role:string)=>void;onCreateClient:CreateIngestClient;clientTypes:import('./workspaceTypes').WorkspaceClientType[];defaultClientType:string}) {
   const typeNames=Object.fromEntries(clientTypes.map(type=>[type.id.toLowerCase(),type.name]));
   const [selected,setSelected]=useState<string[]>([]),[previewId,setPreviewId]=useState<string|null>(null);
@@ -133,7 +133,7 @@ export function GroupWorkspace({focus,onMove,onRemove,projectRoot,files,clients,
         const assigned=files.filter(file=>paths(file).includes(client.path));const open=expanded.includes(client.path);
         return <section key={client.path} className={`ig-client-drop ${over===client.path?'drop-over':''} ${chosen.length||dragged.length?'can-assign':''}`} data-media-destination={client.path}>
           <div className="ig-client-batch">{selectBatch(assigned,'Select all unorganised media for '+client.name)}
-          <button type="button" className="ig-client-drop-heading ig-client-disclosure" disabled={!assigned.length} aria-label={`${open?'Collapse':'Expand'} ${client.name} media`} aria-expanded={open} onClick={()=>setExpanded(current=>current.includes(client.path)?current.filter(path=>path!==client.path):[...current,client.path])}><span className="ig-client-assign"><UsersRound size={16}/><ClientLabel identity={client.identity} videoNumber={client.displayNumber} name={client.name} type={client.client_type} typeNames={typeNames}/><small>{assigned.length} {assigned.length===1?'file':'files'}</small></span>{assigned.length>0&&<ChevronRight className="ig-disclosure-chevron" size={14}/>}</button>
+          <button type="button" className="ig-client-drop-heading ig-client-disclosure" disabled={!assigned.length} aria-label={`${open?'Collapse':'Expand'} ${client.name} media`} aria-expanded={open} onClick={()=>setExpanded(current=>current.includes(client.path)?current.filter(path=>path!==client.path):[...current,client.path])}><span className="ig-client-assign"><UsersRound size={16}/><ClientLabel identity={client.identity} videoNumber={client.displayNumber} name={client.name} type={client.client_type} typeNames={typeNames} sponsored={client.sponsored}/><small>{assigned.length} {assigned.length===1?'file':'files'}</small></span>{assigned.length>0&&<ChevronRight className="ig-disclosure-chevron" size={14}/>}</button>
           </div>{open&&mediaRows(assigned)}
         </section>;
       })}</div>

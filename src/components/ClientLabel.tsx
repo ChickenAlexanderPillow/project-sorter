@@ -1,6 +1,16 @@
 import { companyLabel, type ClientIdentity } from "./clientIdentity";
 import { clientTypeLabel, isHuddleClientType } from "./clientTypes";
 import "./ClientLabel.css";
+
+const productionTypeNames: Record<string, string> = {
+  EXHIBITOR: "Exhibitor",
+  HUDDLE: "Huddle",
+  PRODUCT: "Product",
+  "MARIYA MEETS": "Mariya Meets",
+  SOCIAL: "Social",
+  REPORT: "Report",
+};
+
 /** Presentation only: the stored client token and its casing are never changed. */
 export function parseClientLabel(raw:string) {
   const normalized = raw.trim().replace(/\s+/g, "_");
@@ -10,13 +20,16 @@ export function parseClientLabel(raw:string) {
   return {name:(type ? parts.slice(0, -1) : parts).join(" "), type, normalized};
 }
 
-export function videoLabel(identity?: ClientIdentity | null, number?: number) {
-  if (!number) return "";
-  return identity?.people.map(person => person.name.trim()).filter(Boolean).join(" & ")
-    || `#${String(number).padStart(2, "0")}`;
+function guestNames(identity?: ClientIdentity | null) {
+  return identity?.people.map(person => person.name.trim()).filter(Boolean).join(" & ");
 }
 
-export function ClientLabel({videoNumber,identity,name,season,type,typeNames,sponsored=false}:{videoNumber?:number;identity?:ClientIdentity|null;sponsored?:boolean;name:string;season?:string|null;type?:string|null;typeNames?:Record<string,string>}) {
+export function videoLabel(identity?: ClientIdentity | null, number?: number) {
+  if (!number) return "";
+  return guestNames(identity) || `#${String(number).padStart(2, "0")}`;
+}
+
+export function ClientLabel({stacked=false,videoNumber,identity,name,season,type,typeNames,sponsored}:{stacked?:boolean;videoNumber?:number;identity?:ClientIdentity|null;sponsored?:boolean;name:string;season?:string|null;type?:string|null;typeNames?:Record<string,string>}) {
   const parsed = parseClientLabel(name);
   const label = {...parsed, type: type?.trim() || parsed.type};
   const seasonNumber = season?.match(/^SEASON\s+(\d+)$/i)?.[1];
@@ -25,15 +38,32 @@ export function ClientLabel({videoNumber,identity,name,season,type,typeNames,spo
   const suffix = label.type ? `_${label.type.toUpperCase()}` : "";
   const visibleName = suffix && normalized.toUpperCase().endsWith(suffix)
     ? normalized.slice(0, -suffix.length).replace(/_/g, " ") : label.name;
-  const detail = videoLabel(identity, videoNumber);
-  const hasPeople = Boolean(identity?.people.length);
+  const company = companyLabel(identity) || visibleName;
+  const guests = stacked || videoNumber ? guestNames(identity) : "";
+  const booking = isHuddleClientType(label.type) && typeof sponsored === "boolean"
+    ? sponsored ? "Sponsored" : "Paid" : null;
+  if (stacked) {
+    const detail = guests || (videoNumber ? `Video ${videoLabel(null, videoNumber)}` : "");
+    const typeText = productionTypeNames[displayName] ?? displayName;
+    return <span className="pepper-client-label client-stacked">
+      <span className="client-identity">
+        <span className="pepper-client-label-name" title={company}>{company}</span>
+        {detail && <span className="client-detail" title={detail}>{detail}</span>}
+      </span>
+      <span className="client-metadata">
+        {typeText && <span className="client-type-name" title={typeText}>{typeText}</span>}
+        {seasonNumber && <span className="client-season" title={`Season ${seasonNumber}`} aria-label={`Season ${seasonNumber}`}>S{seasonNumber}</span>}
+        {booking && <span className="client-booking">{booking}</span>}
+      </span>
+    </span>;
+  }
   return <span className="pepper-client-label">
-    <span className="pepper-client-label-name">{companyLabel(identity)||visibleName}
-      {detail && hasPeople && <span className="client-video-person" title={detail}>{detail}</span>}
+    <span className="pepper-client-label-name">{company}
+      {guests && <span className="client-video-person" title={guests}>{guests}</span>}
     </span>
-    {detail && !hasPeople && <span className="client-video-number" aria-label={`Video ${videoNumber}`}>{detail}</span>}
+    {!!videoNumber && !guests && <span className="client-video-number" aria-label={`Video ${videoNumber}`}>{videoLabel(null, videoNumber)}</span>}
     {label.type && <span className={`client-tag ${label.type.toLowerCase()}`}>{displayName}</span>}
-    {sponsored && isHuddleClientType(label.type) && <span className="client-tag sponsored-tag" title="Sponsored">SPONSORED</span>}
     {seasonNumber && <span className="client-tag season-tag" title={`Season ${seasonNumber}`} aria-label={`Season ${seasonNumber}`}>S{seasonNumber}</span>}
+    {booking && <span className="client-booking">{booking.toUpperCase()}</span>}
   </span>;
 }

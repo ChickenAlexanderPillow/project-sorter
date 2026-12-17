@@ -32,3 +32,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+/src-tauri/resources/approvals/
+/src-tauri/approval-manifest.json
+/tools/render-pool/bin/
+/tools/render-pool/obj/
+*.pfx
+*.p12
+*.pvk
+*.key
+*.pem
+*.cer

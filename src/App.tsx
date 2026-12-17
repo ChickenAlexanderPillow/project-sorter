@@ -51,6 +51,7 @@ import pepperIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
 import "./components/ClientStatus.css";
 import { IntegrationBrand } from "./components/IntegrationBrand";
+import { ApprovalWorker, useApprovalPool } from "./components/ApprovalWorker";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { StudioMailPeopleSettings, StudioMailSettings } from "./components/StudioMailSettings";
 import { WorkspaceSettings } from "./components/WorkspaceSettings";
@@ -60,7 +61,7 @@ type ClientStatus = "OK" | "Missing folders" | "Not a client";
 type ClientSort = { column: "name" | "status"; direction: "asc" | "desc" };
 type PromotionClip = { name:string; path:string; size:number; modified_ms:number; sha256:string; published:boolean; current:boolean };
 type IngestProgress = { project_root:string; phase:string; source:string; completed:number; total:number; bytes_copied:number; file_size:number; completed_sources:string[] };
-type NasStorage = { total_bytes: number; used_bytes: number; available_bytes: number };
+type NasStorage = { network: boolean; total_bytes: number; used_bytes: number; available_bytes: number };
 const activeIngestPhases=["collecting","inventorying","filing","metadata","verifying"];
 type PepperMenuItem = { icon?: LucideIcon; section?: string; danger?: boolean; label: string; action: () => void; disabled?: boolean; separatorBefore?: boolean };
 type PepperContextMenu = { x: number; y: number; title: string; items: PepperMenuItem[] };
@@ -783,7 +784,7 @@ const ClientListRow = memo(function ClientListRow({
           <span className="client-expand-icon" aria-hidden="true">
             {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </span>
-          <ClientLabel videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.sponsored}/>
+          <ClientLabel stacked videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored}/>
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
@@ -1066,6 +1067,7 @@ export default function App() {
   const [sharedIngestActive,setSharedIngestActive]=useState(false);
   const [projectRoot, setProjectRoot] = useState<string>("");
   const [workspaceRoot, setWorkspaceRoot] = useState<string>("");
+  const approvalPool = useApprovalPool(workspaceRoot);
   const computerNames=useComputerNames(workspaceRoot);
   const workspaceRootRef = useRef(workspaceRoot);
   const [workspaceDiscovery, setWorkspaceDiscovery] = useState<WorkspaceDiscovery | null>(null);
@@ -1295,7 +1297,7 @@ export default function App() {
   const [creatingClient, setCreatingClient] = useState(false);
   const closeOperationActiveRef = useRef(false);
   const updateInProgressRef = useRef(false);
-  closeOperationActiveRef.current = Boolean(busy || publishingClientPath || frameIoBusyPath || creatingClient || ingestOperationBusy || localIngestActive || backgroundActivities.length > 0);
+  closeOperationActiveRef.current = Boolean(approvalPool?.workers.some(w => w.status.workerId === approvalPool.workerId && w.status.jobId) || busy || publishingClientPath || frameIoBusyPath || creatingClient || ingestOperationBusy || localIngestActive || backgroundActivities.length > 0);
   useEffect(() => {
     let active = true;
     const handler = createCloseRequestHandler({
@@ -1355,8 +1357,9 @@ export default function App() {
   const [notificationHistory, setNotificationHistory] = useState<NotificationEntry[]>(readNotificationHistory);
   const [showNotificationMenu, setShowNotificationMenu] = useState(false);
   const unreadNotificationCount = notificationHistory.filter((entry) => entry.unread).length;
+  const localWorkspace = nasStoragePath === workspaceRoot && nasStorage?.network === false;
   const lowStorageWarnings = [
-    nasStorage && nasStoragePath === workspaceRoot && nasStorage.available_bytes <= 1024 ** 4
+    nasStorage?.network && nasStoragePath === workspaceRoot && nasStorage.available_bytes <= 1024 ** 4
       ? `NAS storage is low: ${formatStorage(nasStorage.available_bytes)} free (warning threshold: 1 TB).`
       : null,
     frameIoStorage && frameIoStorage.limitBytes - frameIoStorage.usedBytes <= 10 * 1024 ** 3
@@ -3410,7 +3413,7 @@ export default function App() {
             <small>Folder stays <strong>{identityClient.name}</strong></small>
           </> : <><h3>Edit details</h3><ClientIdentityEditor value={identityDraft} onChange={setIdentityDraft} disabled={identitySaving}/></>}
           {identitySaveError&&<p role="alert">{identitySaveError}</p>}
-          <footer><button className="ghost" disabled={identitySaving} onClick={()=>setIdentityClient(null)}>Cancel</button><button className="primary" disabled={identitySaving} onClick={()=>void saveIdentity()}>{identitySaving?"Saving?":"Save"}</button></footer>
+          <footer><HelpLink topic="projects" /><button className="ghost" disabled={identitySaving} onClick={()=>setIdentityClient(null)}>Cancel</button><button className="primary" disabled={identitySaving} onClick={()=>void saveIdentity()}>{identitySaving?"Saving?":"Save"}</button></footer>
         </section></div>,document.body)}
       {pepperContextMenu && (
         <div
@@ -3471,7 +3474,7 @@ export default function App() {
           <span className="topbar-brand-wordmark">Pepper</span>
         </div>
         <div className="topbar-actions window-controls">
-          <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showNewClientForm || showProjectMenu || identityClient ? "projects" : "overview"} />
+          <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showUndoConfirm ? "status" : showNewClientForm || showProjectMenu || showProjectCreate || identityClient ? "projects" : "overview"} />
           <div className="notification-center" ref={notificationCenterRef}>
             {lowStorageWarnings.length > 0 && <button
               type="button"
@@ -3840,6 +3843,7 @@ export default function App() {
                 {isHuddleClientType(newClientType) && <SponsoredOption value={newClientSponsored} onChange={setNewClientSponsored} disabled={creatingClient} />}
                 </div>
                 <div className="inline-actions">
+                  <HelpLink topic="projects" />
                   <button
                     type="button"
                     className="ghost new-client-cancel"
@@ -3877,6 +3881,7 @@ export default function App() {
                 >
                   Client {sortIcon("name")}
                 </button>
+                <span className="column-label client-type-heading">Video type</span>
               </div>
               <div className="status-column-heading">
                 <button
@@ -4072,6 +4077,7 @@ export default function App() {
                 )}
 
             </section>
+            {advancedMode && <ApprovalWorker pool={approvalPool} root={workspaceRoot} />}
             {advancedMode && workspaceRoot && (
               <ComputerNamesSettings machine={computerNames.machine} names={computerNames.names} onSave={computerNames.save} />
             )}
@@ -4084,24 +4090,25 @@ export default function App() {
             <StudioMailSettings />
             <section className="integration-provider" aria-labelledby="integration-nas-title">
               <header className="integration-heading">
-                <h4 className="integration-brand integration-brand-nas"><HardDrive size={18} aria-hidden="true" /><span id="integration-nas-title">Connected NAS</span></h4>
+                <h4 className="integration-brand integration-brand-nas"><HardDrive size={18} aria-hidden="true" /><span id="integration-nas-title">{localWorkspace ? "Local storage" : "Connected NAS"}</span></h4>
                 <span className={`integration-status${nasStorage && nasStoragePath === workspaceRoot ? "" : " integration-issues"}`} role="status">
                   {nasStorage && nasStoragePath === workspaceRoot ? "Connected" : nasStorageLoading ? "Checking" : "Unavailable"}
                 </span>
               </header>
               <div className="integration-storage" aria-live="polite">
-                <button type="button" className="integration-refresh" disabled={nasStorageLoading || !workspaceRoot} onClick={() => void loadNasStorage()} aria-label="Refresh NAS storage" title="Refresh storage"><RefreshCw size={13} className={nasStorageLoading ? "spinning" : ""} /></button>
+                <button type="button" className="integration-refresh" disabled={nasStorageLoading || !workspaceRoot} onClick={() => void loadNasStorage()} aria-label={localWorkspace ? "Refresh local storage" : "Refresh NAS storage"} title="Refresh storage"><RefreshCw size={13} className={nasStorageLoading ? "spinning" : ""} /></button>
                 {nasStorage && nasStoragePath === workspaceRoot && (() => {
                   const percentage = nasStorage.total_bytes > 0 ? Math.min(100, nasStorage.used_bytes / nasStorage.total_bytes * 100) : 0;
                   return <>
+                    <small className="frameio-storage-note" style={{overflowWrap: "anywhere"}}>{nasStoragePath}</small>
                     <div className="integration-storage-numbers"><strong>{formatStorage(nasStorage.available_bytes)} free</strong><span>{formatStorage(nasStorage.used_bytes)} of {formatStorage(nasStorage.total_bytes)} used</span></div>
-                    <div className="frameio-storage-track" role="progressbar" aria-label="NAS storage used" aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
+                    <div className="frameio-storage-track" role="progressbar" aria-label={localWorkspace ? "Local storage used" : "NAS storage used"} aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
                   </>;
                 })()}
                 {!nasStorageLoading && !(nasStorage && nasStoragePath === workspaceRoot) && <p className="frameio-storage-note">{nasStorageError ?? "NAS storage usage is unavailable."}</p>}
               </div>
               <details className="integration-options">
-                <summary aria-label="NAS connection options">Connection options</summary>
+                <summary aria-label={localWorkspace ? "Local workspace options" : "NAS connection options"}>Connection options</summary>
                 <div className="nas-connection-options">
                   <label>Shared workspace<input readOnly value={workspaceRoot || "No workspace selected"} aria-label="Shared workspace path" /></label>
                   <p className="frameio-help">Pepper stores shared projects and workspace settings in this location.</p>
@@ -4206,6 +4213,7 @@ export default function App() {
             <div>
               <h2 id="frameio-link-warning-title">New review link</h2>
             </div>
+            <HelpLink topic="frameio" />
           </div>
           <div className="frameio-warning-body">
             <div className="frameio-warning-file">
@@ -4244,6 +4252,7 @@ export default function App() {
           <div className="frameio-warning-header">
             <span className="frameio-warning-icon"><TriangleAlert size={18} aria-hidden="true" /></span>
             <div><h2 id="frameio-remove-title">Remove from Frame.io?</h2></div>
+            <HelpLink topic="frameio" />
           </div>
           <div className="frameio-warning-body">
             <div className="frameio-warning-file">
@@ -4322,6 +4331,7 @@ export default function App() {
           <div className="modal project-create-modal" role="dialog" aria-modal="true" aria-labelledby="project-create-title" onClick={(event) => event.stopPropagation()}>
             <button className="project-create-close" type="button" aria-label="Close" onClick={() => setShowProjectCreate(false)} disabled={projectCreateBusy}><X size={17} /></button>
             <h2 id="project-create-title">New Project</h2>
+            <HelpLink topic="projects" />
             <span className="project-year-label">Show</span>
             <div className="project-show-grid" role="group" aria-label="Choose a show">
               {(projectShowCatalog?.shows ?? []).map((show) => (
@@ -4356,6 +4366,7 @@ export default function App() {
             <h2>Undo last action?</h2>
             <p>This will revert the most recent batch.</p>
             <div className="modal-actions">
+              <HelpLink topic="status" />
               <button className="ghost" onClick={() => setShowUndoConfirm(false)}>
                 Cancel
               </button>

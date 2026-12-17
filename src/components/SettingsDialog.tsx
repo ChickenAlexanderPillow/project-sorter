@@ -1,3 +1,4 @@
+import { HelpLink } from "./Help";
 import { createContext, useContext, useEffect, useMemo, useRef, type PointerEvent, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FolderCog, Plug, Settings2, Users, Wrench, X } from "lucide-react";
@@ -62,6 +63,7 @@ export function SettingsDialog({ section, onNavigate, onClose, workspaceAvailabl
       <div className="settings-window-drag-region" onPointerDown={dragWindow} aria-hidden="true" />
       <header className="settings-header" onPointerDown={dragWindow}>
         <h2 id="pepper-settings-title">Settings</h2>
+        <HelpLink topic="settings" />
         <button type="button" className="settings-close" onClick={close} aria-label="Close settings" title="Close settings"><X size={17} /></button>
       </header>
       <div className={`settings-layout${section === "workspace" ? " settings-layout-workspace" : ""}`}>

@@ -11,18 +11,32 @@ permissions:
 
 jobs:
   publish-windows:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    environment: pepper-signing
+    env:
+      PEPPER_SIGNING_SHA256: ${{ vars.PEPPER_SIGNING_SHA256 }}
 
     steps:
+      - name: Require protected main
+        if: github.ref_protected != true
+        run: throw 'Protect main before releasing Pepper'
+        shell: pwsh
+
       - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: 22.17.1
           cache: npm
+
+      - name: Install pinned approval build SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.301'
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -38,11 +52,11 @@ jobs:
       - name: Set up Python for app icon generation
         uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.13"
 
       - name: Generate app icons from the polished brand source
         run: |
-          python -m pip install Pillow
+          python -m pip install Pillow==11.3.0
           python scripts/generate-app-icons.py
 
       - name: Set automatic build version
@@ -57,17 +71,52 @@ jobs:
           [System.IO.File]::WriteAllText((Resolve-Path $configPath), $json, $utf8NoBom)
           "APP_VERSION=$($config.version)" >> $env:GITHUB_ENV
 
+      - name: Verify monotonic updater version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $prior = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -or !$prior -or [version]$env:APP_VERSION -le [version]$prior.TrimStart('v')) {
+            throw 'Expected a newer release than the live updater'
+          }
+
+      - name: Test frontend
+        run: node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs
+
+      - name: Load protected publisher
+        shell: powershell
+        env:
+          PEPPER_PFX_BASE64: ${{ secrets.PEPPER_PFX_BASE64 }}
+          PEPPER_PFX_PASSWORD: ${{ secrets.PEPPER_PFX_PASSWORD }}
+        run: ./tools/render-pool/ci-publisher.ps1
+
+      - name: Build verified private approval resources
+        shell: powershell
+        run: |
+          '{"sdk":{"version":"8.0.301","rollForward":"disable"}}' | Set-Content global.json -Encoding ASCII
+          ./tools/render-pool/package.ps1
+
+      - name: Check packaged worker and Rust integration
+        run: |
+          node tools/render-pool/check-worker.cjs
+          if ($LASTEXITCODE) { throw 'Worker check failed' }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --features approval-resources
+
       - name: Normalize updater signing key
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY_RAW: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD_RAW: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY_RAW) { throw 'Missing updater key' }
           $key = $env:TAURI_SIGNING_PRIVATE_KEY_RAW -replace '\s', ''
+          Write-Output "::add-mask::$key"
           "TAURI_SIGNING_PRIVATE_KEY=$key" >> $env:GITHUB_ENV
           "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD_RAW" >> $env:GITHUB_ENV
 
-      - name: Build and publish signed release
+      - name: Build signed draft
+        id: draft
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -75,37 +124,57 @@ jobs:
           tagName: v__VERSION__
           releaseName: Pepper v__VERSION__
           releaseBody: ""
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
-          args: "--bundles nsis"
+          args: "--features approval-resources --bundles nsis --config src-tauri/tauri.approvals.conf.json --config src-tauri/tauri.signed.conf.json"
 
-      - name: Use direct release URLs for updater assets
+      - name: Verify draft artifacts and publish with direct updater URLs
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.draft.outputs.releaseId }}
         run: |
           $tag = "v$env:APP_VERSION"
           $manifestDir = Join-Path $env:RUNNER_TEMP "pepper-updater-manifest"
           New-Item -ItemType Directory -Path $manifestDir -Force | Out-Null
-          gh release download $tag --pattern latest.json --dir $manifestDir
+          $api = "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          $release = gh api $api | ConvertFrom-Json
+          if (!$release.draft -or $release.tag_name -ne $tag) { throw 'Unexpected release' }
+          $name = "Pepper_$($env:APP_VERSION)_x64-setup.exe"
+          $expected = @("latest.json",$name,"$name.sig")
+          if (Compare-Object $expected @($release.assets.name)) { throw 'Unexpected release assets' }
+          gh release download $tag --dir $manifestDir
+          if ($LASTEXITCODE) { throw 'Draft download failed' }
+          $setup = @(Get-ChildItem $manifestDir -Filter '*-setup.exe')
+          if ($setup.Count -ne 1) { throw 'Expected one NSIS installer' }
+          ./tools/render-pool/check-package.ps1 -Installer $setup[0].FullName
+          foreach ($path in @($setup[0].FullName,'src-tauri/resources/approvals/RenderPool.exe')) {
+            powershell.exe -NoProfile -NonInteractive -File tools/render-pool/sign.ps1 $path -VerifyOnly
+            if ($LASTEXITCODE) { throw 'Publisher validation failed' }
+          }
 
           $manifestPath = Join-Path $manifestDir "latest.json"
           $manifest = Get-Content -Raw $manifestPath | ConvertFrom-Json
-          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
-          $assetUrls = @{}
-          foreach ($asset in $release.assets) {
-            $assetUrls[$asset.url] = $asset.browser_download_url
-          }
-
+          if ($manifest.version -ne $env:APP_VERSION) { throw 'Wrong version' }
+          $sig = (Get-Content -Raw "$manifestDir/$name.sig").Trim()
+          if (!$sig -or !$manifest.platforms.'windows-x86_64' -or !$manifest.platforms.'windows-x86_64-nsis') { throw 'Missing updater signature or platform' }
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$tag/$name"
           foreach ($platform in $manifest.platforms.PSObject.Properties) {
-            $directUrl = $assetUrls[$platform.Value.url]
-            if (-not $directUrl) {
-              throw "Could not resolve a direct download URL for $($platform.Name)"
-            }
-            $platform.Value.url = $directUrl
+            if ($platform.Name -notin @('windows-x86_64','windows-x86_64-nsis') -or
+                $platform.Value.signature.Trim() -cne $sig) { throw 'Inconsistent updater platform' }
+            $platform.Value.url = $url
           }
-
-          $json = $manifest | ConvertTo-Json -Depth 20
-          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-          [System.IO.File]::WriteAllText($manifestPath, $json, $utf8NoBom)
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content $manifestPath -Encoding utf8NoBOM
+          node tools/render-pool/verify-updater.cjs $setup[0].FullName $manifestPath
+          if ($LASTEXITCODE) { throw 'Updater signature verification failed' }
           gh release upload $tag $manifestPath --clobber
+          if ($LASTEXITCODE) { throw 'Manifest upload failed' }
+          $checkDir = Join-Path $manifestDir 'check'
+          gh release download $tag --pattern latest.json --dir $checkDir
+          if ($LASTEXITCODE -or (Get-FileHash "$checkDir/latest.json").Hash -ne (Get-FileHash $manifestPath).Hash) {
+            throw 'Draft manifest readback failed'
+          }
+          if ((gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha) -ne $env:GITHUB_SHA) {
+            throw 'Main changed during release'
+          }
+          gh api --method PATCH $api -F draft=false

@@ -1,0 +1,128 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+
+namespace Pepper.RenderPool;
+
+record Observation(Metrics Metrics, string Adobe, long SampledAt);
+sealed class Hardware
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryStatus
+    {
+        public uint Size, Load;
+        public ulong Total, Available, PageTotal, PageAvailable, VirtualTotal, VirtualAvailable, Extended;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GlobalMemoryStatusEx(ref MemoryStatus value);
+
+    static readonly Observation Unavailable = new(new(null, null, null, "observed", "metrics-unavailable"), "unknown", 0);
+    Observation current = Unavailable;
+    public Observation Current
+    {
+        get
+        {
+            var sample = Volatile.Read(ref current);
+            return sample.SampledAt != 0 && Environment.TickCount64 - sample.SampledAt < 10000 ? sample : Unavailable;
+        }
+    }
+
+    public async Task Run(CancellationToken cancellation)
+    {
+        long priorIdle = 0, priorTotal = 0;
+        double? cpu = null, encoder = null;
+        while (!cancellation.IsCancellationRequested)
+        {
+            var memory = new MemoryStatus { Size = (uint)Marshal.SizeOf<MemoryStatus>() };
+            int? free = GlobalMemoryStatusEx(ref memory) ? (int)(memory.Available / 1048576) : null;
+            double? cpuSample = null;
+            if (GetSystemTimes(out var idle, out var kernel, out var user))
+            {
+                var total = kernel + user;
+                if (priorTotal != 0 && total > priorTotal)
+                    cpuSample = Math.Clamp(100.0 * (1.0 - (double)(idle - priorIdle) / (total - priorTotal)), 0, 100);
+                priorTotal = total;
+                priorIdle = idle;
+            }
+            cpu = Smooth(cpu, cpuSample);
+            var encoderSample = await QueryEncoder(cancellation);
+            encoder = Smooth(encoder, encoderSample);
+            var adobe = await QueryAdobe(cancellation);
+            var reason = cpu is null || encoder is null || free is null ? "metrics-unavailable" : null;
+            Volatile.Write(ref current, new(new(cpu, encoder, free, "observed", reason), adobe, Environment.TickCount64));
+            await Task.Delay(2000, cancellation);
+        }
+    }
+
+    static double? Smooth(double? previous, double? sample) =>
+        sample is null ? null : previous is null ? sample : 0.4 * sample + 0.6 * previous;
+
+    static async Task<double?> QueryEncoder(CancellationToken cancellation)
+    {
+        var tool = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
+        var lines = await ReadTool(tool, ["--query-gpu=utilization.encoder", "--format=csv,noheader,nounits"], cancellation);
+        if (lines is null) return null;
+        var samples = lines.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => double.TryParse(line, CultureInfo.InvariantCulture, out var number) ? number : -1).ToArray();
+        return samples.Length > 0 && samples.All(number => number is >= 0 and <= 100) ? samples.Max() : null;
+    }
+
+    static async Task<string> QueryAdobe(CancellationToken cancellation)
+    {
+        var pids = new List<int>();
+        foreach (var name in new[] { "Adobe Premiere Pro", "Adobe Media Encoder" })
+        {
+            foreach (var process in Process.GetProcessesByName(name))
+            {
+                using (process) pids.Add(process.Id);
+            }
+        }
+        if (pids.Count == 0) return "idle";
+
+        // A positive encoder sample for a known Adobe PID is evidence. Zero or
+        // missing samples cannot rule out software encoding or a missed burst.
+        var patterns = string.Join('|', pids.Select(pid => $"pid_{pid}_"));
+        var script = "(Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction Stop).CounterSamples" +
+            $" | Where-Object {{ $_.InstanceName -match '^(?:{patterns})' -and " +
+            "$_.InstanceName -match 'engtype_VideoEncode$' -and $_.CookedValue -gt 0.1 }" +
+            " | ForEach-Object { 'encoding' }";
+        var tool = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var result = await ReadTool(tool, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], cancellation);
+        return result?.Contains("encoding", StringComparison.Ordinal) == true ? "exporting" : "unknown";
+    }
+
+    static async Task<string?> ReadTool(string path, string[] args, CancellationToken cancellation)
+    {
+        try
+        {
+            var start = new ProcessStartInfo(path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                RedirectStandardError = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start)!;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            limit.CancelAfter(3000);
+            try
+            {
+                var output = process.StandardOutput.ReadToEndAsync(limit.Token);
+                var error = process.StandardError.ReadToEndAsync(limit.Token);
+                await process.WaitForExitAsync(limit.Token);
+                await error;
+                return process.ExitCode == 0 ? await output : null;
+            }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited) process.Kill();
+                await process.WaitForExitAsync();
+                cancellation.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+    }
+}

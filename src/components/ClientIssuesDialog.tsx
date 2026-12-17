@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, Folder, FolderPlus, LoaderCircle, RefreshCw, TriangleAlert, X } from "lucide-react";
 import "./ClientIssuesDialog.css";
+import { HelpLink } from "./Help";
 
 export type ClientIssue = {
   id: string;
@@ -54,6 +55,7 @@ export function ClientIssuesDialog({ clientName, issues, onRefresh, onClose }: {
         {issues.length ? <TriangleAlert size={19} aria-hidden="true" /> : <Check size={19} aria-hidden="true" />}
       </span>
       <div><div className="client-issues-title"><h2 id={`${id}-title`}>Client issues</h2></div><p>{clientName}</p></div>
+      <HelpLink topic="status" />
       <button type="button" className="ghost icon-button client-issues-close" aria-label="Close issues" disabled={!!working} onClick={onClose}><X size={16} /></button>
     </div>
     <div className="client-issues-list" aria-busy={!!working}>

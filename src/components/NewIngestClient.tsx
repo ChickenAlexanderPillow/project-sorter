@@ -1,3 +1,4 @@
+import { HelpLink } from "./Help";
 import { ClientIdentityEditor } from "./ClientIdentityEditor";
 import { companyLabel, identityError, identityFromName, type ClientIdentity } from "./clientIdentity";
 import { SponsoredOption } from "./SponsoredOption";
@@ -40,7 +41,7 @@ export function NewIngestClient({projectRoot,disabled,onCreate,clientTypes,defau
   };
   return <section className={`ig-new-client-card ${open?'open':''}`} aria-label="New client">
     {!open?<button className="ig-new-client-placeholder" disabled={disabled} onClick={()=>setOpen(true)}><Plus size={17}/><span>New client</span></button>:<form aria-label="Create client" onSubmit={event=>void submit(event)}>
-      <header className="ig-new-client-heading"><div><strong>New client</strong><span>Create a destination for these files</span></div><div className="ig-new-client-actions"><button type="button" className="ig-icon-button" aria-label="Cancel new client" title="Cancel" disabled={creating} onClick={()=>{setOpen(false);setIdentity(identityFromName(""));setSponsored(null);setError('');setTemplate('VIDEO_CALL');}}><X size={14}/></button></div></header>
+      <header className="ig-new-client-heading"><div><strong>New client</strong><span>Create a destination for these files</span></div><div className="ig-new-client-actions"><HelpLink topic="projects" /><button type="button" className="ig-icon-button" aria-label="Cancel new client" title="Cancel" disabled={creating} onClick={()=>{setOpen(false);setIdentity(identityFromName(""));setSponsored(null);setError('');setTemplate('VIDEO_CALL');}}><X size={14}/></button></div></header>
       <fieldset disabled={disabled||creating}>
         <ClientIdentityEditor autoFocus value={identity} disabled={disabled||creating} onChange={setIdentity}/>
         <span className="ig-new-client-label">Client type</span><div className="ig-new-client-modes">{clientTypes.map(value=><button key={value.id} type="button" aria-pressed={mode===value.id} onClick={()=>setMode(value.id)}>{clientTypeLabel(value.id,Object.fromEntries(clientTypes.map(type=>[type.id.toLowerCase(),type.name])))}</button>)}</div>

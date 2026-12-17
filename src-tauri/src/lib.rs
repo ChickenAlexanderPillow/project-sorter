@@ -28,6 +28,7 @@ mod file_locations;
 mod takehome;
 mod workspace;
 mod background;
+mod render_pool;
 mod computer_names;
 mod nas_storage;
 
@@ -3758,6 +3759,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            render_pool::approval_pool,
             nas_storage::nas_get_storage,
             ingest::ingest_load,
             computer_names::computer_names_load,
@@ -3877,8 +3879,13 @@ pub fn run() {
             stop_tx: None,
             thread: None,
         })))
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                render_pool::shutdown();
+            }
+        });
 }
 
 #[cfg(test)]
