@@ -1358,8 +1358,9 @@ export default function App() {
   const [showNotificationMenu, setShowNotificationMenu] = useState(false);
   const unreadNotificationCount = notificationHistory.filter((entry) => entry.unread).length;
   const localWorkspace = nasStoragePath === workspaceRoot && nasStorage?.network === false;
+  const networkWorkspace = nasStoragePath === workspaceRoot && nasStorage?.network === true;
   const lowStorageWarnings = [
-    nasStorage?.network && nasStoragePath === workspaceRoot && nasStorage.available_bytes <= 1024 ** 4
+    networkWorkspace && nasStorage.available_bytes <= 1024 ** 4
       ? `NAS storage is low: ${formatStorage(nasStorage.available_bytes)} free (warning threshold: 1 TB).`
       : null,
     frameIoStorage && frameIoStorage.limitBytes - frameIoStorage.usedBytes <= 10 * 1024 ** 3
@@ -1870,7 +1871,7 @@ export default function App() {
     if (!path) {
       setNasStorage(null);
       setNasStoragePath("");
-      setNasStorageError("Choose a shared workspace to connect a NAS.");
+      setNasStorageError("Choose a workspace to check storage.");
       return;
     }
     setNasStorageLoading(true);
@@ -1884,7 +1885,7 @@ export default function App() {
       if (workspaceRootRef.current !== path) return;
       setNasStorage(null);
       setNasStoragePath(path);
-      setNasStorageError(`NAS is unavailable: ${String(error)}`);
+      setNasStorageError(`Workspace storage is unavailable: ${String(error)}`);
     } finally {
       if (workspaceRootRef.current === path) setNasStorageLoading(false);
     }
@@ -4090,13 +4091,13 @@ export default function App() {
             <StudioMailSettings />
             <section className="integration-provider" aria-labelledby="integration-nas-title">
               <header className="integration-heading">
-                <h4 className="integration-brand integration-brand-nas"><HardDrive size={18} aria-hidden="true" /><span id="integration-nas-title">{localWorkspace ? "Local storage" : "Connected NAS"}</span></h4>
+                <h4 className="integration-brand integration-brand-nas"><HardDrive size={18} aria-hidden="true" /><span id="integration-nas-title">{localWorkspace ? "Local storage" : networkWorkspace ? "Connected NAS" : "Workspace storage"}</span></h4>
                 <span className={`integration-status${nasStorage && nasStoragePath === workspaceRoot ? "" : " integration-issues"}`} role="status">
                   {nasStorage && nasStoragePath === workspaceRoot ? "Connected" : nasStorageLoading ? "Checking" : "Unavailable"}
                 </span>
               </header>
               <div className="integration-storage" aria-live="polite">
-                <button type="button" className="integration-refresh" disabled={nasStorageLoading || !workspaceRoot} onClick={() => void loadNasStorage()} aria-label={localWorkspace ? "Refresh local storage" : "Refresh NAS storage"} title="Refresh storage"><RefreshCw size={13} className={nasStorageLoading ? "spinning" : ""} /></button>
+                <button type="button" className="integration-refresh" disabled={nasStorageLoading || !workspaceRoot} onClick={() => void loadNasStorage()} aria-label={localWorkspace ? "Refresh local storage" : networkWorkspace ? "Refresh NAS storage" : "Refresh storage"} title="Refresh storage"><RefreshCw size={13} className={nasStorageLoading ? "spinning" : ""} /></button>
                 {nasStorage && nasStoragePath === workspaceRoot && (() => {
                   const percentage = nasStorage.total_bytes > 0 ? Math.min(100, nasStorage.used_bytes / nasStorage.total_bytes * 100) : 0;
                   return <>
@@ -4105,10 +4106,10 @@ export default function App() {
                     <div className="frameio-storage-track" role="progressbar" aria-label={localWorkspace ? "Local storage used" : "NAS storage used"} aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
                   </>;
                 })()}
-                {!nasStorageLoading && !(nasStorage && nasStoragePath === workspaceRoot) && <p className="frameio-storage-note">{nasStorageError ?? "NAS storage usage is unavailable."}</p>}
+                {!nasStorageLoading && !(nasStorage && nasStoragePath === workspaceRoot) && <p className="frameio-storage-note">{nasStorageError ?? "Storage usage is unavailable."}</p>}
               </div>
               <details className="integration-options">
-                <summary aria-label={localWorkspace ? "Local workspace options" : "NAS connection options"}>Connection options</summary>
+                <summary aria-label={localWorkspace ? "Local workspace options" : networkWorkspace ? "NAS connection options" : "Workspace options"}>Connection options</summary>
                 <div className="nas-connection-options">
                   <label>Shared workspace<input readOnly value={workspaceRoot || "No workspace selected"} aria-label="Shared workspace path" /></label>
                   <p className="frameio-help">Pepper stores shared projects and workspace settings in this location.</p>
