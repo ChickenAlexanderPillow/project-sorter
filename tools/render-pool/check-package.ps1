@@ -10,8 +10,9 @@ $manifest = Get-Content src-tauri/approval-manifest.json -Raw | ConvertFrom-Json
 if ($manifest.workspace -cne '' -or @($manifest.files.PSObject.Properties).Count -ne 9) {
     throw 'Expected nine unbound approval resources'
 }
-# Tauri restores the unsigned Cargo output after bundling. Verify the installed PE.
-& "$PSScriptRoot/sign.ps1" "$out/pepper.exe" -VerifyOnly
+# Bundling changes only the Tauri bundle type marker in the installed PE.
+node "$PSScriptRoot/check-app.cjs" "src-tauri/target/release/pepper.exe" "$out/pepper.exe"
+if ($LASTEXITCODE) { throw 'Installed app differs from the build' }
 $expected = @{}
 foreach ($item in $manifest.files.PSObject.Properties) {
     $expected["resources\approvals\$($item.Name)"] = $item.Value

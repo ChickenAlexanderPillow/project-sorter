@@ -15,8 +15,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     environment: pepper-signing
-    env:
-      PEPPER_SIGNING_SHA256: ${{ vars.PEPPER_SIGNING_SHA256 }}
 
     steps:
       - name: Require protected main
@@ -88,13 +86,6 @@ jobs:
       - name: Test frontend
         run: node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs
 
-      - name: Load protected publisher
-        shell: powershell
-        env:
-          PEPPER_PFX_BASE64: ${{ secrets.PEPPER_PFX_BASE64 }}
-          PEPPER_PFX_PASSWORD: ${{ secrets.PEPPER_PFX_PASSWORD }}
-        run: ./tools/render-pool/ci-publisher.ps1
-
       - name: Build verified private approval resources
         shell: powershell
         run: |
@@ -119,7 +110,7 @@ jobs:
           "TAURI_SIGNING_PRIVATE_KEY=$key" >> $env:GITHUB_ENV
           "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD_RAW" >> $env:GITHUB_ENV
 
-      - name: Build signed draft
+      - name: Build draft with Tauri updater signature
         id: draft
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
         env:
@@ -131,7 +122,7 @@ jobs:
           releaseBody: ""
           releaseDraft: true
           prerelease: false
-          args: "--features approval-resources --bundles nsis --config src-tauri/tauri.approvals.conf.json --config src-tauri/tauri.signed.conf.json"
+          args: "--features approval-resources --bundles nsis --config src-tauri/tauri.approvals.conf.json"
 
       - name: Verify draft artifacts and publish with direct updater URLs
         shell: pwsh
@@ -153,11 +144,6 @@ jobs:
           $setup = @(Get-ChildItem $manifestDir -Filter '*-setup.exe')
           if ($setup.Count -ne 1) { throw 'Expected one NSIS installer' }
           ./tools/render-pool/check-package.ps1 -Installer $setup[0].FullName
-          foreach ($path in @($setup[0].FullName,'src-tauri/resources/approvals/RenderPool.exe')) {
-            powershell.exe -NoProfile -NonInteractive -File tools/render-pool/sign.ps1 $path -VerifyOnly
-            if ($LASTEXITCODE) { throw 'Publisher validation failed' }
-          }
-
           $manifestPath = Join-Path $manifestDir "latest.json"
           $manifest = Get-Content -Raw $manifestPath | ConvertFrom-Json
           if ($manifest.version -ne $env:APP_VERSION) { throw 'Wrong version' }

@@ -1,1 +1,0 @@
-{"bundle":{"windows":{"signCommand":{"cmd":"powershell.exe","args":["-NoProfile","-NonInteractive","-File","../tools/render-pool/sign.ps1","%1"]}}}}

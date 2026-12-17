@@ -37,7 +37,7 @@ No further release is needed just to activate.
    Confirm FFmpeg and FFprobe 7.1.1 essentials provenance against the two pinned
    hashes. An upstream commit alone does not establish the build inputs.
 3. Verify the published updater feed, both Windows URLs, detached signature,
-   installer, application and extracted worker signatures. Record the installer
+   installer contents, application and extracted worker hashes. Record the installer
    and resource SHA-256 hashes. Retain the previous known-good installer and feed.
 4. Update one idle PC through Settings > General > Check for updates, then the
    other. Confirm the same installation path and version, existing settings,
@@ -135,28 +135,16 @@ state, not the watcher's private SQLite dashboard.
 
 ## Release gates
 
-Confirm the owner-approved
-pin by an independent channel before trusting the public leaf. No private key
-is needed on editor PCs for update verification. No signing material belongs
-in the repo. Keep the hosted environment unavailable until separately authorised.
-
-
 Use a hosted Windows runner on protected main with the pepper-signing environment
-restricted to main and a reviewed job. Configure PEPPER_SIGNING_SHA256 with the
-independently verified publisher certificate SHA-256. Provision PEPPER_PFX_BASE64
-and PEPPER_PFX_PASSWORD only after explicit authorisation and offline backup.
-Keep the two existing TAURI_SIGNING_PRIVATE_KEY secrets and embedded public key.
-Do not commit key material. Validate corresponding source access for the exact
+restricted to main and a reviewed job. Keep the existing Tauri updater secrets,
+embedded public key and feed. The updater verifies the installer signature.
+Pepper and its worker do not require a Windows publisher certificate or changes
+to editor trust stores. Windows may show an unknown publisher for manual installs.
+Never commit signing keys. Validate corresponding source access for the exact
 FFmpeg and FFprobe builds including dependencies and build scripts before public
 distribution. Pin and review replacement runtimes before changing inputs.sha256.
 
-Each editor account needs the public code-signing leaf only. Check its fingerprint
-independently, review trust-publisher.ps1, then run it with -Certificate and
--Sha256 as that user. It adds the leaf to CurrentUser Root and TrustedPublisher.
-Use -Remove with the same arguments to undo trust. Do not trust a lab certificate.
-The self-signed publisher has no timestamp service. Plan rotation before expiry.
-
-The workflow packages signed private resources with SDK 8.0.301 and verifies the
+The workflow packages private resources with SDK 8.0.301 and verifies the
 extracted draft, installer, worker, Tauri signature and manifest. Review a failed
 draft before retrying. After publication verify the unchanged latest.json endpoint
 and both Windows entries against the downloadable installer and detached signature.
