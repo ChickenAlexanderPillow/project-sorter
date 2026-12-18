@@ -25,8 +25,16 @@ foreach ($path in $expected.Keys) {
         throw "Installer mismatch at $path"
     }
 }
-# 7-Zip also exposes NSIS plugins that run during installation.
+# Recent 7-Zip versions also extract the NSIS WriteUninstaller payload.
+# Only accept it at the root and verify its archive type without executing it.
 $allowed = @('pepper.exe') + @($expected.Keys)
+if (Test-Path -LiteralPath "$out\uninstall.exe" -PathType Leaf) {
+    $info = & $SevenZip l -slt "$out\uninstall.exe"
+    if ($LASTEXITCODE -or !($info -cmatch '^SubType = NSIS-3 Unicode \(Uninstall\)$')) {
+        throw 'Unexpected NSIS uninstaller'
+    }
+    $allowed += 'uninstall.exe'
+}
 foreach ($plugin in 'modern-wizard.bmp','nsDialogs.dll','NSISdl.dll','nsis_tauri_utils.dll','StartMenu.dll','System.dll') {
     $allowed += '$PLUGINSDIR\' + $plugin
 }
