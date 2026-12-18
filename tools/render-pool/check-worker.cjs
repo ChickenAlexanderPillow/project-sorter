@@ -65,6 +65,7 @@ async function managed() {
       assert.equal(row.workerId, id)
       assert.equal(row.mode, 'disabled')
       assert.equal(row.ready, false)
+      assert.ok(row.gpu === null || (Number.isFinite(row.gpu) && row.gpu >= 0 && row.gpu <= 100))
       assert.deepEqual(row.jobs, [])
       for (const { status } of row.workers) {
         assert.equal(status.load.origin, 'observed')

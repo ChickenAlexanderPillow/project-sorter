@@ -64,10 +64,27 @@ sealed class Store
         return path;
     }
 
+    FileStream OpenRecord(string relative)
+    {
+        var path = SafePath(relative);
+        // SMB can reuse a cached handle to the previous file after a peer replaces
+        // a sample or control record. Force a fresh open for replaceable records.
+        // Samples are scheduler-serialised. Control readers may briefly overlap.
+        if (relative != Pool + "/control.json" && !relative.StartsWith(Pool + "/workers/", StringComparison.Ordinal))
+            return new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        for (var retry = 0; ; retry++)
+        {
+            try { return new(path, FileMode.Open, FileAccess.Read, FileShare.None); }
+            catch (IOException error) when (retry < 5 && (error.HResult & 65535) is 32 or 87)
+            {
+                Thread.Sleep(10 * (retry + 1));
+            }
+        }
+    }
+
     public byte[] ReadBytes(string relative)
     {
-        using var stream = new FileStream(SafePath(relative), FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete);
+        using var stream = OpenRecord(relative);
         Contract.Require(stream.Length <= MaxBytes, "Record too large");
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);

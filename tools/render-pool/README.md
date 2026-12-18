@@ -13,7 +13,9 @@ required. Keep Pepper running on each participating PC.
 The worker stores a random ID under the app's local data directory and holds
 exclusive local and shared registration handles. It initializes only metadata
 under `.pepper/render-pool/v1` on first use. Sessions and queue decisions are
-journalled. Five-second samples replace per-worker files. A new session must
+journalled. Five-second samples replace per-worker files. Pepper opens replaceable
+records exclusively to avoid reusing stale SMB handles. Each computer shows
+its own GPU load and the encoder load of all connected computers. A new session must
 observe a changing peer heartbeat. Offline workers lose eligibility after three
 missed beats. Adobe encoding or uncertain Adobe activity, incomplete metrics
 and low memory exclude a worker. NVIDIA encoder readings require a functioning
@@ -112,14 +114,15 @@ state, not the watcher's private SQLite dashboard.
 
 ## Emergency stop and return to the watcher
 
-1. Freeze incoming work. Select Deactivate and confirm. Draining blocks new
-   claims and discovery while owners finish. Check all machines. Do not start
+1. Freeze incoming work. Select Deactivate and confirm. Draining stops discovery
+   and queued work. A ready PC can recover an interrupted claim after the
+   original owner loses its locks. Check all machines. Do not start
    the watcher on a timeout, stale peer or lost share. If urgent and the UI
    is inaccessible, the authorised administrator can revoke the current receipt
    to interrupt work. Preserve partial state and keep the watcher stopped.
 2. Resolve any interrupted claim under exclusive pool ownership. If necessary
    restore connectivity and the same receipt after rechecking watcher exclusion,
-   then Resume pool to recover and drain again. Resume permits new claims.
+   then allow a ready PC to finish recovery while draining. Resume permits new claims.
    Inspect failed or held jobs and any partially published moves. Retry a failed
    render only with its clean source intact. Do not delete locks or journals.
 3. Choose Finish disabling and confirm. It rejects outstanding claims and

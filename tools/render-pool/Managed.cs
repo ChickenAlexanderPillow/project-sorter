@@ -171,8 +171,8 @@ sealed partial class Worker
             var state = worker.control;
             bool ready = false;
             try { ready = state != null && worker.Permitted(state); } catch (IOException) {}
-            Console.WriteLine(JsonSerializer.Serialize(new { status.WorkerId, status.Available, status.Workers,
-                jobs = status.Jobs.Where(j => j.State is not ("complete" or "skipped")).Select(j => new { j.Id, j.State, j.Progress, name = Path.GetFileName(j.Aliases[0]) }),
+            Console.WriteLine(JsonSerializer.Serialize(new { status.WorkerId, status.Available, status.Workers, gpu = worker.hardware.Current.Gpu,
+                jobs = status.Jobs.Where(j => j.State is not ("complete" or "skipped")).Select(j => new { j.Id, j.State, j.Stage, j.Progress, workerId = j.Owner?.WorkerId, name = Path.GetFileName(j.Aliases[0]) }),
                 mode = status.Available ? state?.Mode : null, state?.Revision, ready, error }, Contract.Json));
 
             error = null;

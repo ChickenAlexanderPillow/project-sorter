@@ -198,6 +198,8 @@ sealed partial class Worker
             probing?.Child.Dispose();
             probing = null;
             if (active is not null) Advance(active);
+            // Recover already claimed work under the same fences. Never start queued work while draining.
+            else if (!closing && hardware.Current.Adobe == "idle") Pick();
             return true;
         }
         var modeNow = queue.Modes.GetValueOrDefault(profile.WorkerId);
@@ -285,7 +287,7 @@ sealed partial class Worker
     }
 
     IEnumerable<Job> Ordered() => queue.Jobs.Values
-        .Where(job => job.State == "queued" || job.State == "claimed" && IsStale(job))
+        .Where(job => (control?.Mode == "active" && job.State == "queued") || (job.State == "claimed" && IsStale(job)))
         .OrderByDescending(job => job.Priority).ThenBy(job => job.Enqueued);
 
     void Pick()

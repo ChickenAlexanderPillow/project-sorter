@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace Pepper.RenderPool;
 
-record Observation(Metrics Metrics, string Adobe, long SampledAt);
+record Observation(Metrics Metrics, string Adobe, long SampledAt, double? Gpu = null);
 sealed class Hardware
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -51,11 +51,11 @@ sealed class Hardware
                 priorIdle = idle;
             }
             cpu = Smooth(cpu, cpuSample);
-            var encoderSample = await QueryEncoder(cancellation);
+            var (gpu, encoderSample) = await QueryGpu(cancellation);
             encoder = Smooth(encoder, encoderSample);
             var adobe = await QueryAdobe(cancellation);
             var reason = cpu is null || encoder is null || free is null ? "metrics-unavailable" : null;
-            Volatile.Write(ref current, new(new(cpu, encoder, free, "observed", reason), adobe, Environment.TickCount64));
+            Volatile.Write(ref current, new(new(cpu, encoder, free, "observed", reason), adobe, Environment.TickCount64, gpu));
             await Task.Delay(2000, cancellation);
         }
     }
@@ -63,14 +63,26 @@ sealed class Hardware
     static double? Smooth(double? previous, double? sample) =>
         sample is null ? null : previous is null ? sample : 0.4 * sample + 0.6 * previous;
 
-    static async Task<double?> QueryEncoder(CancellationToken cancellation)
+    static async Task<(double?, double?)> QueryGpu(CancellationToken cancellation)
     {
         var tool = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
-        var lines = await ReadTool(tool, ["--query-gpu=utilization.encoder", "--format=csv,noheader,nounits"], cancellation);
-        if (lines is null) return null;
+        var lines = await ReadTool(tool, ["--query-gpu=utilization.gpu,utilization.encoder", "--format=csv,noheader,nounits"], cancellation);
+        if (lines is null) return (null, null);
         var samples = lines.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => double.TryParse(line, CultureInfo.InvariantCulture, out var number) ? number : -1).ToArray();
-        return samples.Length > 0 && samples.All(number => number is >= 0 and <= 100) ? samples.Max() : null;
+            .Select(line => line.Split(',')).ToArray();
+        double? Peak(int index)
+        {
+            if (samples.Length == 0) return null;
+            double peak = 0;
+            foreach (var row in samples)
+            {
+                if (row.Length != 2 || !double.TryParse(row[index], CultureInfo.InvariantCulture, out var value)
+                    || !(value is >= 0 and <= 100)) return null;
+                peak = Math.Max(peak, value);
+            }
+            return peak;
+        }
+        return (Peak(0), Peak(1));
     }
 
     static async Task<string> QueryAdobe(CancellationToken cancellation)
