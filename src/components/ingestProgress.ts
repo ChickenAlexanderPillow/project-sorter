@@ -1,4 +1,6 @@
+export type Transfer = {source:string;phase:string;bytes_copied:number;file_size:number};
 export type IngestProgressSnapshot = {
+  transfers?:Transfer[];
   phase:string;source:string;completed:number;total:number;bytes_copied:number;file_size:number;completed_sources:string[];
 };
 export type CollectProgressState = {completed:string[];copying:string[];percent:number;count:number;total:number};
@@ -8,9 +10,10 @@ export const emptyCollectProgress=():CollectProgressState=>({completed:[],copyin
 /** Backend counters restart for each source; keep one verified, size-weighted batch. */
 export function advanceCollectProgress(previous:CollectProgressState,sources:{path:string;size:number}[],progress:IngestProgressSnapshot):CollectProgressState{
   const keys=sources.map(file=>normalizeIngestPath(file.path));
+  const known=new Set(keys);
   const current=keys.indexOf(normalizeIngestPath(progress.source));
   const completed=new Set(previous.completed);
-  for(const path of progress.completed_sources||[]){const key=normalizeIngestPath(path);if(keys.includes(key))completed.add(key);}
+  for(const path of progress.completed_sources||[]){const key=normalizeIngestPath(path);if(known.has(key))completed.add(key);}
   const copying=new Set(previous.copying);
   if(current>=0&&progress.phase==='collecting')copying.add(keys[current]);
   let fraction=0;
@@ -48,10 +51,21 @@ export function ingestActivityLabel(progress:{phase:string;source:string;bytes_c
 export function overallCopiedPercent(progress:IngestProgressSnapshot|null,sources:{path:string;size:number}[]):number|null{
   if(!progress||!sources.length||progress.total!==sources.length||sources.some(file=>!Number.isFinite(file.size)||file.size<=0))return null;
   const key=(path:string)=>normalizeIngestPath(path);
-  const current=key(progress.source),completed=new Set((progress.completed_sources||[]).map(key));
-  if(progress.source&&!sources.some(file=>key(file.path)===current))return null;
+  const completed=new Set((progress.completed_sources||[]).map(key));
+  const transfers=progress.transfers?.length?progress.transfers:[progress];
+  const partial=new Map<string,number>();
+  const inventory=new Set(sources.map(file=>key(file.path)));
+  for(const transfer of transfers){
+    if(!transfer.source)continue;
+    const path=key(transfer.source);
+    if(!inventory.has(path))return null;
+    if(['collecting','verifying'].includes(transfer.phase))partial.set(path,Math.max(0,transfer.bytes_copied));
+  }
   const total=sources.reduce((sum,file)=>sum+file.size,0);
-  const copied=sources.reduce((sum,file)=>sum+(completed.has(key(file.path))?file.size:key(file.path)===current&&['collecting','verifying'].includes(progress.phase)?Math.min(file.size,Math.max(0,progress.bytes_copied)):0),0);
+  const copied=sources.reduce((sum,file)=>{
+    const path=key(file.path);
+    return sum+(completed.has(path)?file.size:Math.min(file.size,partial.get(path)??0));
+  },0);
   const allVerified=sources.every(file=>completed.has(key(file.path)));
   return Math.min(allVerified?100:99,Math.floor(copied/total*100));
 }

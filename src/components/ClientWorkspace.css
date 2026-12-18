@@ -191,10 +191,10 @@
 .cf-overlap-kind+.cf-overlap-kind{margin-top:8px}
 
 /* Edit uses a single column with one optional detail pane. */
-.cf-edit .cf-body{position:relative;display:block}
+.cf-edit .cf-body{position:relative;display:block;--notes-width:max(30%,min(320px,40%))}
 .cf-edit .cen-top-wrap{margin-bottom:14px}
-.cf-edit .cf-body.has-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,38%);column-gap:18px;align-items:start}
-.cf-edit .cf-body.has-note-preview{grid-template-columns:minmax(min(320px,40%), 30%) minmax(0,1fr);height:auto;column-gap:16px}
+@media(min-width:761px){.cf-edit .cen-top-wrap{width:var(--notes-width)}}
+.cf-edit .cf-body.has-details{display:grid;grid-template-columns:var(--notes-width) minmax(0,1fr);column-gap:16px;align-items:start}
 .cf-edit .cf-body.has-note-preview.preview-expanded{grid-template-columns:minmax(min(240px,32%),20%) minmax(0,1fr)}
 .cen-panel{container-type:inline-size;container-name:client-notes}
 .has-preview-expand .media-fullscreen-button{display:none!important}

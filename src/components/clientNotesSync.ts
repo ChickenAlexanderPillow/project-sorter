@@ -61,6 +61,7 @@ export class ClientNotesSync {
   private local: NoteTask[] = [];
   private running = false;
   private refreshRequested = false;
+  private readRequested = false;
   private write: { started: number; reading: boolean } | null = null;
   private stopped = false;
   private changedAt = 0;
@@ -107,7 +108,18 @@ export class ClientNotesSync {
     if (!this.stopped && changed) this.onTasks(next);
   }
 
-  async refresh(force = false): Promise<void> {
+  // Watch notifications can arrive during a read or our own atomic save.
+  // Read again after it settles, without flushing a half-typed local edit.
+  async remoteChanged(): Promise<void> {
+    if (this.stopped) return;
+    if (this.running) {
+      this.readRequested = true;
+      return;
+    }
+    await this.refresh(true, true);
+  }
+
+  async refresh(force = false, readOnly = false): Promise<void> {
     if (this.stopped) return;
     if (this.running) {
       const write = this.write;
@@ -132,7 +144,7 @@ export class ClientNotesSync {
       }
       return;
     }
-    const dirty = this.base !== null && !same(this.local, this.base);
+    const dirty = !readOnly && this.base !== null && !same(this.local, this.base);
     if (dirty && !force && Date.now() - this.changedAt < 350 && Date.now() - this.dirtySince < 1000) return;
     this.running = true;
     const submitted = this.local;
@@ -162,7 +174,10 @@ export class ClientNotesSync {
       }
     } finally {
       this.running = false;
-      if (this.refreshRequested && !this.stopped) {
+      if (this.readRequested && !this.stopped) {
+        this.readRequested = false;
+        void this.remoteChanged();
+      } else if (this.refreshRequested && !this.stopped) {
         this.refreshRequested = false;
         void this.refresh(true);
       }

@@ -1982,6 +1982,16 @@ fn clear_debug_log() -> Result<(), String> {
     Ok(())
 }
 
+fn changed_notes_client(event: &Event) -> Option<&str> {
+    if matches!(event.kind, notify::EventKind::Access(_)) { return None; }
+    // A replace can report both the temporary and final names. The file
+    // may already be gone when processing a deletion.
+    event.paths.iter().find_map(|path| {
+        if !path.file_name()?.eq_ignore_ascii_case(client_files::EDIT_NOTES_FILE) { return None; }
+        path.parent()?.file_name()?.to_str()
+    })
+}
+
 fn affected_clients(event: &Event, root: &Path) -> (bool, HashSet<String>) {
     let mut all_clients = false;
     let mut clients = HashSet::new();
@@ -2806,6 +2816,9 @@ fn set_watch_root_sync(
 
             match event_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(Ok(event)) => {
+                    if let Some(client) = changed_notes_client(&event) {
+                        let _ = app_handle.emit("client-notes-changed", client);
+                    }
                     let (all_clients, changed_clients) = affected_clients(&event, &root_for_thread);
                     if all_clients || !changed_clients.is_empty() {
                         pending = true;
@@ -3998,6 +4011,22 @@ mod tests {
         metadata["sponsored"] = serde_json::json!(false);
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap(), metadata);
         assert!(!scan_client_folders("Example_SOCIAL", &client).sponsored);
+    }
+
+    #[test]
+    fn notes_watcher_handles_atomic_replace_and_delete_without_a_rescan() {
+        use notify::{EventKind, event::{ModifyKind, RenameMode, RemoveKind}};
+        let root = tempfile::tempdir().unwrap();
+        let client = root.path().join("Season 1").join("Client A");
+        let path = client.join(client_files::EDIT_NOTES_FILE);
+        let rename = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+            .add_path(client.join(".pepper-edit-notes-id.tmp"));
+        assert_eq!(changed_notes_client(&rename), None);
+        let rename = rename.add_path(path.clone());
+        assert_eq!(changed_notes_client(&rename), Some("Client A"));
+        let delete = Event::new(EventKind::Remove(RemoveKind::File)).add_path(path);
+        assert_eq!(changed_notes_client(&delete), Some("Client A"));
+        assert_eq!(affected_clients(&delete, root.path()), (false, HashSet::new()));
     }
 
     #[test]

@@ -20,6 +20,46 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test('two open editors receive locked additions, edits and deletions without committing a draft', async () => {
+  let disk: NoteTask[] = [];
+  let shown: NoteTask[] = [];
+  let unexpectedWrites = 0;
+  const writer = new ClientNotesSync({
+    load: async () => disk,
+    save: async rows => disk = rows.map(row => ({...row, owner:'A'})),
+  }, () => {}, () => {});
+  const reader = new ClientNotesSync({
+    load: async () => disk.map(row => ({...row, read_only:true})),
+    save: async rows => { unexpectedWrites++; return rows; },
+  }, rows => { shown = rows; }, () => {});
+  await Promise.all([writer.refresh(), reader.refresh()]);
+  const draft = task('mine', 'still typing');
+  reader.update([draft]);
+  for (const text of ['first', 'edited', '']) {
+    writer.update(text ? [task('other', text)] : []);
+    await writer.refresh(true);
+    await reader.remoteChanged();
+    assert.deepEqual(shown, [...disk.map(row => ({...row, read_only:true})), draft]);
+  }
+  assert.equal(unexpectedWrites, 0);
+});
+
+test('a watcher event during a stale poll schedules a fresh read', async () => {
+  const stale = deferred<NoteTask[]>();
+  let reads = 0;
+  let shown: NoteTask[] = [];
+  const reader = new ClientNotesSync({
+    load: async () => ++reads === 1 ? stale.promise : [task('new')],
+    save: async rows => rows,
+  }, rows => { shown = rows; }, () => {});
+  const poll = reader.refresh();
+  await reader.remoteChanged();
+  stale.resolve([]);
+  await poll;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(shown, [task('new')]);
+});
+
 test('an already open view receives shared changes after a save and edit reversal', async () => {
   let shared = [task('one')];
   let shown: NoteTask[] = [];

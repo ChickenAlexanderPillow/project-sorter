@@ -33,10 +33,19 @@ export function recordingTimeline<T extends Recording>(files:T[]) {
 }
 export function recordingGroups<T extends Recording>(files:T[]) {
   const groups:{id:string;name:string;files:T[];automatic:boolean}[]=[];
+  const manual=new Map<string,typeof groups[number]>();
   const loose:T[]=[];
   for(const file of files){
     const id=file.group_id||(file.group_name?`legacy:${file.group_name}`:null);
-    if(id&&!id.startsWith('auto:')&&!id.startsWith('suggested-')){const existing=groups.find(group=>group.id===id);if(existing)existing.files.push(file);else groups.push({id,name:file.group_name||'Recording',files:[file],automatic:false});}
+    if(id&&!id.startsWith('auto:')&&!id.startsWith('suggested-')){
+      const existing=manual.get(id);
+      if(existing)existing.files.push(file);
+      else {
+        const group={id,name:file.group_name||'Recording',files:[file],automatic:false};
+        manual.set(id,group);
+        groups.push(group);
+      }
+    }
     else loose.push(file);
   }
   const dated=loose.flatMap(file=>{const interval=recordingInterval(file);return interval?[{file,...interval}]:[];})

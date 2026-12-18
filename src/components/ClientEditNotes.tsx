@@ -3,6 +3,7 @@ import { ClientPeople } from './ClientPeople';
 import type { ClientIdentity } from './clientIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { LockKeyhole, AudioLines, Check, ChevronRight, File, Files, GripVertical, Headphones, Image, LoaderCircle, NotebookPen, Package, RefreshCw, Trash2, Video } from 'lucide-react';
 import { formatNoteTime, parseNoteTime } from './noteTiming';
 import { startNativeFileDrag } from './nativeFileDrag';
@@ -124,6 +125,10 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
       setLoaded(true);
     }, (nextStatus, reason) => { if (current) { setStatus(nextStatus); setError(reason); } });
     sync.current = session;
+    const clientName = clientPath.split(/[\\/]/).filter(Boolean).pop()?.toLowerCase();
+    const unlisten = listen<string>('client-notes-changed', ({ payload }) => {
+      if (current && payload.toLowerCase() === clientName) void session.remoteChanged();
+    }).catch(reason => console.warn('Notes watcher unavailable, continuing to poll', reason));
     void session.refresh();
     const interval = window.setInterval(() => { void session.refresh(); }, 1000);
     const refresh = () => { void session.refresh(true); };
@@ -136,6 +141,7 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
       .catch(() => { /* Notes remain usable when media folders are unavailable. */ });
     return () => {
       current = false;
+      void unlisten.then(dispose => dispose?.());
       session.stop();
       if (sync.current === session) sync.current = null;
       window.clearInterval(interval);

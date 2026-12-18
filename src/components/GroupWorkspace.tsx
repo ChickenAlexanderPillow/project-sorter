@@ -1,5 +1,5 @@
 import { PreviewSidebar } from "./PreviewSidebar";
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, CopyPlus, Folder, GripVertical, Trash2, Check, Search, UsersRound } from 'lucide-react';
 import { NewIngestClient, type CreateIngestClient } from './NewIngestClient';
 import { companyLabel } from "./clientIdentity";
@@ -25,13 +25,16 @@ export function GroupWorkspace({focus,onMove,onRemove,projectRoot,files,clients,
   const suppressClick=useRef(false);
   const ghost=useRef<HTMLDivElement>(null);
   const storedPaths=(file:File)=>file.client_paths?.length?file.client_paths:file.clients?.length?file.clients:file.client?[file.client]:[];
-  const byClient=new Map(clients.map(client=>[client.path,[] as File[]]));
-  const paths=(file:File)=>storedPaths(file).filter(path=>byClient.has(path));
-  for(const file of files){
-    for(const path of new Set(paths(file)))byClient.get(path)?.push(file);
-  }
-  const pending=files.filter(file=>file.status!=='Filed'&&!paths(file).length);
-  const groups=recordingGroups(pending);
+  const {byClient,paths,pending,groups}=useMemo(()=>{
+    const byClient=new Map(clients.map(client=>[client.path,[] as File[]]));
+    const paths=(file:File)=>storedPaths(file).filter(path=>byClient.has(path));
+    for(const file of files){
+      for(const path of new Set(paths(file)))byClient.get(path)?.push(file);
+    }
+    const pending=files.filter(file=>file.status!=='Filed'&&!paths(file).length);
+    const groups=recordingGroups(pending);
+    return {byClient,paths,pending,groups};
+  },[files,clients]);
   const editable=(file:File)=>file.status!=='Filed'&&!file.destinations?.length;
   const selectedIds=new Set(selected);
   const chosen=files.filter(file=>selectedIds.has(file.id)&&editable(file));

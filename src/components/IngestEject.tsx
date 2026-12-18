@@ -30,7 +30,7 @@ export function IngestEject({computerNames,projectRoot,files,active,sources,prog
     const volumeReady=group.deviceRoot&&groups.filter(other=>other.deviceRoot&&sourceContains(group.deviceRoot!,other.deviceRoot)).every(other=>other.done===other.total);
     const safe=Boolean(sessionLocal&&!group.remote&&device&&volumeReady&&!sourceContains(group.deviceRoot!,projectRoot));
     const removed=ejected.includes(group.id);
-    const detail=removed?'Ejected':group.current?`${progress?.phase==='collecting'?'Copying':progress?.phase==='verifying'?'Checking':'Reading'} ${group.current.name}`:group.status==='copied'?'Copied':group.status==='queued'?'Queued':'Ready to copy';
+    const detail=removed?'Ejected':group.current?`${group.phase==='collecting'?'Copying':group.phase==='verifying'?'Checking':'Reading'} ${group.current.name}`:group.status==='copied'?'Copied':group.status==='queued'?'Queued':'Ready to copy';
     return <div key={group.id} className={`ig-source-status ${group.current?'active':''}`}>
       <Icon size={16}/><div className="ig-source-status-name"><strong title={group.root}>{group.label}</strong><small>{detail}</small></div>{!group.files.every(file=>file.unknown_queue)&&<span className="ig-source-status-count">{group.done}/{group.total}</span>}
       {group.current&&<LoaderCircle size={13} className="ig-spin" aria-label="Source importing"/>}

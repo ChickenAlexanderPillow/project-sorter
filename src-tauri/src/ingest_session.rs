@@ -23,7 +23,7 @@ fn contains(root: &str, path: &str) -> bool {
     path == root || path.starts_with(&(root + "/"))
 }
 pub(super) fn read_session(root: &Path) -> Result<Option<CopySession>, String> {
-    match fs::read(root.join("_INGEST/state/copy-session.json")) {
+    match retry_network_io(|| fs::read(root.join("_INGEST/state/copy-session.json"))) {
         Ok(bytes) => {
             let mut session: CopySession =
                 serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -36,10 +36,37 @@ pub(super) fn read_session(root: &Path) -> Result<Option<CopySession>, String> {
 }
 
 pub(super) fn publish_session(root: &Path, sources: &[String]) -> Result<(), String> {
+    save_inventory(root, sources, None)
+}
+
+pub(super) fn extend_session(root: &Path, sources: &[String]) -> Result<(), String> {
+    let existing = read_session(root)?
+        .filter(|s| s.local)
+        .ok_or("The local copy session is no longer available.")?;
+    save_inventory(root, sources, Some(existing))
+}
+
+fn save_inventory(
+    root: &Path,
+    sources: &[String],
+    existing: Option<CopySession>,
+) -> Result<(), String> {
     let plan = read_source_plan(root)?;
+    let mut by_path = std::collections::HashMap::new();
+    for entry in &plan.sources {
+        if let Some(path) = entry["path"].as_str() {
+            by_path.entry(key(path)).or_insert(entry);
+        }
+    }
     let devices = crate::media_browser::ingest_source_devices();
-    let mut inventory = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    // Retain the original evidence even if a completed card has been ejected.
+    let (id, mut inventory) = existing
+        .map(|s| (s.id, s.sources))
+        .unwrap_or_else(|| (Uuid::new_v4().to_string(), Vec::new()));
+    let mut seen = inventory
+        .iter()
+        .filter_map(|v| v["path"].as_str().map(key))
+        .collect::<std::collections::HashSet<_>>();
     for selected in sources {
         let selected = Path::new(selected);
         let files: Vec<PathBuf> = if selected.is_dir() {
@@ -66,12 +93,7 @@ pub(super) fn publish_session(root: &Path, sources: &[String]) -> Result<(), Str
             // earlier files from committing. The transfer reports that error
             // when it reaches this source, preserving resumable batch behavior.
             let metadata = fs::metadata(&path).ok();
-            let original = plan.sources.iter().find(|entry| {
-                entry
-                    .get("path")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|p| key(p) == key(&text))
-            });
+            let original = by_path.get(&key(&text)).copied();
             let device = devices
                 .iter()
                 .filter(|(root, _, _)| contains(root, &text))
@@ -121,24 +143,13 @@ pub(super) fn publish_session(root: &Path, sources: &[String]) -> Result<(), Str
         }
     }
     let session = CopySession {
-        id: Uuid::new_v4().to_string(),
+        id,
         machine: machine(),
         local: true,
         sources: inventory,
     };
     let path = root.join("_INGEST/state/copy-session.json");
-    let temporary = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    let result = (|| {
-        let mut file = fs::File::create(&temporary).map_err(|e| e.to_string())?;
-        serde_json::to_writer(&mut file, &session).map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
-        drop(file);
-        atomic_replace(&temporary, &path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    replace_json(&path, &session, false)
 }
 
 // OS ejection must target this workstation's device, and only after every
@@ -158,9 +169,13 @@ pub(super) fn ensure_can_eject(root: &Path, volume: &str) -> Result<(), String> 
     if !session.local {
         return Err(format!("Eject this source on {}.", session.machine));
     }
+    // A batch appended during a copy can include more files on this volume
+    // before the collector publishes its next inventory.
+    let plan = read_source_plan(root)?;
     let matching: Vec<_> = session
         .sources
         .iter()
+        .chain(plan.sources.iter())
         .filter(|source| {
             source
                 .get("path")
@@ -234,6 +249,16 @@ mod tests {
         let first = Path::new(&paths[0]).parent().unwrap().to_string_lossy();
         let second = Path::new(&paths[1]).parent().unwrap().to_string_lossy();
         assert!(ensure_can_eject(&root, &first).is_ok());
+        let extra = Path::new(first.as_ref()).join("queued.wav");
+        decisions::write_plan(
+            &root,
+            &SourcePlan {
+                revision: "new".into(),
+                sources: vec![serde_json::json!({"path":extra,"size":123})],
+            },
+        )
+        .unwrap();
+        assert!(ensure_can_eject(&root, &first).is_err());
         assert!(ensure_can_eject(&root, &second).is_err());
         assert_eq!(copied.files.len(), 1);
         assert!(Path::new(&paths[0]).exists());

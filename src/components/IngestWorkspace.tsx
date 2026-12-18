@@ -2,7 +2,7 @@ import { HelpLink } from "./Help";
 import {computerDisplayName,type ComputerNameMap} from "./computerNames";
 import type { RecordingMetadata } from './recordingGroups';
 import type { NotificationActivity } from "./notificationActivity";
-import { useLayoutEffect, useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, ArrowRight, Check, CheckCheck, CircleAlert,  Folder, FolderInput, LoaderCircle, Plus, ShieldCheck, X } from "lucide-react";
 import type { CreateIngestClient } from "./NewIngestClient";
@@ -14,7 +14,7 @@ import { ClientLabel, parseClientLabel } from "./ClientLabel";
 import { MediaSourceBrowser } from "./MediaSourceBrowser";
 import { defaultRole, mediaKind, mediaRoleIcon, type SourceMedia } from "./MediaTypes";
 import {IngestProgressBar} from "./IngestProgressBar";
-import {advanceCollectProgress,emptyCollectProgress,normalizeIngestPath,copySessionActive,currentFilePercent,overallCopiedPercent} from "./ingestProgress";
+import {type Transfer,advanceCollectProgress,emptyCollectProgress,normalizeIngestPath,copySessionActive,currentFilePercent,overallCopiedPercent} from "./ingestProgress";
 import { pendingIngestSources } from "./pendingIngestSources";
 import {visibleIngestSources, type CopySession} from "./ingestSources";
 import { IngestEject } from "./IngestEject";
@@ -26,7 +26,8 @@ type Manifest = { schema_version:number; files:IngestFile[]; reviewed_groups:str
 type Client = { name:string; path:string; status:string; client_type?:string|null; sponsored?:boolean };
 type Lease = { locked:boolean; owner:string|null; stale:boolean; own?:boolean; collecting?:boolean; stopping?:boolean };
 type SourcePlan = {revision:string;sources:SourceMedia[]};
-type Progress = { updated_at:string; project_root:string; phase:string; source:string; completed:number; total:number; bytes_copied:number; file_size:number; completed_sources:string[] };
+type FailedEdit={ids:string[];role:string|null;paths:string[]|null;share:boolean;message:string};
+type Progress = { transfers?:Transfer[]; updated_at:string; project_root:string; phase:string; source:string; completed:number; total:number; bytes_copied:number; file_size:number; completed_sources:string[] };
 type ReviewDestination = { file_id:string; name:string; role:string; client:string; destination:string; collision:boolean; issue:string|null };
 type StagedSource = SourceMedia;
 const blank:Manifest = { schema_version:1, files:[], reviewed_groups:[] };
@@ -36,15 +37,16 @@ const fileRole = (row:ReviewDestination) => ({"Raw audio":"Raw Audio","Clean aud
 export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,computerNames,currentMachine,projectRoot, projectTitle, clients, onBack, onCreateClient, clientTypes, defaultClientType, onActivityChange}:{computerNames:ComputerNameMap;currentMachine:string;projectRoot:string; projectTitle:string; clients:Client[]; onBack:()=>void; onCreateClient:CreateIngestClient; clientTypes:WorkspaceClientType[]; defaultClientType:string; visible?:boolean;onOrganised?:()=>void;onBackgroundError?:(error:string)=>void;onActivityChange?:(root:string,activity:NotificationActivity|null)=>void}) {
   const storageKey = `pepper.ingest.view:${projectRoot}`;
   const readView = () => { try { return JSON.parse(localStorage.getItem(storageKey) || "{}"); } catch { return {}; } };
-  const initialView = useRef(readView()).current;
   const [manifest, setManifest] = useState<Manifest>(blank);
   const manifestRef = useRef(manifest);
   const [focus,setFocus]=useState<{ids:string[];client:string}|null>(null);
   const [move,setMove]=useState<{file:IngestFile;role:string}|null>(null);
   const [remove,setRemove]=useState<string[]>([]);
-  const [staged, setStaged] = useState<StagedSource[]>((initialView.staged || []).map((item:StagedSource)=>({...item,name:item.name||basename(item.path),kind:item.kind||mediaKind(item.path)||"unknown",size:item.size||0,role:item.role||defaultRole(item.path)})));
+  const [staged, setStaged] = useState<StagedSource[]>(()=>(readView().staged || []).map((item:StagedSource)=>({...item,name:item.name||basename(item.path),kind:item.kind||mediaKind(item.path)||"unknown",size:item.size||0,role:item.role||defaultRole(item.path)})));
   const [resolvingSources,setResolvingSources] = useState(false);
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [error, setError] = useState("");
+  const [failedEdits,setFailedEdits]=useState<FailedEdit[]>([]);
+  const [offline,setOffline]=useState(false);
   const [editProgress,setEditProgress]=useState<{version:number;phase:string;name?:string;completed:number;total:number}|null>(null);
   const [editResult,setEditResult]=useState<string|null>(null);
   useEffect(()=>{
@@ -57,6 +59,8 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
   const operation=useRef(false);
   const operationEpoch=useRef(0);
   const operationStarted=useRef(0);
+  const nextBatch=useRef<SourceMedia[]>([]);
+  const stopRequested=useRef(false);
   const collectPlan=useRef<SourceMedia[]>([]);
   const collectProgress=useRef(emptyCollectProgress());
   const [filing,setFiling]=useState<{phase:string;name:string;completed:number;total:number;percent:number|null}|null>(null);
@@ -96,12 +100,17 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
       try {
         const [leaseResult,progressResult,manifestResult,planResult,sessionResult]=await Promise.allSettled([invoke<Lease>('ingest_lease_status',{projectRoot}),invoke<Progress|null>('ingest_progress',{projectRoot}),invoke<Manifest>('ingest_load',{projectRoot}),invoke<SourcePlan>('ingest_source_plan',{projectRoot}),invoke<CopySession|null>('ingest_copy_session',{projectRoot})]);
         if(!active||epoch!==operationEpoch.current)return;
+        if(manifestResult.status==='rejected'||planResult.status==='rejected'){
+          setOffline(true);
+          return;
+        }
+        setOffline(false);
         if(sessionResult.status==='fulfilled')setCopySession(sessionResult.value);
         if(manifestResult.status==='fulfilled'&&saveVersion.current===pollSaveVersion&&saveStatus.current==='saved'&&!filingActive.current&&JSON.stringify(manifestResult.value)!==JSON.stringify(manifestRef.current))updateManifest(manifestResult.value);
         if(leaseResult.status!=='fulfilled')return;
         const nextLease=leaseResult.value,nextProgress=progressResult.status==='fulfilled'?progressResult.value:null;
         setLease(nextLease);
-        setStopping(Boolean(nextLease.collecting&&nextLease.stopping));
+        setStopping(Boolean((ownOperation&&stopRequested.current)||(nextLease.collecting&&nextLease.stopping)));
         if(planResult.status==='fulfilled'&&!filingActive.current&&!planSaving.current&&saveVersion.current===pollSaveVersion&&saveStatus.current==='saved'){
           const plan=planResult.value;
           if(plan.revision&&plan.revision!==planRevision.current)acceptPlan(plan);
@@ -122,7 +131,7 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
 
   const saveStatus=useRef(saveState);saveStatus.current=saveState;
   const filingActive=useRef(editingBusy);filingActive.current=editingBusy;
-  const readOnly = editingBusy || writerLocked || !loaded || !planReady || resolvingSources || planWriting;
+  const readOnly = offline || editingBusy || writerLocked || !loaded || !planReady || resolvingSources || planWriting;
   const acceptPlan=(plan:SourcePlan)=>{
     planRevision.current=plan.revision;
     stagedRef.current=plan.sources;
@@ -137,8 +146,8 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
     void invoke<string[]>('media_valid_client_paths',{paths}).then(valid=>{if(active){setValidClientPaths(valid);setClientsChecked(true);}}).catch(error=>{if(active)setError(`Could not check client media folders: ${String(error)}`);});
     return()=>{active=false;};
   },[clientSignature,projectRoot,visible]);
-  const clientOptions=clients.filter(client=>validClientPaths.includes(client.path)&&(client.client_type||parseClientLabel(client.name).type)).map(client=>({...client,path:relativePath(client.path)}));
-  const reviewKey=JSON.stringify([manifest.files.map(file=>[file.id,file.status,file.role,file.name,file.sha256,file.client,file.clients,file.client_paths,file.destinations]),clientOptions.map(client=>client.path)]);
+  const clientOptions=useMemo(()=>clients.filter(client=>validClientPaths.includes(client.path)&&(client.client_type||parseClientLabel(client.name).type)).map(client=>({...client,path:relativePath(client.path)})),[clients,validClientPaths,projectRoot]);
+  const reviewKey=confirmationOpen&&JSON.stringify([manifest.files.map(file=>[file.id,file.status,file.role,file.name,file.sha256,file.client,file.clients,file.client_paths,file.destinations]),clientOptions.map(client=>client.path)]);
   useEffect(() => {
     if (!confirmationOpen || editingBusy || !loaded || !clientsChecked || saveState !== "saved") return;
 
@@ -148,13 +157,16 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
   }, [confirmationOpen, busy, loaded, projectRoot, reviewKey, saveState, clientsChecked, validClientPaths]);
 
   const assignedPaths=(file:IngestFile)=>file.client_paths?.length?file.client_paths:fileClients(file);
-  const unassigned = manifest.files.filter(file=>file.status!=='Filed'&&!assignedPaths(file).some(path=>clientOptions.some(client=>client.path===path))).length;
+  const availablePaths=new Set(clientOptions.map(client=>client.path));
+  const unassigned = manifest.files.filter(file=>file.status!=='Filed'&&!assignedPaths(file).some(path=>availablePaths.has(path))).length;
   const issues = review?.filter(r => r.issue) || [];
   const conflicts = review?.filter(r => r.collision) || [];
   const filingCount = new Set((review || []).map(r => r.file_id)).size;
   const editsSettled = saveState === "saved" && !editingBusy;
   const collect = async (sources:SourceMedia[],batch:SourceMedia[]) => {
-    if(operation.current || copyActive || !planReady || !batch.length)return;
+    if(operation.current || !planReady || !batch.length)return;
+    nextBatch.current=[];
+    stopRequested.current=false;
     collectPlan.current=batch;
     collectProgress.current={...emptyCollectProgress(),total:batch.length};
     operationStarted.current=Date.now();
@@ -167,23 +179,70 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
       operationEpoch.current++;
       acceptPlan(plan);
       planSaving.current=false;setPlanWriting(false);
-      await invoke("ingest_collect",{projectRoot,sources:batch.map(s=>s.path)});
-      await queue.current;
-      await load();
-    } catch(e){setError(String(e));await load().catch(()=>undefined);}
+      while(batch.length&&!stopRequested.current){
+        const stopped=await invoke<boolean>("ingest_collect",{projectRoot,sources:batch.map(s=>s.path)});
+        // An addition can still be saving when the previous copy finishes.
+        let tail;
+        do {tail=queue.current;await tail;} while(tail!==queue.current);
+        if(stopped||stopRequested.current||!nextBatch.current.length)break;
+        batch=nextBatch.current;
+        nextBatch.current=[];
+        collectPlan.current=batch;
+        collectProgress.current={...emptyCollectProgress(),total:batch.length};
+        operationStarted.current=Date.now();
+        operationEpoch.current++;
+        setProgress(null);setCopySession(null);
+      }
+    } catch(e){
+      setError(/os error (53|54|59|64|121|1231|1232)\b/.test(String(e))
+        ?"Connection lost. Verified files are saved. Reconnect and resume the import. "+String(e)
+        :String(e));
+    }
     finally {
       planSaving.current=false;setPlanWriting(false);
       operationEpoch.current++;operation.current=false;setLease({locked:false,owner:null,stale:false});
-      setBusy(false);
+      setBusy(false);setStopping(false);
+      const version=saveVersion.current;
+      try{
+        const next=await invoke<Manifest>("ingest_load",{projectRoot});
+        if(live.current&&saveStatus.current==="saved"&&version===saveVersion.current)updateManifest(next);
+      }catch(e){setError(String(e));}
     }
   };
+  const canAdd=!readOnly&&editsSettled&&!stopping&&(!copyActive||operation.current);
   const addSources=(files:SourceMedia[])=>{
-    if(copyActive||operation.current||!planReady){setError("Wait for the current import to finish.");return;}
-    const batch=pendingIngestSources(files,manifestRef.current.files);
-    if(!batch.length){setError("These files have already been imported.");return;}
-    const keys=new Set(batch.map(f=>normalizeIngestPath(f.path)));
-    const sources=[...stagedRef.current.filter(s=>!keys.has(normalizeIngestPath(s.path))),...batch];
-    void collect(sources,batch);
+    if(!planReady||planSaving.current||(!operation.current&&copyActive&&lease.collecting&&!lease.own)){
+      setError("The import changed. Try adding media again.");return;
+    }
+    const importing=operation.current;
+    const seen=new Set(importing?stagedRef.current.map(s=>normalizeIngestPath(s.path)):[]);
+    const batch=pendingIngestSources(files,manifestRef.current.files).filter(file=>{
+      const key=normalizeIngestPath(file.path);
+      if(seen.has(key))return false;
+      seen.add(key);return true;
+    });
+    if(!batch.length){setError("These files are already queued or imported.");return;}
+    if(importing){
+      planSaving.current=true;setPlanWriting(true);setError("");
+      queue.current=queue.current.then(async()=>{
+        try{
+          const plan=await invoke<SourcePlan>("ingest_stage_sources",{
+            projectRoot,revision:planRevision.current,sources:[...stagedRef.current,...batch]
+          });
+          operationEpoch.current++;
+          acceptPlan(plan);
+          const accepted=await invoke<boolean>("ingest_collect",{projectRoot,sources:batch.map(s=>s.path),append:true});
+          if(accepted){
+            collectPlan.current=[...collectPlan.current,...batch];
+            collectProgress.current={...collectProgress.current,total:collectPlan.current.length,percent:0};
+          }else nextBatch.current.push(...batch);
+        }catch(e){setError("Could not queue media. "+String(e));}
+        finally{planSaving.current=false;setPlanWriting(false);}
+      });
+    }else{
+      const sources=[...stagedRef.current.filter(s=>!seen.has(normalizeIngestPath(s.path))),...batch];
+      void collect(sources,batch);
+    }
     const client=batch[0].assignment?.names[0];
     if(client)setFocus({client,ids:[]});
   };
@@ -191,7 +250,7 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
     if(!visible)return;
     const drop=async(e:Event)=>{
       const paths=(e as CustomEvent<string[]>).detail;
-      if(move||remove.length||!Array.isArray(paths)||readOnly||copyActive||confirmationOpen||sourceBrowser||!editsSettled)return;
+      if(move||remove.length||!Array.isArray(paths)||!canAdd||confirmationOpen||sourceBrowser)return;
       setResolvingSources(true);
       try{
         const files=await invoke<Omit<SourceMedia,'role'>[]>('media_resolve_files',{paths});
@@ -239,21 +298,27 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
   };
   const sourceMachine=lease.owner?.match(/(?:^|\n)machine=([^\n]+)/)?.[1];
   const displaySources=visibleIngestSources(staged,copySession,progress,copyActive).map(file=>file.remote&&!file.source_machine?{...file,source_machine:sourceMachine}:file);
-  const pending=pendingIngestSources(staged,manifest.files);
-  const versionKey=(path:string,size:number,modified?:string|null)=>JSON.stringify([normalizeIngestPath(path),size,modified]);
-  const verified=manifest.files.map(file=>({...file,manifestId:file.id,
-    id:file.source_modified&&mediaKind(file.source)?versionKey(file.source,file.size,file.source_modified):file.id}));
-  const queued=pending.map(item=>({
-    id:versionKey(item.path,item.size,item.modified),manifestId:null,source:item.path,size:item.size,
-    name:item.name,inbox_path:item.path,remote:copySession?.local===false,
-    source_modified:item.modified??null,source_created:item.created??null,timestamp_warning:null,group_name:null,
-    status:copyActive&&progress&&normalizeIngestPath(progress.source)===normalizeIngestPath(item.path)?'Copying':copyActive?'Queued':'Paused',
-    role:item.role,clients:item.assignment?.names||[],client:item.assignment?.names[0]||null,
-    client_paths:item.assignment?.paths||[],destinations:[] as string[]
-  }));
-  const files=[...verified,...queued];
-  const ready=verified.some(file=>file.status==='Verified'&&assignedPaths(file).some(path=>clientOptions.some(c=>c.path===path)));
-  const awaiting=unassigned+queued.filter(file=>!file.client_paths.some(path=>clientOptions.some(c=>c.path===path))).length;
+  const transfers=copyActive&&progress?(progress.transfers?.length?progress.transfers:[progress]):[];
+  const copyingPath=transfers[0]?.source?normalizeIngestPath(transfers[0].source):null;
+  const secondPath=transfers[1]?.source?normalizeIngestPath(transfers[1].source):null;
+  const remote=copySession?.local===false;
+  const {pending,verified,queued,files}=useMemo(()=>{
+    const pending=pendingIngestSources(staged,manifest.files);
+    const versionKey=(path:string,size:number,modified?:string|null)=>JSON.stringify([normalizeIngestPath(path),size,modified]);
+    const verified=manifest.files.map(file=>({...file,manifestId:file.id,
+      id:file.source_modified&&mediaKind(file.source)?versionKey(file.source,file.size,file.source_modified):file.id}));
+    const queued=pending.map(item=>({
+      id:versionKey(item.path,item.size,item.modified),manifestId:null,source:item.path,size:item.size,
+      name:item.name,inbox_path:item.path,remote,
+      source_modified:item.modified??null,source_created:item.created??null,timestamp_warning:null,group_name:null,
+      status:[copyingPath,secondPath].includes(normalizeIngestPath(item.path))?'Copying':copyActive?'Queued':'Paused',
+      role:item.role,clients:item.assignment?.names||[],client:item.assignment?.names[0]||null,
+      client_paths:item.assignment?.paths||[],destinations:[] as string[]
+    }));
+    return {pending,verified,queued,files:[...verified,...queued]};
+  },[staged,manifest.files,copyActive,copyingPath,secondPath,remote]);
+  const ready=verified.some(file=>file.status==='Verified'&&assignedPaths(file).some(path=>availablePaths.has(path)));
+  const awaiting=unassigned+queued.filter(file=>!file.client_paths.some(path=>availablePaths.has(path))).length;
   const summary=!files.length?'Your original media stays untouched':awaiting?awaiting+' awaiting a client':ready?'Ready to organise':pending.length?'Import paused':'All media organised';
   const edit=(ids:string[],role:string|null,paths:string[]|null,share=false)=>{
     if(readOnly)return;
@@ -262,6 +327,9 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
     if(!targets.length)return;
     const assignment=paths?{paths,names:paths.map(path=>clientOptions.find(c=>c.path===path)?.name||path)}:null;
     const version=++saveVersion.current;
+    // A newer explicit decision supersedes a failed save for the same field.
+    setFailedEdits(previous=>previous.map(item=>Boolean(item.role)===Boolean(role)
+      ?{...item,ids:item.ids.filter(id=>!selectedIds.has(id))}:item).filter(item=>item.ids.length));
     setEditResult(null);
     setSaveState("saving");saveStatus.current="saving";setError("");setFiledNotice(false);
     queue.current=queue.current.then(async()=>{
@@ -278,9 +346,24 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
           setEditResult(total+(total===1?' file ':' files ')+action);
         }
         updateManifest(next);acceptPlan(plan);
-      }catch(e){setError("Changes could not be saved. "+String(e));}
+      }catch(e){
+        const message=String(e);
+        if(/os error (53|54|59|64|121|1231|1232)\b|Cannot acquire ingest session/i.test(message)){
+          setFailedEdits(previous=>[...previous,{ids,role,paths,share,message}]);
+        }else setError("Changes could not be saved. "+message);
+      }
       finally{setEditProgress(null);if(version===saveVersion.current){saveVersion.current++;saveStatus.current="saved";setSaveState("saved");}}
     });
+  };
+  const retryEdits=()=>{
+    const available=new Set(files.filter(f=>f.status!=="Filed"&&!f.destinations.length).map(f=>f.id));
+    if(failedEdits.some(item=>item.ids.some(id=>!available.has(id))||item.paths?.some(path=>!availablePaths.has(path)))){
+      setError("The media or client list changed. Check the assignments before trying again.");
+      return;
+    }
+    const retry=failedEdits;
+    setFailedEdits([]);
+    for(const item of retry)edit(item.ids,item.role,item.paths,item.share);
   };
   const reclassify=async()=>{
     if(!move||readOnly)return;
@@ -297,7 +380,7 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
   const progressValue=batchCopiedPercent!==null?batchCopiedPercent:!lease.collecting&&!operation.current?currentFilePercent(progress):progress&&progress.total>0?Math.min(100,Math.floor((progress.completed+currentFraction)/progress.total*100)):overall?.total?overall.percent:null;
   const progressPhase=progress?.phase==='complete'?'Finishing':progress?.phase==='verifying'?'Checking':progress?.phase==='metadata'?'Reading metadata':progress?.phase==='collecting'?'Copying':'Preparing';
   const progressComputer=copyActive?computerDisplayName(computerNames,copySession?.machine||sourceMachine||currentMachine):undefined;
-  const progressBar=<IngestProgressBar computerName={progressComputer} label={lease.collecting||operation.current?"Overall ingest progress":"Current file copy progress"} phase={progressPhase} name={progress?.source?basename(progress.source):undefined} percent={progressValue} completed={progress?.completed??overall?.count??0} total={progress?.total??overall?.total??0}/>;
+  const progressBar=<IngestProgressBar computerName={progressComputer} label={lease.collecting||operation.current?"Overall ingest progress":"Current file copy progress"} phase={transfers.length>1?'Importing':progressPhase} name={transfers.length>1?'2 files in parallel':progress?.source?basename(progress.source):undefined} percent={progressValue} completed={progress?.completed??overall?.count??0} total={progress?.total??overall?.total??0}/>;
   const savingEdit=editProgress&&editProgress.completed===editProgress.total;
   const editPercent=editProgress&&!savingEdit?Math.floor(100*editProgress.completed/editProgress.total):null;
   const title=editProgress?(savingEdit?'Saving':editProgress.phase):editingBusy?'Organising media':resolvingSources?'Finding media':'Importing media';
@@ -314,14 +397,20 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
       {editProgress?<IngestProgressBar label="Media edit progress" {...editProgress}
         phase={title}
         percent={editPercent}/>
-         :<span className={"ig-save "+saveState} role="status">{saveState === "saving" ? <><LoaderCircle size={12} className="ig-spin"/> Saving</> : error?<span className="ig-save failed">Check import</span>:<><Check size={12}/><span title={editResult||undefined}>{editResult||'Saved'}</span></>}</span>}
+         :<span className={"ig-save "+saveState} role="status">{saveState === "saving" ? <><LoaderCircle size={12} className="ig-spin"/> Saving</> : (offline||failedEdits.length>0||error)?<span className="ig-save failed">Check import</span>:<><Check size={12}/><span title={editResult||undefined}>{editResult||'Saved'}</span></>}</span>}
     </header>
     <div className="ig-body"><div className="ig-step-heading"><h1>Import media</h1><HelpLink topic="import" />
-      <button className="ig-button" disabled={readOnly||copyActive||!editsSettled} onClick={()=>setSourceBrowser(true)}><Plus size={15}/> Add media</button></div>
+      <button className="ig-button" disabled={!canAdd} onClick={()=>setSourceBrowser(true)}><Plus size={15}/> Add media</button></div>
     <IngestEject computerNames={computerNames} projectRoot={projectRoot} files={manifest.files} active={copyActive} sources={displaySources} progress={progress} sessionLocal={copySession?.local??!lease.locked} onError={setError}/>
+    {offline&&<div className="ig-alert" role="alert"><CircleAlert size={16}/><span>Cannot read the project. Reconnecting...</span></div>}
+    {failedEdits.length>0&&<div className="ig-alert" role="alert"><CircleAlert size={16}/>
+      <span title={failedEdits[0].message}>Could not confirm {failedEdits.length===1?'the last edit':failedEdits.length+' edits'}. Check the current assignments before retrying.</span>
+      <button className="ig-button" disabled={readOnly||!editsSettled} onClick={retryEdits}>Retry save</button>
+      <button className="ig-icon-button" aria-label="Dismiss failed edits" onClick={()=>setFailedEdits([])}><X size={14}/></button>
+    </div>}
     {error && !confirmationOpen && <div className="ig-alert" role="alert"><CircleAlert size={16}/><span>{error}</span><button className="ig-icon-button" aria-label="Dismiss error" onClick={() => setError("")}><X size={14}/></button></div>}
 
-    {lease.stale && !operation.current && <div className="ig-alert"><ShieldCheck size={16}/><span>Inactive import session<details><summary>Session details</summary><pre>{lease.owner}</pre><button className="ig-button" onClick={async()=>{try{await invoke("ingest_recover_stale_lease",{projectRoot});setLease({locked:false,owner:null,stale:false});await load();}catch(error){setError(String(error));}}}>Recover inactive session</button></details></span></div>}
+    {lease.stale && !operation.current && <div className="ig-alert"><ShieldCheck size={16}/><span>Inactive import session<details><summary>Session details</summary><pre>{lease.owner}</pre><button className="ig-button" onClick={async()=>{try{await invoke("ingest_recover_stale_lease",{projectRoot});setLease(await invoke<Lease>("ingest_lease_status",{projectRoot}));await load();setError("");}catch(error){setError(String(error));}}}>Recover inactive session</button></details></span></div>}
     {!loaded ? <div className="ig-loading"><LoaderCircle className="ig-spin" size={20}/> Opening your media…</div> : <>
     {resolvingSources&&<p className="ig-quiet-note">Finding media…</p>}
     {filedNotice&&<div className="ig-success ig-group-filed-notice"><CheckCheck size={17}/> Media organised</div>}
@@ -356,7 +445,7 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
       </div>}
       <footer className="ig-confirm-actions">{filing&&<IngestProgressBar label="Organising progress" {...filing}/>}{editingBusy?<button className="ig-button ig-back" onClick={onBack}>Production</button>:<button className="ig-button ig-back" onClick={()=>setConfirmationOpen(false)}>Back to import</button>}<button className="ig-button ig-primary" disabled={editingBusy||saveState!=="saved"||!review||filingCount===0||issues.length>0||(conflicts.length>0&&!reviewedConflicts)} onClick={()=>void fileMedia()}>{editingBusy?<><LoaderCircle className="ig-spin" size={15}/> Organising…</>:<><FolderInput size={15}/> Confirm &amp; organise {filingCount} {filingCount===1?'file':'files'}</>}</button></footer>
     </section></div>}
-    <footer className="ig-footer"><span className={`ig-footer-summary ${busy||copyActive?'working':''}`}>{busy||copyActive?progressBar:summary}</span><div>{copyActive&&(lease.collecting||operation.current)&&<button className="ig-button" disabled={stopping} onClick={()=>void invoke('ingest_stop',{projectRoot}).then(()=>setStopping(true)).catch(e=>setError(String(e)))}>{stopping?'Stopping after current file...':'Stop after current file'}</button>}{pending.length>0&&!copyActive&&<button className="ig-button" disabled={readOnly||!editsSettled} onClick={()=>void collect(staged,pending)}>Resume import</button>}
-      {files.some(file=>file.status!=="Filed")?<><HelpLink topic="organise" /><button className="ig-button ig-primary" disabled={readOnly||!editsSettled||!clientsChecked||!ready} onClick={()=>{setReview(null);setError("");setConfirmationOpen(true);}}><Check size={15}/> Review and organise</button></>:<button className="ig-button ig-primary" disabled={!editsSettled||copyActive} onClick={onBack}>Return to production<ArrowRight size={14}/></button>}</div></footer>
+    <footer className="ig-footer"><span className={`ig-footer-summary ${busy||copyActive?'working':''}`}>{busy||copyActive?progressBar:summary}</span><div>{copyActive&&(lease.collecting||operation.current)&&<button className="ig-button" disabled={stopping} onClick={()=>{stopRequested.current=true;setStopping(true);void invoke('ingest_stop',{projectRoot}).catch(e=>{stopRequested.current=false;setStopping(false);setError(String(e));});}}>{stopping?'Stopping after active files...':transfers.length>1?'Stop after active files':'Stop after current file'}</button>}{pending.length>0&&!copyActive&&<button className="ig-button" disabled={readOnly||!editsSettled} onClick={()=>void collect(staged,pending)}>Resume import</button>}
+      {files.some(file=>file.status!=="Filed")?<><HelpLink topic="organise" /><button className="ig-button ig-primary" disabled={readOnly||!editsSettled||failedEdits.length>0||!clientsChecked||!ready} onClick={()=>{setReview(null);setError("");setConfirmationOpen(true);}}><Check size={15}/> Review and organise</button></>:<button className="ig-button ig-primary" disabled={!editsSettled||copyActive} onClick={onBack}>Return to production<ArrowRight size={14}/></button>}</div></footer>
   </main>;
 }

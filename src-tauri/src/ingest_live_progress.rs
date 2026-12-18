@@ -19,6 +19,7 @@ pub(super) fn snapshot(
             .map_or_else(Vec::new, |p| p.completed_sources)
     });
     IngestProgress {
+        transfers: Vec::new(),
         project_root: root.to_string_lossy().into_owned(),
         phase: phase.into(),
         source: source.into(),

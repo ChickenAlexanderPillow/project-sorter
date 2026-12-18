@@ -1,9 +1,10 @@
-import {normalizeIngestPath} from './ingestProgress.ts';
+import {pendingIngestSources} from './pendingIngestSources.ts';
+import {normalizeIngestPath,type Transfer} from './ingestProgress.ts';
 import type {SourceMedia} from './MediaTypes.tsx';
 
 
 export type CopySession={id:string;machine:string;local:boolean;sources:SourceMedia[]};
-export type CopySnapshot={phase:string;source:string;bytes_copied:number;file_size:number;completed_sources:string[]};
+export type CopySnapshot={transfers?:Transfer[];phase:string;source:string;bytes_copied:number;file_size:number;completed_sources:string[]};
 type Copied={source:string;relative_path:string;inbox_path:string;size:number;source_modified:string|null;status:string;sha256:string};
 const key=(path:string)=>normalizeIngestPath(path).replace(/\/+$/,'');
 export const sourceContains=(root:string,path:string)=>key(path)===key(root)||key(path).startsWith(key(root)+'/');
@@ -28,11 +29,6 @@ export function visibleIngestSources(draft:SourceMedia[],session:CopySession|nul
   }
   return sources;
 }
-export function sourceCopied(source:SourceMedia,copied:Copied[]):boolean{
-  return copied.some(file=>['Verified','Filed'].includes(file.status)&&Boolean(file.sha256)
-    && [file.source,`${file.source}/${file.relative_path}`,file.inbox_path].some(path=>key(path)===key(source.path))
-    && file.size===source.size&&Boolean(source.modified)&&file.source_modified===source.modified);
-}
 export function ingestSourceGroups(sources:SourceMedia[],copied:Copied[],progress:CopySnapshot|null,active:boolean){
   const groups=new Map<string,{id:string;root:string;label:string;machine:string;remote:boolean;deviceRoot:string|null;removable:boolean;files:SourceMedia[]}>();
   for(const file of sources){
@@ -41,10 +37,13 @@ export function ingestSourceGroups(sources:SourceMedia[],copied:Copied[],progres
     if(!group){group={id,root,label:file.source_label||root,machine,remote:Boolean(file.remote),deviceRoot:file.device_root??null,removable:Boolean(file.removable),files:[]};groups.set(id,group);}
     group.files.push(file);
   }
+  const pending = new Set(pendingIngestSources(sources, copied));
+  const transfers=progress?.transfers?.length?progress.transfers:progress?[progress]:[];
+  const phases=new Map(transfers.map(t=>[key(t.source),t.phase]));
   return [...groups.values()].map(group=>{
-    const done=group.files.filter(file=>sourceCopied(file,copied)).length;
-    const current=active?group.files.find(file=>key(file.path)===key(progress?.source||'')&&!sourceCopied(file,copied)):undefined;
+    const done=group.files.filter(file=>!pending.has(file)).length;
+    const current=active?group.files.find(file=>phases.has(key(file.path))&&pending.has(file)):undefined;
     const status=done===group.files.length?'copied':current?'copying':active&&group.files.some(file=>file.in_session!==false)?'queued':'ready';
-    return {...group,done,total:group.files.length,current,status} as const;
+    return {...group,done,total:group.files.length,current,status,phase:current?phases.get(key(current.path)):undefined} as const;
   });
 }

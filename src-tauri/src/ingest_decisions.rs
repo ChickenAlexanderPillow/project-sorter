@@ -4,6 +4,97 @@ mod tests {
     use super::*;
 
     #[test]
+    fn active_copy_allows_only_appending_to_current_selection() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let project = root.to_string_lossy().into_owned();
+        let stage = |rev: String, files| tauri::async_runtime::block_on(
+            ingest_stage_sources(project.clone(), rev, files)
+        );
+        let first = json!({"path":"first.mp4","assignment":{"paths":["Client"],"names":["Client"]}});
+        let plan = stage(String::new(), vec![first.clone()]).unwrap();
+        let _collector = acquire_named_lease(root, "collector.lock").unwrap();
+        assert!(stage(plan.revision.clone(), vec![]).is_err());
+        assert!(stage(plan.revision.clone(), vec![json!({"path":"first.mp4"})]).is_err());
+        let files = vec![first, json!({"path":"second.mp4"})];
+        let next = stage(plan.revision.clone(), files.clone()).unwrap();
+        assert!(stage(plan.revision, files.clone()).is_err());
+        assert_eq!(next.sources, files);
+        assert_eq!(read_source_plan(root).unwrap().sources, files);
+    }
+
+    #[test]
+    fn pipelined_copy_verifies_partial_last_chunk_and_progress() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let lease = acquire_named_lease(root, "collector.lock").unwrap();
+        let src = root.join("source");
+        let dst = root.join("destination");
+        let data: Vec<u8> = (0..9 * 1024 * 1024 + 113).map(|i| (i % 251) as u8).collect();
+        fs::write(&src, &data).unwrap();
+        let mut progress = 0;
+        let digest = copy_with_heartbeat(&src, &dst, &lease, |n| {
+            assert!(n > progress);
+            progress = n;
+        }).unwrap();
+        assert_eq!(progress, data.len() as u64);
+        assert_eq!(digest, hash(&src).unwrap());
+        assert_eq!(fs::read(dst).unwrap(), data);
+    }
+
+    #[test]
+    #[ignore = "Local throughput comparison using two generated 64 MiB sources"]
+    fn compare_verified_transfer_concurrency() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for i in 0..2 {
+            fs::write(root.join(format!("in{i}")), vec![i as u8; 64*1024*1024]).unwrap();
+        }
+        let run = |i: usize| {
+            let lease = acquire_named_lease(root, &format!("test{i}.lock")).unwrap();
+            let src = root.join(format!("in{i}"));
+            let dst = root.join(format!("out{i}"));
+            let before = hash(&src).unwrap();
+            let streamed = copy_with_heartbeat(&src, &dst, &lease, |_| {}).unwrap();
+            assert_eq!(before, streamed);
+            assert_eq!(hash(&dst).unwrap(), before);
+        };
+        for parallel in [false,true,true,false] {
+            let start = std::time::Instant::now();
+            if parallel {
+                std::thread::scope(|scope| {scope.spawn(||run(0));run(1);});
+            } else {run(0);run(1);}
+            eprintln!("parallel {parallel} {:?}", start.elapsed());
+        }
+    }
+
+    #[test]
+    fn bulk_assign_during_collection() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let _collector = acquire_named_lease(root, "collector.lock").unwrap();
+        let mut state = Manifest::default();
+        let mut targets = Vec::new();
+        for i in 0..500 {
+            let path = format!("clip{i}.mp4");
+            state.files.push(serde_json::from_value(json!({
+                "id":path,"name":path,"source":path,"relative_path":path,"inbox_path":path,
+                "role":"Proxy video","size":10,"sha256":"test","status":"Verified"
+            })).unwrap());
+            targets.push(EditTarget { id: Some(path.clone()), path, size: 10, modified: None });
+        }
+        write_manifest(root, &state).unwrap();
+        let start = std::time::Instant::now();
+        edit_media(root, targets, None, Some(Assignment {
+            paths: vec!["Client".into()], names: vec!["Client".into()]
+        }), false, |_| {}).unwrap();
+        eprintln!("500 assignments took {:?}", start.elapsed());
+        assert!(read_manifest(root).unwrap().files.iter().all(|f| f.client_paths == ["Client"]));
+        let journal = fs::read_to_string(root.join("_INGEST/state/journal.jsonl")).unwrap();
+        assert_eq!(journal.lines().count(), 500);
+    }
+
+    #[test]
     fn decisions_follow_verification_and_review_only_files_the_checked_batch() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
@@ -114,7 +205,8 @@ mod tests {
         assert!(!old.exists());
         assert_eq!(hash(&new).unwrap(), first.sha256);
         assert_eq!(hash(&source).unwrap(), first.sha256);
-        assert_eq!(hash(Path::new(&first.inbox_path)).unwrap(), first.sha256);
+        assert!(!Path::new(&first.inbox_path).exists());
+        assert_eq!(Path::new(&moved.files[0].inbox_path), new);
     }
 }
 use serde_json::{json, Value};
@@ -157,12 +249,7 @@ fn set_clients(file: &mut IngestFile, assignment: Assignment) -> Result<(), Stri
 }
 pub(super) fn write_plan(root: &Path, plan: &SourcePlan) -> Result<(), String> {
     let path = root.join("_INGEST/state/selection.json");
-    let temp = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    let mut file = fs::File::create(&temp).map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut file, plan).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    drop(file);
-    atomic_replace(&temp, &path)
+    replace_json(&path, plan, false)
 }
 pub(super) fn apply_source_decisions(
     plan: &SourcePlan,
@@ -225,17 +312,31 @@ fn edit_media(
     let _lease = acquire_edit_lease(root)?;
     let mut state = read_manifest(root)?;
     let mut plan = read_source_plan(root)?;
-    let mut changed = false;
+    let mut journal = Vec::new();
     let mut queued = false;
-    for (index, target) in targets.into_iter().enumerate() {
-        let file = state.files.iter_mut().find(|f| match &target.id {
-            Some(id) => f.id == *id,
-            None => {
-                f.source == target.path
-                    && f.size == target.size
-                    && f.source_modified == target.modified
+    let mut ids = std::collections::HashMap::new();
+    let mut versions = std::collections::HashMap::new();
+    let mut pending = std::collections::HashMap::new();
+    let has_pending = targets.iter().any(|t| t.id.is_none());
+    for (i, f) in state.files.iter().enumerate() {
+        ids.insert(f.id.clone(), i);
+        if has_pending {
+            versions.entry((f.source.clone(), f.size, f.source_modified.clone())).or_insert(i);
+        }
+    }
+    if has_pending {
+        for (i, item) in plan.sources.iter().enumerate() {
+            if let (Some(path), Some(size)) = (item["path"].as_str(), item["size"].as_u64()) {
+                pending.entry((path.to_owned(), size, item["modified"].as_str().map(str::to_owned))).or_insert(i);
             }
-        });
+        }
+    }
+    for (index, target) in targets.into_iter().enumerate() {
+        let version = (target.path, target.size, target.modified);
+        let file = match &target.id {
+            Some(id) => ids.get(id),
+            None => versions.get(&version),
+        }.map(|&i| &mut state.files[i]);
         let merge = |mut old: Assignment| {
             if let Some(next) = &assignment {
                 if !share {
@@ -273,24 +374,16 @@ fn edit_media(
                 };
                 set_clients(f, merge(Assignment { names, paths }))?;
             }
-            append_journal(
-                root,
-                json!({"action":"decision_updated","at":chrono::Utc::now().to_rfc3339(),"file_id":f.id,"client_paths":f.client_paths,"role":f.role}),
-            )?;
-            changed = true;
+            serde_json::to_writer(&mut journal,
+                &json!({"action":"decision_updated","at":chrono::Utc::now().to_rfc3339(),"file_id":f.id,"client_paths":f.client_paths,"role":f.role}),
+            ).map_err(|e| e.to_string())?;
+            journal.push(b'\n');
         } else {
-            let item = plan
-                .sources
-                .iter_mut()
-                .find(|v| {
-                    target.id.is_none()
-                        && v["path"] == target.path
-                        && v["size"] == target.size
-                        && v["modified"].as_str() == target.modified.as_deref()
-                })
+            let &i = pending.get(&version).filter(|_| target.id.is_none())
                 .ok_or("This import changed. Refresh and try again.")?;
+            let item = &mut plan.sources[i];
             if let Some(r) = &role {
-                if !valid_role(&target.path, r) {
+                if !valid_role(&version.0, r) {
                     return Err("Incompatible media type".into());
                 }
                 item["role"] = Value::String(r.clone());
@@ -307,11 +400,13 @@ fn edit_media(
         }
         report(index + 1);
     }
+    _lease.check_owner()?;
     if queued {
         plan.revision = Uuid::new_v4().to_string();
         write_plan(root, &plan)?;
     }
-    if changed {
+    if !journal.is_empty() {
+        append_journal_bytes(root, &journal)?;
         write_manifest(root, &state)?;
     }
     Ok((state, plan))
@@ -344,6 +439,7 @@ pub async fn ingest_file_review(
             Some(ids),
             &lease,
             Some(&on_progress),
+            FilingMode::Organise,
         );
         if !root.join("_INGEST/state/collector.lock").exists() {
             let _ = write_progress(
@@ -373,7 +469,7 @@ pub async fn ingest_reclassify(
 }
 // A destination could appear between preflight and commit. Never overwrite it.
 #[cfg(windows)]
-fn move_unique(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn move_unique(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -387,7 +483,7 @@ fn move_unique(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 #[cfg(not(windows))]
-fn move_unique(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn move_unique(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::hard_link(from, to)?;
     if let Err(error) = fs::remove_file(from) {
         let _ = fs::remove_file(to);
@@ -471,6 +567,9 @@ fn reclassify(root: &Path, id: &str, role: &str, previous: &str) -> Result<Manif
     )?;
     let f = state.files.iter_mut().find(|f| f.id == id).unwrap();
     f.role = role.into();
+    if let Some((_, new)) = moves.iter().find(|(old, _)| old == Path::new(&f.inbox_path)) {
+        f.inbox_path = new.to_string_lossy().into_owned();
+    }
     f.destinations = moves
         .iter()
         .map(|(_, p)| p.to_string_lossy().into_owned())

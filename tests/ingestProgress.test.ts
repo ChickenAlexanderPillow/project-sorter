@@ -74,3 +74,17 @@ test('overall stays unknown when the importing PC has not published the full inv
  assert.equal(overallCopiedPercent(snapshot(sources[0].path,'collecting',50,100),[]),null);
  assert.equal(overallCopiedPercent(snapshot(sources[0].path,'collecting',50,100),sources),null);
 });
+
+test('both transfers contribute once and verification gates completion',()=>{
+ const [a,b]=sources;
+ const progress={...snapshot(a.path,'collecting',50,a.size),total:2,transfers:[
+  snapshot(a.path,'collecting',50,a.size),snapshot(b.path,'collecting',450,b.size)
+ ]};
+ assert.equal(overallCopiedPercent(progress,sources),50);
+ progress.completed_sources=[a.path];
+ assert.equal(overallCopiedPercent(progress,sources),55);
+ progress.transfers[1]=snapshot(b.path,'verifying',900,900);
+ assert.equal(overallCopiedPercent(progress,sources),99);
+ progress.completed_sources.push(b.path);
+ assert.equal(overallCopiedPercent(progress,sources),100);
+});

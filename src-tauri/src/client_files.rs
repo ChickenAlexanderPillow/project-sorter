@@ -237,7 +237,7 @@ pub async fn client_files_list(
         .map_err(|e| e.to_string())?
 }
 
-const EDIT_NOTES_FILE: &str = ".pepper-edit-notes.json";
+pub(crate) const EDIT_NOTES_FILE: &str = ".pepper-edit-notes.json";
 
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct ClientEditNoteTask {
@@ -492,8 +492,14 @@ fn merge_edit_notes(base: &[ClientEditNoteTask], local: &[ClientEditNoteTask], r
 // caller's owner field or let an obsolete snapshot erase another PC's work.
 fn merge_owned_notes(machine: &str, base: &[ClientEditNoteTask], tasks: &[ClientEditNoteTask], remote: &[ClientEditNoteTask]) -> Vec<ClientEditNoteTask> {
     let protected = |id: &str| remote.iter().any(|t| t.id == id && !t.owner.is_empty() && !t.owner.eq_ignore_ascii_case(machine));
-    let editable_base: Vec<_> = base.iter().filter(|t| !protected(&t.id)).cloned().collect();
-    let local: Vec<_> = tasks.iter().filter(|t| !protected(&t.id)).cloned().map(|mut t| {
+    // A deleted teammate row in a stale editor must not become a new local
+    // note when the editor saves an unrelated change.
+    let editable = |id: &str| !protected(id) && !base.iter().any(|t| {
+        t.id == id && !t.owner.is_empty() && !t.owner.eq_ignore_ascii_case(machine)
+            && !remote.iter().any(|r| r.id == id)
+    });
+    let editable_base: Vec<_> = base.iter().filter(|t| editable(&t.id)).cloned().collect();
+    let local: Vec<_> = tasks.iter().filter(|t| editable(&t.id)).cloned().map(|mut t| {
         let original = editable_base.iter().find(|b| b.id == t.id);
         t.owner = remote.iter().find(|r| r.id == t.id).map(|r| r.owner.clone()).unwrap_or_default();
         if t.owner.is_empty() && original != Some(&t) {
@@ -668,6 +674,29 @@ mod tests {
         assert!(client.join(".pepper-edit-notes.lock").exists());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn notes_watcher_reads_replaced_file_in_an_open_client() {
+        use notify::Watcher;
+        use std::time::{Duration, Instant};
+
+        let root = tempfile::tempdir().unwrap();
+        let client = root.path().join("Example");
+        std::fs::create_dir(&client).unwrap();
+        save_client_edit_notes(&client, &[note("id", "Original")]).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut watcher = notify::recommended_watcher(tx).unwrap();
+        watcher.watch(root.path(), notify::RecursiveMode::Recursive).unwrap();
+        let edited = vec![note("id", "Changed elsewhere")];
+        save_client_edit_notes(&client, &edited).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let event = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap().unwrap();
+            if crate::changed_notes_client(&event) == Some("Example") { break; }
+        }
+        assert_eq!(client_edit_notes(&client).unwrap(), edited);
+    }
+
     #[test]
     #[ignore = "Read-only check of a configured shared client folder"]
     fn shared_notes_readback() {
@@ -691,6 +720,7 @@ mod tests {
         assert_eq!(both[0],first[0]);
         assert_eq!(both[1].owner,"B");
         assert_eq!(merge_owned_notes("B",&both,&[],&both),first);
+        assert_eq!(merge_owned_notes("B", &first, &both, &[]), both[1..]);
         assert_eq!(merge_owned_notes("A",&first,&[note("a","Updated")],&both)[0].text,"Updated");
     }
 

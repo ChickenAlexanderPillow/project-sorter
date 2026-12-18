@@ -8,10 +8,36 @@ sealed partial class Worker
     long nextScan;
     (Candidate Source, RenderChildren Child)? probing;
     readonly Dictionary<string, long> probeAfter = new();
+    (Task<Candidate?> Task, CancellationTokenSource Stop, string Revision)? scan;
+
+    // Only the read-only NAS walk runs outside the worker lock. A single scan
+    // owns the stability observations. Never pass it live queue collections.
+    Candidate? PollScan()
+    {
+        if (scan is { } pending)
+        {
+            if (!pending.Task.IsCompleted) return null;
+            scan = null;
+            using var stop = pending.Stop;
+            if (stop.IsCancellationRequested || pending.Revision != control!.Revision)
+            {
+                _ = pending.Task.Exception;
+                return null;
+            }
+            return pending.Task.GetAwaiter().GetResult();
+        }
+        var blocked = queue.Jobs.Values.Where(j => j.State is not ("complete" or "skipped"))
+            .Select(j => ApprovalFiles.Folder(j.Source.Alias)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var known = queue.Jobs.Keys.ToHashSet(StringComparer.Ordinal);
+        var delays = new Dictionary<string, long>(probeAfter);
+        var cancel = new CancellationTokenSource();
+        scan = (Task.Run(() => media.Scan(blocked, known, delays, cancel.Token)), cancel, control!.Revision);
+        return null;
+    }
 
     void DiscoverApprovals()
     {
-        if (Now < nextScan || active is not null) return;
+        if (active is not null || (Now < nextScan && scan?.Task.IsCompleted != true)) return;
         nextScan = Now + 5000;
         var candidates = new List<Candidate>();
         if (probing is { } probe)
@@ -29,7 +55,7 @@ sealed partial class Worker
         }
         else
         {
-            var source = media.Scan(queue.Jobs.Values, probeAfter).FirstOrDefault();
+            var source = PollScan();
             if (source is not null)
             {
                 probeAfter.Remove(source.Alias);

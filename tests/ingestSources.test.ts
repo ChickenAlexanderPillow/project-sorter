@@ -39,3 +39,9 @@ test('volume membership is bounded and path separators are normalised',()=>{
  assert.equal(sourceContains('E:/','e:\\DCIM\\A.mp4'),true);
  assert.equal(sourceContains('E:/Card','E:/Card Two/A.mp4'),false);
 });
+
+test('each active source shows its own file and phase, with no early copied tick',()=>{
+ const both={...progress,transfers:[progress,{...progress,source:c.path,phase:'verifying'}]};
+ const groups=ingestSourceGroups([a,b,c],[verified(a)],both,true);
+ assert.deepEqual(groups.map(g=>[g.current?.path,g.phase,g.done]),[[b.path,'collecting',1],[c.path,'verifying',0]]);
+});

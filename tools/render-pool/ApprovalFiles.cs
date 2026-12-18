@@ -83,12 +83,13 @@ sealed class ApprovalFiles(Store store, Profile profile)
         name.ToUpperInvariant() is "PENDING" or "_SUPERSEDED" or "_PROCESSING" or "_STATE" or "AUDIO"
             or "04_FINAL" or "APPROVAL" or "03_EXPORTS";
 
-    static IEnumerable<string> Clients(string parent)
+    static IEnumerable<string> Clients(string parent, CancellationToken stop)
     {
         foreach (var child in Dirs(parent))
         {
+            stop.ThrowIfCancellationRequested();
             if (Directory.Exists(Path.Combine(child, "03_EXPORTS"))) yield return child;
-            else foreach (var nested in Clients(child)) yield return nested;
+            else foreach (var nested in Clients(child, stop)) yield return nested;
         }
     }
 
@@ -124,25 +125,27 @@ sealed class ApprovalFiles(Store store, Profile profile)
         job.State is not ("complete" or "skipped") &&
         Folder(job.Source.Alias).Equals(folder, StringComparison.OrdinalIgnoreCase);
 
-    public IEnumerable<Candidate> Scan(IEnumerable<Job> jobs, Dictionary<string, long> probeAfter)
+    public Candidate? Scan(HashSet<string> blocked, HashSet<string> known,
+        Dictionary<string, long> probeAfter, CancellationToken stop)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var show in Dirs(Root))
-        foreach (var client in Clients(show))
+        foreach (var client in Clients(show, stop))
         {
             var folder = "media/" + Path.GetRelativePath(Root, client).Replace('\\', '/') + Export;
-            if (!Directory.Exists(Path.Combine(client, "03_EXPORTS")) || jobs.Any(j => Blocks(j, folder))) continue;
+            if (!Directory.Exists(Path.Combine(client, "03_EXPORTS")) || blocked.Contains(folder)) continue;
             Candidate? candidate;
-            try { candidate = Observe(folder, jobs, seen, probeAfter); }
+            try { candidate = Observe(folder, known, seen, probeAfter); }
             catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonException
                 or InvalidDataException or ApprovalConflict) { continue; }
-            if (candidate is not null) yield return candidate;
+            if (candidate is not null) return candidate;
         }
         foreach (var missing in observations.Keys.Except(seen, StringComparer.OrdinalIgnoreCase).ToArray())
             observations.Remove(missing);
+        return null;
     }
 
-    Candidate? Observe(string folder, IEnumerable<Job> jobs, HashSet<string> seen, Dictionary<string, long> probeAfter)
+    Candidate? Observe(string folder, HashSet<string> known, HashSet<string> seen, Dictionary<string, long> probeAfter)
     {
         if (HasFinal(folder) || File.Exists(Path.Combine(Root, folder[6..], "_state", "approval-watcher.lock"))) return null;
         var aliases = Files(folder).Where(IsSource).Order(StringComparer.OrdinalIgnoreCase)
@@ -174,7 +177,7 @@ sealed class ApprovalFiles(Store store, Profile profile)
             if (digest is null || Evidence(new FileInfo(file.FullName)) != stamp) continue;
             var candidate = new Candidate(Contract.Schema, profile.Workspace, Contract.Hash(alias.ToUpperInvariant())[..32],
                 Contract.Hash(stamp)[..32], refresh, digest, alias);
-            if (!jobs.Any(j => j.Id == Contract.JobKey(profile.Workspace, candidate))) return candidate;
+            if (!known.Contains(Contract.JobKey(profile.Workspace, candidate))) return candidate;
         }
         return null;
     }

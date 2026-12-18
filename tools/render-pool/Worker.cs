@@ -112,6 +112,11 @@ sealed partial class Worker
         {
             lock (sync) Abandon();
             samples.Cancel();
+            if (scan is { } pending)
+            {
+                await ((Task)pending.Task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                pending.Stop.Dispose();
+            }
             try { await sampling; }
             catch (OperationCanceledException) when (samples.IsCancellationRequested) { }
         }
@@ -125,6 +130,7 @@ sealed partial class Worker
 
     void Abandon()
     {
+        scan?.Stop.Cancel();
         probing?.Child.Dispose();
         probing = null;
         active?.Dispose();
@@ -190,11 +196,12 @@ sealed partial class Worker
 
         if (state.Mode == "disabled" || !Permitted(state))
         {
-            if (active != null || probing != null) Abandon();
+            if (active != null || probing != null || scan is { Stop.IsCancellationRequested: false }) Abandon();
             return true;
         }
         if (closing || state.Mode == "draining")
         {
+            scan?.Stop.Cancel();
             probing?.Child.Dispose();
             probing = null;
             if (active is not null) Advance(active);
@@ -205,6 +212,7 @@ sealed partial class Worker
         var modeNow = queue.Modes.GetValueOrDefault(profile.WorkerId);
         if (active == null && (modeNow.Paused || modeNow.Draining || hardware.Current.Adobe != "idle"))
         {
+            scan?.Stop.Cancel();
             probing?.Child.Dispose();
             probing = null;
             return true;
