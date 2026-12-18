@@ -30,10 +30,12 @@ $allowed = @('pepper.exe') + @($expected.Keys)
 foreach ($plugin in 'modern-wizard.bmp','nsDialogs.dll','NSISdl.dll','nsis_tauri_utils.dll','StartMenu.dll','System.dll') {
     $allowed += '$PLUGINSDIR\' + $plugin
 }
-$actual = Get-ChildItem -LiteralPath $out -Force -Recurse -File | ForEach-Object {
-    $_.FullName.Substring($out.Length + 1)
-}
-if (Compare-Object $allowed @($actual) -CaseSensitive) {
+# TEMP may use a short Windows path while FullName contains the long path.
+# Enumerate relative names directly, including hidden files.
+$actual = @(Get-ChildItem -LiteralPath $out -Force -Recurse -File -Name)
+$diff = Compare-Object $allowed $actual -CaseSensitive
+if ($diff) {
+    $diff | Format-Table InputObject, SideIndicator | Out-Host
     throw 'Unexpected installer file inventory'
 }
 node tools/render-pool/check-worker.cjs "$out\resources"
