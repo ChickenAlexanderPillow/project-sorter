@@ -39,13 +39,16 @@ mod tests {
         ))
         .unwrap();
         let collector = acquire_named_lease(&root, "collector.lock").unwrap();
-        edit_media(&root, vec![target()], None, Some(assignment()), false).unwrap();
+        let mut progress = Vec::new();
+        edit_media(&root, vec![target()], None, Some(assignment()), false, |n| progress.push(n)).unwrap();
+        assert_eq!(progress, vec![1]);
         edit_media(
             &root,
             vec![target()],
             Some("Proxy video".into()),
             None,
             false,
+            |_| {},
         )
         .unwrap();
         drop(collector);
@@ -56,11 +59,12 @@ mod tests {
         assert_eq!(first.role, "Proxy video");
         assert_eq!(first.clients, ["Client"]);
         let review = preview_filing_sync(project.clone(), None).unwrap();
-        edit_media(&root, vec![target()], Some("Stock".into()), None, false).unwrap();
+        edit_media(&root, vec![target()], Some("Stock".into()), None, false, |_| {}).unwrap();
         assert!(tauri::async_runtime::block_on(ingest_file_review(
             project.clone(),
             vec!["Client".into()],
-            review
+            review,
+            FilingChannel::new(|_| Ok(())),
         ))
         .is_err());
         let review = preview_filing_sync(project.clone(), None).unwrap();
@@ -77,12 +81,14 @@ mod tests {
             None,
             Some(assignment()),
             false,
+            |_| {},
         )
         .unwrap();
         let filed = tauri::async_runtime::block_on(ingest_file_review(
             project,
             vec!["Client".into()],
             review,
+            FilingChannel::new(|_| Ok(())),
         ))
         .unwrap();
         assert_eq!(filed.files[1].status, "Verified");
@@ -92,7 +98,8 @@ mod tests {
             vec![target()],
             Some("Proxy video".into()),
             None,
-            false
+            false,
+            |_| panic!("Rejected files must not advance progress"),
         )
         .is_err());
         let old = client.join("090_STOCK/first.mp4");
@@ -193,9 +200,17 @@ pub async fn ingest_edit_media(
     role: Option<String>,
     assignment: Option<Assignment>,
     share: bool,
+    on_progress: tauri::ipc::Channel<usize>,
 ) -> Result<(Manifest, SourcePlan), String> {
     crate::background::run(move || {
-        edit_media(Path::new(&project_root), targets, role, assignment, share)
+        let total = targets.len();
+        let mut last = std::time::Instant::now();
+        edit_media(Path::new(&project_root), targets, role, assignment, share, |done| {
+            if done == total || last.elapsed().as_millis() >= 80 {
+                let _ = on_progress.send(done);
+                last = std::time::Instant::now();
+            }
+        })
     })
     .await?
 }
@@ -205,13 +220,14 @@ fn edit_media(
     role: Option<String>,
     assignment: Option<Assignment>,
     share: bool,
+    mut report: impl FnMut(usize),
 ) -> Result<(Manifest, SourcePlan), String> {
     let _lease = acquire_edit_lease(root)?;
     let mut state = read_manifest(root)?;
     let mut plan = read_source_plan(root)?;
     let mut changed = false;
     let mut queued = false;
-    for target in targets {
+    for (index, target) in targets.into_iter().enumerate() {
         let file = state.files.iter_mut().find(|f| match &target.id {
             Some(id) => f.id == *id,
             None => {
@@ -289,6 +305,7 @@ fn edit_media(
             }
             queued = true;
         }
+        report(index + 1);
     }
     if queued {
         plan.revision = Uuid::new_v4().to_string();
@@ -305,6 +322,7 @@ pub async fn ingest_file_review(
     project_root: String,
     eligible_client_paths: Vec<String>,
     review: Vec<FilingPreview>,
+    on_progress: FilingChannel,
 ) -> Result<Manifest, String> {
     crate::background::run(move || {
         let root = Path::new(&project_root);
@@ -325,6 +343,7 @@ pub async fn ingest_file_review(
             Some(eligible_client_paths),
             Some(ids),
             &lease,
+            Some(&on_progress),
         );
         if !root.join("_INGEST/state/collector.lock").exists() {
             let _ = write_progress(

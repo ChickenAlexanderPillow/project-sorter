@@ -1,6 +1,6 @@
 import { Help, HelpLink } from "./components/Help";
 import { ClientIdentityEditor } from "./components/ClientIdentityEditor";
-import { companyLabel, identityFromName, identityError, type ClientIdentity } from "./components/clientIdentity";
+import { approvalCompanyLabel, companyLabel, identityFromName, identityError, type ClientIdentity } from "./components/clientIdentity";
 import type {CopySession} from "./components/ingestSources";
 import {ComputerNamesSettings,useComputerNames} from "./components/ComputerNamesSettings";
 import {ingestActivityLabel,currentFilePercent,overallCopiedPercent} from "./components/ingestProgress";
@@ -17,7 +17,7 @@ import { mediaDropTarget } from "./components/clientMediaDropTarget";
 import { clientTypeLabel, isHuddleClientType } from "./components/clientTypes";
 import { SponsoredOption } from "./components/SponsoredOption";
 import { InterviewTypeSelect, type HuddleTemplate } from "./components/InterviewTypeSelect";
-import { memo, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, MouseEvent, ReactNode, RefObject, Dispatch, SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
@@ -176,7 +176,6 @@ type ClientInfo = {
   video_number?: number | null;
   displayNumber?: number;
   identity?: ClientIdentity | null;
-  approval_identity_changed?: boolean;
   name: string;
   path: string;
   client_type?: string | null;
@@ -244,6 +243,7 @@ type ExportStatus = {
   approval_versions: ExportVersion[];
   latest_version: number | null;
   latest_filename: string | null;
+  approval_company?: string | null;
   approval_ready: boolean;
   approval_in_progress: boolean;
   approval_progress_phase: string | null;
@@ -494,6 +494,8 @@ const ClientListRow = memo(function ClientListRow({
       || right.filename.localeCompare(left.filename);
   }), [exports.approval_versions]);
   const latestApprovalVersion = sortedApprovalVersions[0];
+  const approvalMismatch = !exports.approval_in_progress && !!exports.approval_company
+    && !!client.identity && exports.approval_company !== approvalCompanyLabel(client.identity);
   const creatingApprovalVersion = exports.approval_in_progress
     && exports.approval_progress_version !== null
     && !sortedApprovalVersions.some((approval) => approval.version === exports.approval_progress_version);
@@ -686,7 +688,7 @@ const ClientListRow = memo(function ClientListRow({
             items.push({ icon: VideoIcon, label: creatingStudio ? "Creating session\u2026" : "Create session", action: () => void handleQuickCreateSession(client), disabled: creatingStudio || clientIsCached || busy });
           }
         }
-        if (client.approval_identity_changed && !published) {
+        if (approvalMismatch && !published) {
           items.push({
             icon: RotateCw, label: "Regenerate approval with current companies",
             disabled: busy || exports.approval_in_progress,
@@ -867,8 +869,8 @@ const ClientListRow = memo(function ClientListRow({
       </div>
   </div>
   <ClientDetails open={expanded && !client.exportStatusLoading}>{() => (
-      <ClientWorkspace onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
-        {client.approval_identity_changed&&!published&&<div style={{display:"flex",alignItems:"center",gap:12,padding:"8px 12px"}}><span>Company names changed.</span><button className="ghost" disabled={exports.approval_in_progress} onClick={()=>{void invoke("request_approval_identity_refresh",{clientPath:client.path}).then(()=>showToast("Approval refresh requested","success")).catch(e=>showToast(String(e),"error"));}}>Regenerate approval</button></div>}
+      <ClientWorkspace onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
+        {approvalMismatch&&!published&&<div className="approval-company-notice"><span title={exports.approval_company??undefined}>Latest approval shows <strong>{exports.approval_company}</strong></span><button className="ghost" onClick={()=>{void invoke("request_approval_identity_refresh",{clientPath:client.path}).then(()=>showToast("Approval refresh requested","success")).catch(e=>showToast(String(e),"error"));}}><RotateCw size={13}/>Regenerate approval</button></div>}
       {sortedApprovalVersions.length === 0 ? (
         pendingApprovalEntry
           ? <VersionHistory label={`${label.name} approval versions`}>{pendingApprovalEntry}</VersionHistory>
@@ -1061,7 +1063,17 @@ export default function App() {
   const backgroundActivities = useBackgroundActivities();
   const [screen] = useState<"home" | "sort">("sort");
   const [ingestOpen, setIngestOpen] = useState(false);
-  const [ingestOperationBusy, setIngestOperationBusy] = useState(false);
+  const [ingestJobs,setIngestJobs]=useState(()=>new Map<string,NotificationActivity>());
+  const ingestOperationBusy=ingestJobs.size>0;
+  const trackIngest=useCallback((root:string,activity:NotificationActivity|null)=>{
+    setIngestJobs(current=>{
+      if(!activity&&!current.has(root))return current;
+      const next=new Map(current);
+      if(activity)next.set(root,activity);
+      else next.delete(root);
+      return next;
+    });
+  },[]);
   const [ingestProgress,setIngestProgress]=useState<IngestProgress|null>(null);
   const [ingestCopySession,setIngestCopySession]=useState<CopySession|null>(null);
   const [localIngestActive,setLocalIngestActive]=useState(false);
@@ -2066,7 +2078,9 @@ export default function App() {
   });
   const ingestOverallPercent=overallCopiedPercent(ingestProgress,ingestCopySession?.sources||[]);
   const importing = sharedIngestActive&&activeIngestPhases.includes(ingestProgress?.phase || '');
-  if (importing || ingestOperationBusy) activeNotifications.push({id:'import',kind:'import',title:ingestProgress?.phase==='inventorying'?'Finding media':ingestProgress?.phase==='filing'?'Organising media':'Importing media',context:ingestProgress?.project_root ? fileContext(ingestProgress.project_root) : '',detail:ingestProgress?.source ? fileContext(ingestProgress.source) : 'Preparing media\u2026',percent:importing?(ingestProgress?.total?activityPercent(ingestProgress?.completed,ingestProgress?.total):currentFilePercent(ingestProgress)):null});
+  const currentIngest=ingestJobs.get(projectRoot);
+  activeNotifications.push(...ingestJobs.values());
+  if (importing && !currentIngest) activeNotifications.push({id:'import',kind:'import',title:ingestProgress?.phase==='inventorying'?'Finding media':ingestProgress?.phase==='filing'?'Organising media':'Importing media',context:ingestProgress?.project_root ? fileContext(ingestProgress.project_root) : '',detail:ingestProgress?.source ? fileContext(ingestProgress.source) : 'Preparing media\u2026',percent:importing?(ingestProgress?.total?activityPercent(ingestProgress?.completed,ingestProgress?.total):currentFilePercent(ingestProgress)):null});
   if (busy && !sortingClientPath) activeNotifications.push({id:'undo',kind:'other',title:'Undoing transfer',context:'',detail:'Restoring the previous file operation',percent:null});
   if (creatingClient) activeNotifications.push({id:'create-client',kind:'other',title:'Creating client',context:newClientName,detail:'Preparing client folders',percent:null});
 
@@ -3581,7 +3595,13 @@ export default function App() {
       {error && <div className="banner error">{error}</div>}
       {toast && <div className={`toast ${toast.tone}`}>{toast.message}</div>}
 
-      {ingestOpen ? <IngestWorkspace computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={projectRoot} projectTitle={formatProjectName(projectRoot.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={setIngestOperationBusy} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} /> : <div className="app-content">
+      {/* Keep each pending queue mounted until its last save or copy settles. */}
+      {Array.from(new Set([...ingestJobs.keys(),...(ingestOpen?[projectRoot]:[])])).map(root=>
+        <IngestWorkspace key={root} visible={ingestOpen&&root===projectRoot}
+          onBackgroundError={error=>showToast(fileContext(root)+' - '+error,'error',8000)}
+          onOrganised={()=>{if(projectRootRef.current===root)void refreshClients(root,false,true).catch(console.error);}}
+          computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
+      {!ingestOpen && <div className="app-content">
         <section className="panel">
           <div className="panel-project-root">
             <div className="project-switcher">
@@ -3668,7 +3688,9 @@ export default function App() {
                 </>
               )}
             </div>
-            {importing&&ingestProgress?.project_root===projectRoot&&<button type="button" className="ingest-progress-entry" onClick={()=>setIngestOpen(true)}><LoaderCircle size={14} className="spin"/> {ingestActivityLabel(ingestProgress)} <span className="ingest-overall">· Overall {ingestOverallPercent===null?'\u2014':`${ingestOverallPercent}%`}</span></button>}
+            {currentIngest&&(!importing||currentIngest.title!=="Importing media")?<button type="button" className="ingest-progress-entry" onClick={()=>setIngestOpen(true)} title={currentIngest.detail}>
+              <LoaderCircle size={14} className="spin"/> <span className="ingest-job-label">{currentIngest.title} {currentIngest.detail}</span> {currentIngest.percent!==null&&Math.floor(currentIngest.percent)+'%'}
+            </button>:importing&&ingestProgress?.project_root===projectRoot&&<button type="button" className="ingest-progress-entry" onClick={()=>setIngestOpen(true)}><LoaderCircle size={14} className="spin"/> {ingestActivityLabel(ingestProgress)} <span className="ingest-overall">· Overall {ingestOverallPercent===null?'\u2014':`${ingestOverallPercent}%`}</span></button>}
             <button type="button" className="media-import-entry" aria-label="Import media" title="Import media" disabled={!projectRoot} onClick={()=>setIngestOpen(true)}><FolderInput size={17}/></button>
           </div>
           {advancedMode && (

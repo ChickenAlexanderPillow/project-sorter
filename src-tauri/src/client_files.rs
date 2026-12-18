@@ -242,6 +242,8 @@ const EDIT_NOTES_FILE: &str = ".pepper-edit-notes.json";
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct ClientEditNoteTask {
     #[serde(default)]
+    owner: String,
+    #[serde(default)]
     issue: String,
     id: String,
     text: String,
@@ -339,7 +341,7 @@ fn client_edit_notes(client_path: &Path) -> Result<Vec<ClientEditNoteTask>, Stri
             let legacy = data.get("text").and_then(|v| v.as_str()).unwrap_or("");
             Ok(legacy.lines().enumerate().filter_map(|(index, line)| {
                 let text = line.trim_start().strip_prefix("- ").or_else(|| line.trim_start().strip_prefix("* ")).unwrap_or(line).trim();
-                (!text.is_empty()).then(|| ClientEditNoteTask { issue: String::new(), id: format!("legacy-{index}-{}", { use sha2::{Digest, Sha256}; format!("{:x}", Sha256::digest(text.as_bytes())) }), text: text.to_string(), completed: false, references: Vec::new() })
+                (!text.is_empty()).then(|| ClientEditNoteTask { owner: String::new(), issue: String::new(), id: format!("legacy-{index}-{}", { use sha2::{Digest, Sha256}; format!("{:x}", Sha256::digest(text.as_bytes())) }), text: text.to_string(), completed: false, references: Vec::new() })
             }).collect())
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -379,9 +381,24 @@ fn save_client_edit_notes(client_path: &Path, tasks: &[ClientEditNoteTask]) -> R
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct NoteView {
+    #[serde(flatten)]
+    task: ClientEditNoteTask,
+    read_only: bool,
+}
+
+fn note_views(tasks: Vec<ClientEditNoteTask>) -> Vec<NoteView> {
+    let machine = crate::computer_names::machine();
+    tasks.into_iter().map(|task| NoteView {
+        read_only: !task.owner.is_empty() && !task.owner.eq_ignore_ascii_case(&machine),
+        task,
+    }).collect()
+}
+
 #[tauri::command]
-pub async fn client_edit_notes_load(client_path: String) -> Result<Vec<ClientEditNoteTask>, String> {
-    tauri::async_runtime::spawn_blocking(move || client_edit_notes(Path::new(&client_path)))
+pub async fn client_edit_notes_load(client_path: String) -> Result<Vec<NoteView>, String> {
+    tauri::async_runtime::spawn_blocking(move || client_edit_notes(Path::new(&client_path)).map(note_views))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -471,6 +488,28 @@ fn merge_edit_notes(base: &[ClientEditNoteTask], local: &[ClientEditNoteTask], r
     result
 }
 
+// Only the locked disk snapshot can establish ownership. Never trust a
+// caller's owner field or let an obsolete snapshot erase another PC's work.
+fn merge_owned_notes(machine: &str, base: &[ClientEditNoteTask], tasks: &[ClientEditNoteTask], remote: &[ClientEditNoteTask]) -> Vec<ClientEditNoteTask> {
+    let protected = |id: &str| remote.iter().any(|t| t.id == id && !t.owner.is_empty() && !t.owner.eq_ignore_ascii_case(machine));
+    let editable_base: Vec<_> = base.iter().filter(|t| !protected(&t.id)).cloned().collect();
+    let local: Vec<_> = tasks.iter().filter(|t| !protected(&t.id)).cloned().map(|mut t| {
+        let original = editable_base.iter().find(|b| b.id == t.id);
+        t.owner = remote.iter().find(|r| r.id == t.id).map(|r| r.owner.clone()).unwrap_or_default();
+        if t.owner.is_empty() && original != Some(&t) {
+            t.owner = machine.to_owned();
+        }
+        t
+    }).collect();
+    let mut merged = merge_edit_notes(&editable_base, &local, remote);
+    // Keep protected rows in their original slots even after drag sorting.
+    merged.retain(|t| !protected(&t.id));
+    for (index, task) in remote.iter().enumerate().filter(|(_, t)| protected(&t.id)) {
+        merged.insert(index.min(merged.len()), task.clone());
+    }
+    merged
+}
+
 fn sync_edit_notes(client: &Path, tasks: &[ClientEditNoteTask], base: Option<&[ClientEditNoteTask]>) -> Result<Vec<ClientEditNoteTask>, String> {
     if !client.is_absolute() || !client.is_dir() { return Err("This client's folder is unavailable.".into()); }
     let lock_path = client.canonicalize().map_err(|e| e.to_string())?.join(".pepper-edit-notes.lock");
@@ -488,14 +527,17 @@ fn sync_edit_notes(client: &Path, tasks: &[ClientEditNoteTask], base: Option<&[C
     }
     mark_edit_notes_hidden(&lock_path).map_err(|e| format!("Could not hide notes lock: {e}"))?;
     let remote = client_edit_notes(client)?;
-    let merged = match base { Some(base) => merge_edit_notes(base, tasks, &remote), None => tasks.to_vec() };
+    let machine = crate::computer_names::machine();
+    if machine.is_empty() || machine == "unknown" { return Err("Cannot identify this computer.".into()); }
+    let merged = merge_owned_notes(&machine, base.unwrap_or(&[]), tasks, &remote);
+    if merged == remote { return Ok(remote); }
     save_client_edit_notes(client, &merged)?;
     Ok(merged)
 }
 
 #[tauri::command]
-pub async fn client_edit_notes_save(client_path: String, tasks: Vec<ClientEditNoteTask>, base_tasks: Option<Vec<ClientEditNoteTask>>) -> Result<Vec<ClientEditNoteTask>, String> {
-    tauri::async_runtime::spawn_blocking(move || sync_edit_notes(Path::new(&client_path), &tasks, base_tasks.as_deref()))
+pub async fn client_edit_notes_save(client_path: String, tasks: Vec<ClientEditNoteTask>, base_tasks: Option<Vec<ClientEditNoteTask>>) -> Result<Vec<NoteView>, String> {
+    tauri::async_runtime::spawn_blocking(move || sync_edit_notes(Path::new(&client_path), &tasks, base_tasks.as_deref()).map(note_views))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -591,7 +633,7 @@ mod tests {
     }
 
     fn note(id: &str, text: &str) -> ClientEditNoteTask {
-        ClientEditNoteTask { issue: String::new(), id: id.into(), text: text.into(), completed: false, references: vec![] }
+        ClientEditNoteTask { owner: String::new(), issue: String::new(), id: id.into(), text: text.into(), completed: false, references: vec![] }
     }
 
     #[test]
@@ -627,6 +669,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Read-only check of a configured shared client folder"]
+    fn shared_notes_readback() {
+        let path = std::env::var("PEPPER_NOTES_CLIENT").unwrap();
+        let views = tauri::async_runtime::block_on(client_edit_notes_load(path)).unwrap();
+        let json = serde_json::to_value(&views).unwrap();
+        let tasks = json.as_array().unwrap();
+        let markers = tasks.iter().flat_map(|t| t["references"].as_array().unwrap())
+            .filter(|r| r["timecode"].as_str().is_some_and(|v| !v.is_empty())).count();
+        println!("Loaded {} tasks and {} markers", tasks.len(), markers);
+    }
+
+    #[test]
+    fn notes_protect_other_computers_and_merge_new_rows() {
+        let first = merge_owned_notes("A", &[], &[note("a","Original")], &[]);
+        assert_eq!(first[0].owner,"A");
+        let mut forged = note("a","Changed");
+        forged.owner = "B".into();
+        forged.completed = true;
+        let both = merge_owned_notes("B", &first, &[forged, note("b","New")], &first);
+        assert_eq!(both[0],first[0]);
+        assert_eq!(both[1].owner,"B");
+        assert_eq!(merge_owned_notes("B",&both,&[],&both),first);
+        assert_eq!(merge_owned_notes("A",&first,&[note("a","Updated")],&both)[0].text,"Updated");
+    }
+
+    #[test]
     fn notes_storage_handles_legacy_ids_and_clear_then_readd() {
         let temp = tempfile::tempdir().unwrap();
         let client = temp.path();
@@ -635,7 +703,8 @@ mod tests {
         assert_eq!(base, client_edit_notes(client).unwrap());
         assert!(sync_edit_notes(client, &[], Some(&base)).unwrap().is_empty());
         assert!(!client.join(EDIT_NOTES_FILE).exists());
-        let tasks = vec![note("one", "Restored")];
+        let mut tasks = vec![note("one", "Restored")];
+        tasks[0].owner = crate::computer_names::machine();
         assert_eq!(sync_edit_notes(client, &tasks, Some(&[])).unwrap(), tasks);
         assert_eq!(client_edit_notes(client).unwrap(), tasks);
     }

@@ -9,6 +9,7 @@ export function useClientScrollPosition(tableScrollRef: RefObject<HTMLDivElement
     const previousName = expandedClientForScrollRef.current;
     expandedClientForScrollRef.current = expandedName;
     if (!container || !content) return;
+    const headerHeight = content.querySelector<HTMLElement>('.table-head')?.offsetHeight ?? 0;
     if (!expandedName) {
       if (!previousName) return;
       const row = Array.from(container.querySelectorAll<HTMLElement>(".client-row"))
@@ -19,7 +20,7 @@ export function useClientScrollPosition(tableScrollRef: RefObject<HTMLDivElement
       }
       // Keep the expansion's scroll room while returning to a position the
       // collapsed list can support. Releasing it earlier clamps scrollTop.
-      const rowOffset = row.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop;
+      const rowOffset = row.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - headerHeight;
       const lastSection = content.querySelector<HTMLElement>(":scope > .client-section:last-child");
       const contentStyle = getComputedStyle(content);
       const naturalHeight = lastSection
@@ -45,7 +46,7 @@ export function useClientScrollPosition(tableScrollRef: RefObject<HTMLDivElement
     reserveScrollSpace();
     const observer = new ResizeObserver(reserveScrollSpace);
     observer.observe(container);
-    const rowOffset = row.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop;
+    const rowOffset = row.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - headerHeight;
     const cancelScroll = animateClientScroll(container, container.scrollTop + rowOffset);
     return () => {
       cancelScroll();

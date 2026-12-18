@@ -1,6 +1,12 @@
-# Pepper render pool and shared thumbnail generator
+# Pepper approval render pool through Publish
 
-**Implementation brief · 15 December 2026 · Parallel development**
+**Current brief, 17 December 2026.** Prepare a disabled, approval-only update in normal Pepper. This supersedes earlier installation instructions. Keep the 0.7.5 test app separate. The Phase 1 Docker diagnostic remains open independently. Reboots and post-sign-in checks are deferred. No thumbnails, ingestion, watcher changes or cutover.
+
+1. Keep the ordinary installer identity, app data and updater public key. Ship only on explicit push approval after publisher provisioning, public distribution review and package checks. Verify the published version, direct URLs and signatures before updating one idle PC at a time.
+2. Confirm settings, separate stable worker IDs, packaged hashes and existing approval automation on each PC. No automatic workers or shared queue access. Use the prior verified installer if needed.
+3. Phase 8 requires separate approval. Exercise the isolated two-PC queue, real Adobe signals, failover, NAS interruption, throughput, manual review and clean Publish. Build and test a production workspace adapter and queue UI in isolation. Require a further signed release and explicit cutover decision before any live writer change. Preserve the old watcher and rollback path.
+
+Earlier briefs and phase instructions below are historical wherever they conflict with this scope.
 
 Start with the [phase tracker](RENDER_POOL_PROGRESS.md). Work on one phase per conversation. The tracker records what has actually been built, tested and released.
 
@@ -30,9 +36,9 @@ Build this first in Phase 2 and reuse it in Phases 3–6. From the isolated deve
 
 ## Outcome
 
-Two matching Windows editing PCs share approval renders and thumbnail projects over the existing office NAS. With either PC off and the NAS online, the remaining PC can render approvals, ingest new eligible videos, transcribe through the OpenAI API, edit projects and publish thumbnails. Closing Pepper leaves background work running. With both PCs off, work waits until one returns.
+Two Windows editing PCs share approval work over the existing NAS. Either can process exports while the other is closed. Pepper opens at sign-in and owns its local approval processes. The current release ends when Pepper publishes the clean source to `04_FINAL`. Existing thumbnail automation continues independently.
 
-No new hardware, NAS application installation, permanent coordinator PC or public endpoint is assumed. Both PCs have installation and NAS read/write access. NAS administrator access is unknown. Verify actual permissions under the background process account.
+No new hardware, NAS application installation, permanent coordinator PC or public endpoint is assumed. Both PCs have installation and NAS read/write access. NAS administrator access is unknown. Verify actual permissions under each signed-in Windows account.
 
 ### Decisions agreed with the editors
 
@@ -41,15 +47,15 @@ No new hardware, NAS application installation, permanent coordinator PC or publi
 | Approval scheduling | One active approval per PC. Prefer the less busy eligible PC. Alternate when equally busy. Different videos can run in parallel. Each video stays on one PC for the whole attempt. |
 | Adobe exports | Finish an approval already running. Hold new approvals on that PC while Premiere or Media Encoder exports. An open editing application alone does not mean an export is running. |
 | Pepper | A compact indicator opens the shared queue and both machines' status. Editors can pause their own PC and retry failed jobs. Priority and reassignment belong in Advanced. |
-| Generator | Each PC runs its own local UI and API. Share saved projects and assets on the NAS. The first editor holds editing control. The other can view and request handover. |
-| Automation | Either PC can pick up new work. Only one owner may submit a given transcription or generation step. Keep OpenAI transcription. Exclude OpenCut. |
+| Generator (deferred) | Each PC runs its own local UI and API. Share saved projects and assets on the NAS. The first editor holds editing control. The other can view and request handover. |
+| Thumbnail automation (deferred) | Either PC can pick up new work. Only one owner may submit a given transcription or generation step. Keep OpenAI transcription. Exclude OpenCut. |
 | Existing workflows | Preserve approval naming, version history, explicit identity refresh, clean exports and Pepper's Send for review flow. Keep automatic Frame.io uploads disabled. |
 
 The mechanisms, timeouts and layout below are proposed defaults. Validate them in the pilot. Taskmaster, unrelated n8n workflows and remote access are outside this release.
 
 ## System boundaries
 
-Each PC runs a local background worker, its own renderer, and the thumbnail web app and API. Keep interactive notifications in the signed-in Windows session. Pepper reads shared status and sends local worker commands. The NAS stores coordination records, immutable project revisions and shared assets. Existing client media stays in its current folders.
+Pepper owns the approval worker and renderer. The NAS holds coordination records, approval history and media. The generator and n8n are separate downstream systems. Their entries below are historical reference only for this phase.
 
 | Working directory under C:\Coding | Starting points |
 | --- | --- |
@@ -58,7 +64,7 @@ Each PC runs a local background worker, its own renderer, and the thumbnail web 
 | thumbnail_decoupled | `services/project.py`, `services/identity.py`, `api.py`, `frontend/src/App.tsx`, `api.ts`, `idb.ts`, `identity.ts`, `render.ts` and `lowerThird.ts`. Inspect actual deployed mounts as well as source. |
 | n8n-1 | Read `AGENTS.md`. Inspect `docker-compose.yml`, `automation/n8n-thumbnail-ingest.mjs`, its cutoff files and `automation/test-thumbnail-identity.mjs`. Use pnpm for package operations. |
 
-Current services resolve the same NAS through different paths, including `/production` and `/mnt/production`. Read the actual mounts and verify both resolve a common test sentinel. Use only PC A's isolated test mounts in Phases 2–6. In Phase 7 verify the corresponding dependency or an isolated equivalent on physical B. Keep machine-specific paths, credentials and API base URLs out of shared records.
+Current services resolve the same NAS through different paths, including `/production` and `/mnt/production`. Read the actual mounts and verify both resolve a common test sentinel. Use only PC A's isolated test mounts in Phases 2–6. For native approvals verify direct Windows NAS access. Keep the old Docker diagnostic separate from the installer. Keep machine-specific paths, credentials and API base URLs out of shared records.
 
 ## Proposed shared contract
 
@@ -127,9 +133,9 @@ Use attempt-specific staging and a recoverable publication journal for video, JS
 
 **Sol.** Add a compact indicator and expandable shared queue. Show friendly names, job/client, progress, waiting reason and last update. Keep normal client progress intact. Standard users can pause/resume their own worker and retry failed work. Enforce Advanced priority and queued reassignment in the command handler. Do not silently interrupt an active render. Show unavailable and stale states distinctly.
 
-**Development gate on A.** Inspect two isolated running Pepper instances or profiles on A, each paired with its own worker. Verify command acknowledgements, duplicate clicks, offline handling, existing Send for review, compact layout and operation with Pepper closed. Revert by hiding the new panel and disabling commands.
+**Development gate on A.** Inspect two isolated running Pepper instances or profiles on A, each paired with its own worker. Verify command acknowledgements, duplicate clicks, offline handling, existing Send for review, compact layout and operation while minimised. Revert by hiding the new panel and disabling commands.
 
-### 5. Shared thumbnail projects and editing handover
+### 5. Deferred workstream - shared thumbnail projects and editing handover
 
 **Lead model.** Introduce a storage adapter in the Python service. Save immutable revisions with parent revision, project ID, schema, editor/session, ordered guests, companies, portrait settings, layer ranks, visibility, positioning, source revisions, descriptions, templates, transcript segments, sponsorship, completion, FINAL links and all other existing metadata. Store headshots and retained audio by content hash. Resolve local URLs at read time. Preserve legacy single-guest projects and multi-company updates.
 
@@ -139,7 +145,7 @@ First editor receives an edit lease. Others open read-only and can request hando
 
 **Development gate on A.** Run two isolated generator UIs and APIs with separate local stores. Edit in Dev A, open in Simulated B, request handover, save in Simulated B, reject Dev A's stale save, then restart Simulated B with the Dev A processes stopped. Verify project search, media playback, exports and rebuild from an empty local index. Before rolling back, preserve or replay all post-migration changes and verify parity. Never revert blindly to an older database.
 
-### 6. Automatic ingestion and OpenAI processing
+### 6. Deferred workstream - Automatic ingestion and OpenAI processing
 
 **Sol, with lead review of paid requests.** Run two isolated development scanners on A using test triggers. Keep live ingestion schedules unchanged. Replace single-host assumptions in `tryAcquireRunLock`, fingerprint compaction, cleanup and API resolution. Keep verified cutoff configuration, stable file checks and the EXHIBITOR, HUDDLE and PRODUCT allowlist for thumbnail ingestion and transcription only. Preserve `processed_fingerprints.txt` and project mapping. Coordinate with approval renames and moves.
 
@@ -147,31 +153,51 @@ Checkpoint discovery, extraction, project creation, transcription, description a
 
 **Development gate on A.** Use a counting mock API. Two scanners yield one project and one request per successful step. Test crashes before and after submission, failed responses, duplicate notifications, edited projects and ineligible inputs. Recovery never silently repeats an uncertain charge. Rehearse rollback to one simulated scheduler only after reconciling outstanding attempts.
 
-### 7. Installation and upgrades
+### 7. Pepper approvals through Publish
 
-**Simplified setup, 16 December 2026.** The user requested one-launcher setup for B, which currently has only Pepper. Package the native Windows worker and generator with private Python/dependencies, Node, FFmpeg and self-contained .NET. No separate runtime installation, administrator access, PATH change or Docker installation is required for the native test runtime. Check NAS access, actual NVENC, fonts and existing Pepper/WebView2. Keep the original Docker mount diagnostic and Phase 1 final review as separate outstanding evidence gates; omitting Docker from normal setup does not close them or authorise production cutover. Start the isolated app and provide a dedicated Start menu shortcut. Updates must drain only their own development instance, retain identity and shared revisions, and preserve pause/drain choices.
+**Astra owns this phase. Start on PC A.** The 17 December 2026 decision replaces the combined installer target. Deliver one Pepper install and one Pepper update covering approval discovery, scheduling, rendering and review through the existing Publish action. Preserve the previous package for comparison. Do not send B the current Simple launcher, which still starts the test generator.
 
-**First physical PC B work.** Prepare the installer and preflight on A first. Then guide the editor through B's isolated setup. Verify Docker with a local Linux engine, Compose, the test image, NAS volume access and both mount aliases. Use the [deferred pair 07 instructions](RENDER_POOL_PROGRESS.md#phase-7-deferred-docker-check) to finish the outstanding Phase 1 checks without rerunning the Windows suite. Require both receipts and the final audit before closing Phase 1. Keep real credentials out of shared files. Do not change live services.
+#### Scope and handoff
 
-**Sol.** Package repeatable setup on both PCs. Check GPU encoder, FFmpeg, NAS identity and permissions, mounts, disk space, local API health, notification helpers, startup and matching versions. Bind local services to loopback unless a separately reviewed requirement calls for LAN access. Restrict browser origins. Keep credentials out of shared files and logs. Verify whether the chosen runtime starts before sign-in or only after user login. Closing Pepper must not stop it.
+| Stage | Required behaviour |
+| --- | --- |
+| Collect, organise and edit | Preserve the existing Pepper workflow, client identity, notes, clips and export folders. Premiere and Media Encoder remain the editors' export tools. |
+| Export detection | Pepper discovers eligible MP4s in `03_EXPORTS` on launch and while open. Preserve age, cutoff, stability, Adobe intermediate, media validity, FINAL exclusion and explicit refresh rules. Approvals remain available to every client type. |
+| Render and recover | Reuse Phases 2-4 for two-PC ownership, one active approval per PC, Adobe/load gating, progress, pause, retry, priority and recovery. Preserve names, version increments, client branding, watermark, timecode, 1080p, audio, NVENC and CPU fallback. Verify outputs before promotion. |
+| Review | Keep clean source bytes in PENDING, earlier versions and sidecars in their existing history, compatible progress markers and `_state/approval-watcher.json` records. Preserve manual Frame.io Send for review, links, version stacks and retries. Use mocks in development. Never upload automatically. |
+| Publish | Only the editor's existing Publish action promotes the selected clean source to `04_FINAL`. Preserve exact naming, collision/archive rules, clips, progress, close warnings and unpublish. Make no changes to downstream file discovery or timing. Stop Pepper's approval responsibility at this filesystem handoff. |
 
-**Physical gate.** Verify both machines under the intended accounts, including independent startup after separate planned reboots when safe for production. Upgrade one development package, reject incompatible writes and rehearse reverting the package while preserving shared data. Confirm GPU and NAS permissions on both PCs before Phase 8.
+**Leave thumbnails alone.** Preserve the live n8n schedule, final-audio ingestion, thumbnail API and web app, browser helper, Docker volumes, credentials, Google Sheets, OpenAI, databases and retained media. Do not start a second scanner or invoke a webhook from Publish. Do not change the thumbnail repositories, migrate data, remove n8n or shut down Docker. Keep Phases 5 and 6 for a separate future request. Taskmaster and unrelated automation remain out of scope.
 
-### 8. Two-PC acceptance and release
+#### Implementation order
 
-**Lead model.** Run the full workflow on isolated fixtures with A only, B only and both online. Repeat with one PC exporting, both exporting, a paused worker, interrupted NAS access and a worker returning with stale state. Compare single and concurrent approval duration, NAS throughput, editing responsiveness, memory and GPU load. Verify valid media, project counts, handovers and request counts.
+1. **Reconcile source.** Work in `C:\Coding\pepper-render-pool-dev`. Check worktree status and compare with current `project-sorter` main before integrating. Preserve newer identity, ingest, computer-name, notes and Publish changes. Keep unrelated edits and previous evidence intact. Read Phase 3, Phase 4 and Phase 7 evidence and inspect the current portable bootstrap before changing it.
+2. **Own the renderer in Pepper.** Verify the copied `tools/render-pool/renderer.mjs` against the reviewed SHA-256 `bd32e05bec0a59ef90b9159a3e24c0f50cfd432263f1724e525546e22a69609d`. Track the reviewed bytes and preserve line endings. Change the simulator and package builder to consume Pepper's copy. Inspect `approval.mjs`, `ApprovalFiles.cs`, `ApprovalWorker.cs`, `RenderChildren.cs` and the legacy watcher for parity. A clean build must not read sibling repositories. Keep legacy rollback comparisons separate. The two copied ingestion cutoff files belong to deferred thumbnail work and must stay out of the approval package.
+3. **Make Pepper the owner.** Start one private worker for the selected profile from Pepper. Package the worker, renderer, scripts, verified Node, FFmpeg, FFprobe and required runtime files and notices as application resources. Use absolute bundled paths. Reuse Pepper's FFprobe where compatible. Private child processes are acceptable. No independent Windows service, scheduled watcher, external supervisor, Docker, n8n, generator API, Python installation, global PATH changes or developer checkout may be required for approvals. Keep setup, preflight, startup and health checks independent of generator availability. Preserve the combined rehearsal tools separately.
+4. **Tie lifetime to the desktop.** Use one per-user Start shortcut and launch Pepper after sign-in. Handle NAS readiness with bounded retries and visible status. Prevent duplicate launches. Minimise keeps work running. Closing while busy offers to finish the current approval and exit, or cancel close. Stop new claims during drain and exit all owned children afterwards. Recover safely on crash or restart without changing an intentional pause. With both copies closed, leave new work for the next launch. Test updates and rollback without creating a second Startup entry.
+5. **Use Pepper's signed updater.** Prepare the Tauri resource configuration and `.github/workflows/publish.yml` changes in the development worktree. Pin build inputs, verify hashes and inventory, and build from a clean Pepper-only checkout. The existing release trigger is a push to `main` or manual dispatch. Include the worker and renderer in the same versioned signed Windows installer as Pepper. No separate NAS update step or thumbnail repository checkout. Preserve machine identity, settings, queue history and shared data across upgrades. Refuse incompatible writers. Exercise an isolated candidate and rollback without production signing keys, publishing a release, pushing to main or changing the live feed. Record any CI-only checks still pending.
+6. **Plan the eventual switch only.** Rehearse on fixtures how to drain the legacy approval watcher, reconcile pending candidates, status database, watcher JSON, staged outputs and sidecars, then activate Pepper discovery. Prove rollback to a single legacy discovery path with no duplicate renders. Never have the old watcher and Pepper claim the same live exports. Preserve old files, container, database and shared NAS volume. Any live transition requires separate explicit approval.
 
-**Physical gate.** Repeat the deferred Phase 2–6 checks across real machines. Verify load balancing, Adobe export detection on each PC, simultaneous GPU renders, interrupted publication, stale-worker fencing, cross-client visibility, controls in both running Pepper instances, edit handover, independent generator restart and duplicate prevention with two scanners and the counting API. Record timings and failures for each machine. Test either PC absent under safe conditions without disrupting office networking. Failures block release. A simulator pass cannot substitute for this evidence.
+#### Evidence required
 
-Record evidence and review the diff before production cutover. Stop for explicit user approval before executing any live step. Back up both local stores and shared records, drain old jobs, stop overlapping legacy schedules, enable one worker then the second, and monitor a controlled pilot. If duplication, corruption, unexplained paid requests or unacceptable editing slowdown occurs, stop new claims, preserve evidence and use the phase rollback procedures.
+- **A first.** Run frontend, Rust, worker and approval regression tests. Install the actual candidate under an isolated Windows profile with developer paths hidden and no access to Docker, n8n, thumbnail API or sibling source trees. Keep live containers running. Verify packaged executable paths, GPU render and forced CPU fallback, output decode, hashes, progress, identity refresh, version history and exactly one clean Publish on synthetic media outside live scan roots. Verify no premature FINAL, external calls, generator launch or lingering workers. Inspect the running Pepper UI.
+- **Lifecycle and failures.** Test idle close, active close and cancel, minimise, duplicate launches, deliberate crash, offline NAS, restart, startup shortcut, two simulated workers racing one export, interruption at publication and source moves, update during a render, incompatible versions and rollback. Distinguish simulated evidence from actual hardware and CI results.
+- **Then B.** Only after the A candidate passes, provide one verified isolated Pepper installer for a PC with Pepper, NAS access and the GPU driver. Record the exact build hash, both machine receipts, matching versions, independent sign-in after safe separate reboots, GPU and share permissions, physical update and rollback. No Docker install for approval tests. Keep pair 07 immutable and the [separate historical Docker check](RENDER_POOL_PROGRESS.md#phase-7-deferred-docker-check) open for explicit review. Do not infer Phase 1 sign-off from a native pass.
+- Update both tracker copies and the isolated runbook with evidence, blockers and the next handoff. Stop before Phase 8. No production release or cutover.
+
+### 8. Two-PC approval acceptance and release
+
+After Phase 7 and Phase 1 review, on explicit request run the approval workflow through Publish using isolated fixtures on A alone, B alone and both together. Verify real Adobe signals, load balancing, simultaneous GPU renders, offline and stale workers, interrupted NAS publication, cross-PC visibility, both Pepper interfaces, clean source hashes, exact output versions and rollback. Record throughput, editing responsiveness and machine-specific results. Do not run thumbnail acceptance as part of this phase.
+
+Review the diff, update evidence and obtain explicit user approval before any live change. The only retirement candidate here is the legacy approval watcher after its replacement is verified. Keep the existing post-Publish stack operating independently.
 
 ## Regression commands
 
-Run from the named repository, with local test stores and mock external services. Inspect tests before running against a changed checkout. Existing tests are a baseline, not proof of cross-PC safety.
+For Phase 7 run Pepper checks in the development worktree. Other repositories below are historical reference only. Run from the named repository, with local test stores and mock external services. Inspect tests before running against a changed checkout. Existing tests are a baseline, not proof of cross-PC safety.
 
 | Repository | Commands |
 | --- | --- |
-| project-sorter | `npm run build` and `cargo test --manifest-path src-tauri/Cargo.toml --lib` |
+| pepper-render-pool-dev | `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml --lib --features render-pool-dev`, `node --check tools/render-pool/renderer.mjs` and the isolated worker and approval suites |
 | approval-flow | `node --check approval-watcher.mjs`, `node --check approval-review-renderer.mjs`, `python test-identity-flow.py` |
 | thumbnail_decoupled | `python -m unittest discover -s tests`, then in `frontend` run `node --test tests/*.test.mjs` and `npm run build` |
 | n8n-1 | `node --check automation/n8n-thumbnail-ingest.mjs` and `node automation/test-thumbnail-identity.mjs` |

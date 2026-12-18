@@ -1,8 +1,9 @@
 import { HelpLink } from "./Help";
 import {computerDisplayName,type ComputerNameMap} from "./computerNames";
 import type { RecordingMetadata } from './recordingGroups';
-import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import type { NotificationActivity } from "./notificationActivity";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, ArrowRight, Check, CheckCheck, CircleAlert,  Folder, FolderInput, LoaderCircle, Plus, ShieldCheck, X } from "lucide-react";
 import type { CreateIngestClient } from "./NewIngestClient";
 import type { WorkspaceClientType } from "./workspaceTypes";
@@ -32,7 +33,7 @@ const blank:Manifest = { schema_version:1, files:[], reviewed_groups:[] };
 const basename = (path:string) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 const fileClients = (file:IngestFile) => file.clients?.length ? file.clients : file.client ? [file.client] : [];
 const fileRole = (row:ReviewDestination) => ({"Raw audio":"Raw Audio","Clean audio":"Clean Audio","Music":"Music","Proxy video":"Proxy Video","Full-resolution video":"Full-Res Video",Stills:"Stills",Graphics:"Graphics",Stock:"Stock",Miscellaneous:"Misc"} as Record<string,string>)[row.role] || "Media";
-export function IngestWorkspace({computerNames,currentMachine,projectRoot, projectTitle, clients, onBack, onCreateClient, clientTypes, defaultClientType, onActivityChange}:{computerNames:ComputerNameMap;currentMachine:string;projectRoot:string; projectTitle:string; clients:Client[]; onBack:()=>void; onCreateClient:CreateIngestClient; clientTypes:WorkspaceClientType[]; defaultClientType:string; onActivityChange?:(active:boolean)=>void}) {
+export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,computerNames,currentMachine,projectRoot, projectTitle, clients, onBack, onCreateClient, clientTypes, defaultClientType, onActivityChange}:{computerNames:ComputerNameMap;currentMachine:string;projectRoot:string; projectTitle:string; clients:Client[]; onBack:()=>void; onCreateClient:CreateIngestClient; clientTypes:WorkspaceClientType[]; defaultClientType:string; visible?:boolean;onOrganised?:()=>void;onBackgroundError?:(error:string)=>void;onActivityChange?:(root:string,activity:NotificationActivity|null)=>void}) {
   const storageKey = `pepper.ingest.view:${projectRoot}`;
   const readView = () => { try { return JSON.parse(localStorage.getItem(storageKey) || "{}"); } catch { return {}; } };
   const initialView = useRef(readView()).current;
@@ -44,6 +45,13 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
   const [staged, setStaged] = useState<StagedSource[]>((initialView.staged || []).map((item:StagedSource)=>({...item,name:item.name||basename(item.path),kind:item.kind||mediaKind(item.path)||"unknown",size:item.size||0,role:item.role||defaultRole(item.path)})));
   const [resolvingSources,setResolvingSources] = useState(false);
   const [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [error, setError] = useState("");
+  const [editProgress,setEditProgress]=useState<{version:number;phase:string;name?:string;completed:number;total:number}|null>(null);
+  const [editResult,setEditResult]=useState<string|null>(null);
+  useEffect(()=>{
+    if(!editResult)return;
+    const timer=window.setTimeout(()=>setEditResult(null),3000);
+    return ()=>window.clearTimeout(timer);
+  },[editResult]);
   const [saveState, setSaveState] = useState<"saved"|"saving">("saved");
   const [lease, setLease] = useState<Lease>({locked:false, owner:null, stale:false});
   const operation=useRef(false);
@@ -51,7 +59,7 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
   const operationStarted=useRef(0);
   const collectPlan=useRef<SourceMedia[]>([]);
   const collectProgress=useRef(emptyCollectProgress());
-  const [operationType,setOperationType]=useState<'collect'|'file'|null>(null);
+  const [filing,setFiling]=useState<{phase:string;name:string;completed:number;total:number;percent:number|null}|null>(null);
   const [progress, setProgress] = useState<Progress|null>(null);
   const [copySession,setCopySession]=useState<CopySession|null>(null);
   const [stopping,setStopping]=useState(false);
@@ -61,12 +69,17 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
   const planRevision=useRef("");
   const stagedRef=useRef(staged);stagedRef.current=staged;
   const planSaving=useRef(false);
-  const copyActive=(busy&&operationType==='collect')||copySessionActive(lease,progress);
-  const editingBusy=organising||(busy&&operationType==='file');
+  const copyActive=busy||copySessionActive(lease,progress);
+  const editingBusy=organising;
   const writerLocked=lease.locked&&!lease.collecting;
   const [review, setReview] = useState<ReviewDestination[]|null>(null), [reviewedConflicts, setReviewedConflicts] = useState(false);
   const [confirmationOpen,setConfirmationOpen]=useState(false);
-  useEffect(() => { onActivityChange?.(busy || (lease.own&&lease.collecting) || saveState === "saving" || resolvingSources || planWriting); return () => onActivityChange?.(false); }, [busy,lease.own,lease.collecting,planWriting,saveState, resolvingSources, onActivityChange]);
+  const active=busy||organising||Boolean(lease.own&&lease.collecting)||saveState==="saving"||resolvingSources||planWriting;
+  const backgroundError=useRef("");
+  useEffect(()=>{
+    if(!visible&&error&&backgroundError.current!==error)onBackgroundError?.(error);
+    backgroundError.current=error;
+  },[visible,error,onBackgroundError]);
 
   const [validClientPaths,setValidClientPaths]=useState<string[]>([]);
   const [clientsChecked,setClientsChecked]=useState(false);
@@ -84,7 +97,6 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
         const [leaseResult,progressResult,manifestResult,planResult,sessionResult]=await Promise.allSettled([invoke<Lease>('ingest_lease_status',{projectRoot}),invoke<Progress|null>('ingest_progress',{projectRoot}),invoke<Manifest>('ingest_load',{projectRoot}),invoke<SourcePlan>('ingest_source_plan',{projectRoot}),invoke<CopySession|null>('ingest_copy_session',{projectRoot})]);
         if(!active||epoch!==operationEpoch.current)return;
         if(sessionResult.status==='fulfilled')setCopySession(sessionResult.value);
-        if(progressResult.status==='fulfilled')setProgress(progressResult.value);
         if(manifestResult.status==='fulfilled'&&saveVersion.current===pollSaveVersion&&saveStatus.current==='saved'&&!filingActive.current&&JSON.stringify(manifestResult.value)!==JSON.stringify(manifestRef.current))updateManifest(manifestResult.value);
         if(leaseResult.status!=='fulfilled')return;
         const nextLease=leaseResult.value,nextProgress=progressResult.status==='fulfilled'?progressResult.value:null;
@@ -96,7 +108,7 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
           setPlanReady(true);
         }
         if(ownOperation&&(!nextProgress||!Number.isFinite(Date.parse(nextProgress.updated_at))||Date.parse(nextProgress.updated_at)<operationStarted.current))return;
-        if(ownOperation&&operationType==='collect'&&nextProgress){
+        if(ownOperation&&nextProgress){
           const aggregate=advanceCollectProgress(collectProgress.current,collectPlan.current,nextProgress);
           collectProgress.current=aggregate;
           setProgress({...nextProgress,completed_sources:aggregate.completed});
@@ -106,7 +118,7 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
     let polling=false;const refresh=async()=>{if(polling)return;polling=true;try{await poll();}finally{polling=false;}};
     void refresh();const timer=window.setInterval(()=>void refresh(),750);
     return()=>{active=false;window.clearInterval(timer);};
-  },[projectRoot,busy,operationType]);
+  },[projectRoot,busy]);
 
   const saveStatus=useRef(saveState);saveStatus.current=saveState;
   const filingActive=useRef(editingBusy);filingActive.current=editingBusy;
@@ -119,11 +131,12 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
   const relativePath = (path:string) => { const prefix = projectRoot.replace(/[\\/]+$/, ""); return path.toLowerCase().startsWith(prefix.toLowerCase() + "\\") || path.toLowerCase().startsWith(prefix.toLowerCase() + "/") ? path.slice(prefix.length + 1).replace(/\\/g, "/") : path; };
   const clientSignature=JSON.stringify(clients.filter(client=>client.status!=="Not a client"&&(client.client_type||parseClientLabel(client.name).type)).map(client=>client.path));
   useEffect(()=>{
-    let active=true;setValidClientPaths([]);setClientsChecked(false);
+    if(!visible)return;
+    let active=true;setClientsChecked(false);
     const paths=JSON.parse(clientSignature) as string[];
     void invoke<string[]>('media_valid_client_paths',{paths}).then(valid=>{if(active){setValidClientPaths(valid);setClientsChecked(true);}}).catch(error=>{if(active)setError(`Could not check client media folders: ${String(error)}`);});
     return()=>{active=false;};
-  },[clientSignature,projectRoot]);
+  },[clientSignature,projectRoot,visible]);
   const clientOptions=clients.filter(client=>validClientPaths.includes(client.path)&&(client.client_type||parseClientLabel(client.name).type)).map(client=>({...client,path:relativePath(client.path)}));
   const reviewKey=JSON.stringify([manifest.files.map(file=>[file.id,file.status,file.role,file.name,file.sha256,file.client,file.clients,file.client_paths,file.destinations]),clientOptions.map(client=>client.path)]);
   useEffect(() => {
@@ -139,12 +152,12 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
   const issues = review?.filter(r => r.issue) || [];
   const conflicts = review?.filter(r => r.collision) || [];
   const filingCount = new Set((review || []).map(r => r.file_id)).size;
-  const canLeave = saveState === "saved" && !editingBusy;
+  const editsSettled = saveState === "saved" && !editingBusy;
   const collect = async (sources:SourceMedia[],batch:SourceMedia[]) => {
     if(operation.current || copyActive || !planReady || !batch.length)return;
     collectPlan.current=batch;
     collectProgress.current={...emptyCollectProgress(),total:batch.length};
-    operationStarted.current=Date.now();setOperationType('collect');
+    operationStarted.current=Date.now();
     operation.current=true; operationEpoch.current++; setBusy(true);setFiledNotice(false);
     setProgress(null);setCopySession(null);setError("");
     planSaving.current=true;setPlanWriting(true);
@@ -161,7 +174,7 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
     finally {
       planSaving.current=false;setPlanWriting(false);
       operationEpoch.current++;operation.current=false;setLease({locked:false,owner:null,stale:false});
-      setBusy(false);setOperationType(null);
+      setBusy(false);
     }
   };
   const addSources=(files:SourceMedia[])=>{
@@ -175,9 +188,10 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
     if(client)setFocus({client,ids:[]});
   };
   useEffect(()=>{
+    if(!visible)return;
     const drop=async(e:Event)=>{
       const paths=(e as CustomEvent<string[]>).detail;
-      if(move||remove.length||!Array.isArray(paths)||readOnly||copyActive||confirmationOpen||sourceBrowser||!canLeave)return;
+      if(move||remove.length||!Array.isArray(paths)||readOnly||copyActive||confirmationOpen||sourceBrowser||!editsSettled)return;
       setResolvingSources(true);
       try{
         const files=await invoke<Omit<SourceMedia,'role'>[]>('media_resolve_files',{paths});
@@ -190,24 +204,23 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
   });
   const fileMedia = async () => {
     if(editingBusy || writerLocked || saveState!=="saved" || !review)return;
-    if(copyActive){
-      setError("");setSaveState("saving");setOrganising(true);
-      try{await queue.current;await invoke<Manifest>('ingest_file_review',{projectRoot,review,eligibleClientPaths:clientOptions.map(client=>client.path)});await load();setFiledNotice(true);setConfirmationOpen(false);}
-      catch(e){setError(String(e));}finally{setSaveState("saved");setOrganising(false);}
-      return;
-    }
-    operationStarted.current=Date.now();setOperationType('file');
-    operation.current=true; operationEpoch.current++;
-    setBusy(true); setProgress(null); setLease({locked:false,owner:null,stale:false}); setFiledNotice(false); setError("");
+    const total=review.length;
+    const onProgress=new Channel<[string,string,number,number]>();
+    onProgress.onmessage=([phase,name,completed,fraction])=>{
+      // A destination counts as complete only after the verified copy is recorded.
+      const percent=Math.floor(100*(completed+Math.min(.99,Math.max(0,fraction)))/Math.max(1,total));
+      setFiling(current=>current&&{phase,name,completed,total,percent});
+    };
+    setFiling({phase:'Preparing',name:'',completed:0,total,percent:null});
+    setOrganising(true);setFiledNotice(false);setError("");
     try {
       await queue.current;
-      const next=await invoke<Manifest>("ingest_file_review", {projectRoot,review,eligibleClientPaths:clientOptions.map(client=>client.path)});
-      updateManifest(next); setFiledNotice(true); setReview(null); setConfirmationOpen(false);
-    } catch (e) {
-      setError(String(e)); await load().catch(() => undefined);
+      const next=await invoke<Manifest>("ingest_file_review", {projectRoot,review,eligibleClientPaths:clientOptions.map(client=>client.path),onProgress});
+      updateManifest(next);onOrganised?.();setFiledNotice(true);setReview(null);setConfirmationOpen(false);
+    } catch(e) {
+      setError(String(e));await load().catch(()=>undefined);
     } finally {
-      operationEpoch.current++; operation.current=false;
-      setLease({locked:false,owner:null,stale:false}); setBusy(false);setOperationType(null);
+      operationEpoch.current++;setOrganising(false);setFiling(null);
     }
   };
   const deleteCollected = async (paths:string[]) => {
@@ -244,17 +257,29 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
   const summary=!files.length?'Your original media stays untouched':awaiting?awaiting+' awaiting a client':ready?'Ready to organise':pending.length?'Import paused':'All media organised';
   const edit=(ids:string[],role:string|null,paths:string[]|null,share=false)=>{
     if(readOnly)return;
-    const targets=files.filter(file=>ids.includes(file.id)).map(file=>({id:file.manifestId,path:file.source,size:file.size,modified:file.source_modified}));
+    const selectedIds=new Set(ids);
+    const targets=files.filter(file=>selectedIds.has(file.id)).map(file=>({id:file.manifestId,path:file.source,size:file.size,modified:file.source_modified}));
     if(!targets.length)return;
     const assignment=paths?{paths,names:paths.map(path=>clientOptions.find(c=>c.path===path)?.name||path)}:null;
     const version=++saveVersion.current;
+    setEditResult(null);
     setSaveState("saving");saveStatus.current="saving";setError("");setFiledNotice(false);
     queue.current=queue.current.then(async()=>{
       try{
-        const [next,plan]=await invoke<[Manifest,SourcePlan]>("ingest_edit_media",{projectRoot,targets,role,assignment,share});
+        const total=targets.length;
+        const name=assignment?.names[0];
+        const phase=!assignment?'Updating type':!name?'Unassigning':share?'Sharing with':'Assigning to';
+        const onProgress=new Channel<number>();
+        setEditProgress({version,phase,name,completed:0,total});
+        onProgress.onmessage=completed=>setEditProgress(current=>current?.version===version?{...current,completed}:current);
+        const [next,plan]=await invoke<[Manifest,SourcePlan]>("ingest_edit_media",{projectRoot,targets,role,assignment,share,onProgress});
+        if(assignment&&version===saveVersion.current){
+          const action=!name?'unassigned':(share?'shared with ':'assigned to ')+name;
+          setEditResult(total+(total===1?' file ':' files ')+action);
+        }
         updateManifest(next);acceptPlan(plan);
       }catch(e){setError("Changes could not be saved. "+String(e));}
-      finally{if(version===saveVersion.current){saveStatus.current="saved";setSaveState("saved");}}
+      finally{setEditProgress(null);if(version===saveVersion.current){saveVersion.current++;saveStatus.current="saved";setSaveState("saved");}}
     });
   };
   const reclassify=async()=>{
@@ -265,18 +290,34 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
       updateManifest(next);
     }catch(e){setError(String(e));}finally{operationEpoch.current++;setMove(null);setOrganising(false);}
   };
-  const overall=operationType==='collect'?collectProgress.current:null;
+  const overall=busy?collectProgress.current:null;
   const currentCopied=progress?.completed_sources.some(path=>path.replace(/\\/g,'/').toLowerCase()===progress.source.replace(/\\/g,'/').toLowerCase());
   const currentFraction=progress?.phase==='collecting'&&!currentCopied&&progress.file_size>0?Math.min(.9,progress.bytes_copied/progress.file_size*.9):0;
   const batchCopiedPercent=overallCopiedPercent(progress,copySession?.sources||[]);
   const progressValue=batchCopiedPercent!==null?batchCopiedPercent:!lease.collecting&&!operation.current?currentFilePercent(progress):progress&&progress.total>0?Math.min(100,Math.floor((progress.completed+currentFraction)/progress.total*100)):overall?.total?overall.percent:null;
-  const progressPhase=progress?.phase==='complete'?'Finishing':operationType==='file'?'Organising':progress?.phase==='verifying'?'Checking':progress?.phase==='metadata'?'Reading metadata':progress?.phase==='collecting'?'Copying':'Preparing';
+  const progressPhase=progress?.phase==='complete'?'Finishing':progress?.phase==='verifying'?'Checking':progress?.phase==='metadata'?'Reading metadata':progress?.phase==='collecting'?'Copying':'Preparing';
   const progressComputer=copyActive?computerDisplayName(computerNames,copySession?.machine||sourceMachine||currentMachine):undefined;
   const progressBar=<IngestProgressBar computerName={progressComputer} label={lease.collecting||operation.current?"Overall ingest progress":"Current file copy progress"} phase={progressPhase} name={progress?.source?basename(progress.source):undefined} percent={progressValue} completed={progress?.completed??overall?.count??0} total={progress?.total??overall?.total??0}/>;
+  const savingEdit=editProgress&&editProgress.completed===editProgress.total;
+  const editPercent=editProgress&&!savingEdit?Math.floor(100*editProgress.completed/editProgress.total):null;
+  const title=editProgress?(savingEdit?'Saving':editProgress.phase):editingBusy?'Organising media':resolvingSources?'Finding media':'Importing media';
+  const detail=filing?filing.name:editProgress?editProgress.name||'':progress?.source?basename(progress.source):'';
+  const percent=filing?filing.percent:editProgress?editPercent:copyActive?progressValue:null;
+  useLayoutEffect(()=>{
+    onActivityChange?.(projectRoot,active?{
+      id:'import:'+projectRoot,kind:'import',title,context:projectTitle,detail,percent
+    }:null);
+  },[onActivityChange,projectRoot,projectTitle,active,title,detail,percent]);
+  if(!visible)return null;
   return <main className="ig-workspace">
-    <header className="ig-heading"><button className="ig-text-button" disabled={!canLeave||planWriting||resolvingSources} onClick={onBack}><ArrowLeft size={15}/> Production</button><span className="ig-heading-divider"/><span className="ig-project">{projectTitle}<small title="Import media"><FolderInput size={15} aria-label="Import media"/></small></span><span className={`ig-save ${saveState}`} role="status">{saveState === "saving" ? <><LoaderCircle size={12} className="ig-spin"/> Saving</> : <><Check size={12}/> Saved</>}</span></header>
+    <header className="ig-heading"><button className="ig-text-button" onClick={onBack}><ArrowLeft size={15}/> Production</button><span className="ig-heading-divider"/><span className="ig-project">{projectTitle}<small title="Import media"><FolderInput size={15} aria-label="Import media"/></small></span>
+      {editProgress?<IngestProgressBar label="Media edit progress" {...editProgress}
+        phase={title}
+        percent={editPercent}/>
+         :<span className={"ig-save "+saveState} role="status">{saveState === "saving" ? <><LoaderCircle size={12} className="ig-spin"/> Saving</> : error?<span className="ig-save failed">Check import</span>:<><Check size={12}/><span title={editResult||undefined}>{editResult||'Saved'}</span></>}</span>}
+    </header>
     <div className="ig-body"><div className="ig-step-heading"><h1>Import media</h1><HelpLink topic="import" />
-      <button className="ig-button" disabled={readOnly||copyActive||!canLeave} onClick={()=>setSourceBrowser(true)}><Plus size={15}/> Add media</button></div>
+      <button className="ig-button" disabled={readOnly||copyActive||!editsSettled} onClick={()=>setSourceBrowser(true)}><Plus size={15}/> Add media</button></div>
     <IngestEject computerNames={computerNames} projectRoot={projectRoot} files={manifest.files} active={copyActive} sources={displaySources} progress={progress} sessionLocal={copySession?.local??!lease.locked} onError={setError}/>
     {error && !confirmationOpen && <div className="ig-alert" role="alert"><CircleAlert size={16}/><span>{error}</span><button className="ig-icon-button" aria-label="Dismiss error" onClick={() => setError("")}><X size={14}/></button></div>}
 
@@ -288,7 +329,7 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
       focus={focus} onAssign={(ids,paths,share)=>edit(ids,null,paths,share)}
       onType={(ids,role)=>edit(ids,role,null)}
       onMove={(id,role)=>{const file=verified.find(f=>f.id===id);if(file)setMove({file:{...file,id:file.manifestId},role});}}
-      onRemove={copyActive||!canLeave?undefined:setRemove}
+      onRemove={copyActive||!editsSettled?undefined:setRemove}
       onCreateClient={onCreateClient} clientTypes={clientTypes} defaultClientType={defaultClientType}/>
     </>}
     </div>
@@ -297,13 +338,13 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
       <header className="ig-confirm-heading"><div><h2 id="change-title">{move?'Change organised media type?':'Remove from import?'}</h2>
       <p>{move?move.file.name+' will move from '+move.file.role+' to '+move.role+' in all assigned client folders. Premiere links may break and need relinking.':'Remove '+remove.length+' selected '+(remove.length===1?'item and its project inbox copy.':'items and their project inbox copies.')+' Original files stay untouched.'}</p></div></header>
       <footer className="ig-confirm-actions"><button className="ig-button" disabled={editingBusy} onClick={()=>{setMove(null);setRemove([]);}}>Cancel</button>
-      <button className="ig-button ig-primary" disabled={readOnly||!canLeave} onClick={()=>move?void reclassify():void deleteCollected(remove).catch(e=>setError(String(e))).finally(()=>setRemove([]))}>{move?'Move media':'Remove'}</button></footer>
+      <button className="ig-button ig-primary" disabled={readOnly||!editsSettled} onClick={()=>move?void reclassify():void deleteCollected(remove).catch(e=>setError(String(e))).finally(()=>setRemove([]))}>{move?'Move media':'Remove'}</button></footer>
     </section></div>}
     {confirmationOpen&&<div className="ig-confirm-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget&&!editingBusy)setConfirmationOpen(false);}}><section className="ig-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="ig-confirm-title"><header className="ig-confirm-heading"><div><span>FINAL CHECK</span><h2 id="ig-confirm-title">Are these assignments correct?</h2><p>Review where the selected media will go before Pepper copies it into client folders.</p></div><HelpLink topic="organise" /><button className="ig-icon-button" aria-label="Close confirmation" disabled={editingBusy} onClick={()=>setConfirmationOpen(false)}><X size={17}/></button></header>
       {error&&<div className="ig-alert ig-confirm-error" role="alert"><CircleAlert size={15}/><span>{error}</span><button className="ig-icon-button" aria-label="Dismiss error" onClick={()=>setError("")}><X size={13}/></button></div>}
       {review===null?<div className="ig-confirm-loading"><LoaderCircle className="ig-spin" size={17}/>{clientsChecked?"Checking your selections…":"Checking client folders…"}</div>:<div className="ig-confirm-content">
         {filingCount>0&&<div className="ig-confirm-summary">{filingCount} {filingCount===1?'file':'files'} across {new Set(review.map(row=>row.client)).size} {new Set(review.map(row=>row.client)).size===1?'client':'clients'}</div>}
-        {[...new Set(review.map(row=>row.client))].map(client=>{const rows=review.filter(row=>row.client===client);const roles=[...new Set(rows.map(fileRole))];const matches=clientOptions.filter(option=>option.name===client);const target=matches.length===1?matches[0]:undefined;return <section className="ig-confirm-client" key={client}><header><Folder size={16}/><ClientLabel name={client} type={target?.client_type} sponsored={target?.sponsored}/><small>{rows.length} {rows.length===1?'file':'files'}</small></header><div>{roles.map(role=>{const typed=rows.filter(row=>fileRole(row)===role);const Icon=mediaRoleIcon(typed[0].name,typed[0].role);return <section className="ig-confirm-media-type" key={role}><header><button className="ig-media-role-chip ig-review-edit" title="Edit media type" onClick={()=>{
+        {[...new Set(review.map(row=>row.client))].map(client=>{const rows=review.filter(row=>row.client===client);const roles=[...new Set(rows.map(fileRole))];const matches=clientOptions.filter(option=>option.name===client);const target=matches.length===1?matches[0]:undefined;return <section className="ig-confirm-client" key={client}><header><Folder size={16}/><ClientLabel name={client} type={target?.client_type} sponsored={target?.sponsored}/><small>{rows.length} {rows.length===1?'file':'files'}</small></header><div>{roles.map(role=>{const typed=rows.filter(row=>fileRole(row)===role);const Icon=mediaRoleIcon(typed[0].name,typed[0].role);return <section className="ig-confirm-media-type" key={role}><header><button className="ig-media-role-chip ig-review-edit" title="Edit media type" disabled={editingBusy} onClick={()=>{
           setFocus({client,ids:verified.filter(f=>typed.some(r=>r.file_id===f.manifestId)).map(f=>f.id)});
           setConfirmationOpen(false);
         }}><Icon size={13} aria-hidden="true"/>{role}</button><small>{typed.length}</small></header><ul>{typed.map((row,index)=><li key={`${row.file_id}-${index}`} title={row.name}>{row.name}</li>)}</ul></section>;})}</div></section>;})}
@@ -313,9 +354,9 @@ export function IngestWorkspace({computerNames,currentMachine,projectRoot, proje
         {(issues.length>0||conflicts.length>0)&&<div className="ig-confirm-issues"><h3><CircleAlert size={15}/> Check these files</h3>{review.filter(row=>row.issue||row.collision).map((row,index)=><p key={`${row.file_id}-${index}`}><strong>{row.name}</strong><span>{row.issue||'A file with this name already exists. Pepper will choose an available name.'}</span></p>)}{conflicts.length>0&&<label><input type="checkbox" checked={reviewedConflicts} onChange={event=>setReviewedConflicts(event.target.checked)}/> Use available names for matching files</label>}</div>}
         {filingCount>0&&<p className="ig-confirm-safe"><ShieldCheck size={14}/> Original source media stays untouched.</p>}
       </div>}
-      <footer className="ig-confirm-actions">{editingBusy&&progressBar}<button className="ig-button ig-back" disabled={editingBusy} onClick={()=>setConfirmationOpen(false)}>Back to import</button><button className="ig-button ig-primary" disabled={editingBusy||saveState!=="saved"||!review||filingCount===0||issues.length>0||(conflicts.length>0&&!reviewedConflicts)} onClick={()=>void fileMedia()}>{editingBusy?<><LoaderCircle className="ig-spin" size={15}/> Organising…</>:<><FolderInput size={15}/> Confirm &amp; organise {filingCount} {filingCount===1?'file':'files'}</>}</button></footer>
+      <footer className="ig-confirm-actions">{filing&&<IngestProgressBar label="Organising progress" {...filing}/>}{editingBusy?<button className="ig-button ig-back" onClick={onBack}>Production</button>:<button className="ig-button ig-back" onClick={()=>setConfirmationOpen(false)}>Back to import</button>}<button className="ig-button ig-primary" disabled={editingBusy||saveState!=="saved"||!review||filingCount===0||issues.length>0||(conflicts.length>0&&!reviewedConflicts)} onClick={()=>void fileMedia()}>{editingBusy?<><LoaderCircle className="ig-spin" size={15}/> Organising…</>:<><FolderInput size={15}/> Confirm &amp; organise {filingCount} {filingCount===1?'file':'files'}</>}</button></footer>
     </section></div>}
-    <footer className="ig-footer"><span className={`ig-footer-summary ${busy||copyActive?'working':''}`}>{busy||copyActive?progressBar:summary}</span><div>{copyActive&&(lease.collecting||operation.current)&&<button className="ig-button" disabled={stopping} onClick={()=>void invoke('ingest_stop',{projectRoot}).then(()=>setStopping(true)).catch(e=>setError(String(e)))}>{stopping?'Stopping after current file...':'Stop after current file'}</button>}{pending.length>0&&!copyActive&&<button className="ig-button" disabled={readOnly||!canLeave} onClick={()=>void collect(staged,pending)}>Resume import</button>}
-      {files.some(file=>file.status!=="Filed")?<><HelpLink topic="organise" /><button className="ig-button ig-primary" disabled={readOnly||!canLeave||!clientsChecked||!ready} onClick={()=>{setReview(null);setError("");setConfirmationOpen(true);}}><Check size={15}/> Review and organise</button></>:<button className="ig-button ig-primary" disabled={!canLeave||copyActive} onClick={onBack}>Return to production<ArrowRight size={14}/></button>}</div></footer>
+    <footer className="ig-footer"><span className={`ig-footer-summary ${busy||copyActive?'working':''}`}>{busy||copyActive?progressBar:summary}</span><div>{copyActive&&(lease.collecting||operation.current)&&<button className="ig-button" disabled={stopping} onClick={()=>void invoke('ingest_stop',{projectRoot}).then(()=>setStopping(true)).catch(e=>setError(String(e)))}>{stopping?'Stopping after current file...':'Stop after current file'}</button>}{pending.length>0&&!copyActive&&<button className="ig-button" disabled={readOnly||!editsSettled} onClick={()=>void collect(staged,pending)}>Resume import</button>}
+      {files.some(file=>file.status!=="Filed")?<><HelpLink topic="organise" /><button className="ig-button ig-primary" disabled={readOnly||!editsSettled||!clientsChecked||!ready} onClick={()=>{setReview(null);setError("");setConfirmationOpen(true);}}><Check size={15}/> Review and organise</button></>:<button className="ig-button ig-primary" disabled={!editsSettled||copyActive} onClick={onBack}>Return to production<ArrowRight size={14}/></button>}</div></footer>
   </main>;
 }

@@ -248,7 +248,7 @@ export function NoteTimelineTrack({duration,time,markers,focusRequest,onSeek,onS
                 onBlur={()=>setFocusedKey(null)}
                 style={{top:lanes.rows[marker.key]*rowHeight+2,left:`${startPercent}%`,width:isRange?`${span}%`:undefined}} onPointerDown={event=>{
                 ignoreClick.current=false;
-                if(!isRange||event.button!==0)return;
+                if(!marker.onEdit||!isRange||event.button!==0)return;
                 slide.current={id:event.pointerId,origin:event.clientX,start:marker.seconds,end:marker.endSeconds!,moved:false};
                 event.currentTarget.setPointerCapture(event.pointerId);
               }} onPointerMove={event=>{
@@ -269,7 +269,7 @@ export function NoteTimelineTrack({duration,time,markers,focusRequest,onSeek,onS
               onContextMenu={marker.onContextMenu} onClick={event=>{event.stopPropagation();if(ignoreClick.current){ignoreClick.current=false;return;}select(marker);}} onDoubleClick={event=>{event.stopPropagation();focusMarker(marker);}} onKeyDown={event=>{
                 event.stopPropagation();if(event.key==='Delete'||event.key==='Backspace'){event.preventDefault();marker.onEdit?.('');}
               }}>{!isRange?<IssueIcon type={marker.issue||marker.parent} size={15}/>:<span style={{left:iconX}}><IssueIcon type={marker.issue||marker.parent} size={15}/></span>}</button>
-              {handles&&<>{handle(marker,'in',first)}{handle(marker,'out',last!)}</>}
+              {handles&&marker.onEdit&&<>{handle(marker,'in',first)}{handle(marker,'out',last!)}</>}
             </div>;
           })}
         </div>

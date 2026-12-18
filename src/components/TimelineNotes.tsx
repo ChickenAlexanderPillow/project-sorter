@@ -10,7 +10,7 @@ import { formatNoteTime, parseNoteTime, validNoteRange } from './noteTiming';
 export type NoteTimelineMarker={
   onContextMenu?:(event:React.MouseEvent)=>void;
   contextRequest?:number; issue?:IssueType; parent?:IssueType; completed?:boolean; activeNote?:boolean;
-  replacement?:string;drawings?:NoteReference['drawings'];onPatch?:(patch:Partial<NoteReference>)=>void;
+  readOnly?:boolean;replacement?:string;drawings?:NoteReference['drawings'];onPatch?:(patch:Partial<NoteReference>)=>void;
   seconds:number;endSeconds?:number;selected?:boolean;timecode:string;endTimecode?:string;text?:string;key:string;onSelect:(seconds?:number)=>void;onEdit?:(value:string,end?:string)=>void};
 export type NoteTimelineProps={onScrub?:(time:number)=>void;expanded?:boolean;onToggleExpanded?:()=>void;markerFocusRequest?:number;timelineMarkers?:NoteTimelineMarker[];onAddTimestamp?:(seconds:number,endSeconds?:number,stroke?:Drawing,issue?:IssueType)=>string|void};
 
@@ -138,9 +138,13 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
   };
   const nudge=(direction:number,step=1)=>{if(media)scrubTo(Math.floor(media.currentTime)+direction*step);};
   const togglePlayback=()=>{if(!media)return;if(media.paused)void media.play().catch(()=>setError('Playback could not start.'));else media.pause();};
+  const locked = timelineMarkers.some(marker => marker.activeNote && marker.readOnly);
+  useEffect(() => {
+    if (locked) { setDrawing(false); setPendingIn(null); setTray(false); }
+  }, [locked]);
   const createMarker=(seconds:number,until?:number,issue?:IssueType)=>{
     closeTray();
-    if(!media)return;
+    if(!media||locked)return;
     setReview(null);setDrawing(false);
     media.pause();
     setPendingIn(null);
@@ -151,7 +155,7 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
     addTimestamp.current?.(at,until,undefined,issue);
   };
   const annotate=()=>{
-    if(!media)return;
+    if(!media||locked)return;
     if(drawing){setDrawing(false);return;}
     media.pause();
     setReview(null);
@@ -161,11 +165,11 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
   const atPlayhead=selected && media && media.currentTime>=selected.seconds &&
     media.currentTime<(selected.endSeconds??selected.seconds+1) ? selected : undefined;
   const markIn=()=>{
-    if(!media)return;
+    if(!media||locked)return;
     setDrawing(false);setReview(null);setPendingIn(Math.floor(media.currentTime));setError('');
   };
   const markOut=()=>{
-    if(!media)return;
+    if(!media||locked)return;
     if(pendingIn===null){
       if(!selected){setError('Press I to mark the start first.');return;}
       const out=Math.floor(media.currentTime);
@@ -218,7 +222,7 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
         }} time={clock.time} active={drawing} close={()=>setDrawing(false)}/>}
       <div className="note-playback-actions" hidden={drawing}>
         <div className="marker-add" onPointerEnter={event=>{
-          if(event.pointerType==='mouse'&&clock.duration){
+          if(!locked&&event.pointerType==='mouse'&&clock.duration){
             window.clearTimeout(trayTimer.current);
             trayTimer.current=window.setTimeout(()=>setTray(true),160);
           }
@@ -233,11 +237,11 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
             }
           }}>
           <button type="button" className="note-add-marker" aria-label="Add marker" aria-expanded={tray}
-            title="Add marker (M)" disabled={!clock.duration}
+            title="Add marker (M)" disabled={locked||!clock.duration}
             onClick={()=>{if(media)createMarker(media.currentTime);}}><BookmarkPlus size={16}/></button>
           {tray&&<div className="marker-tray"><MarkerTypes choose={issue=>{if(media)createMarker(media.currentTime,undefined,issue);}}/></div>}
         </div>
-        {media instanceof HTMLVideoElement&&<button type="button" title="Annotate this frame for the current note" aria-label="Annotate frame" disabled={!clock.duration} aria-pressed={drawing} onClick={annotate}><PenLine size={14}/></button>}
+        {media instanceof HTMLVideoElement&&<button type="button" title="Annotate this frame for the current note" aria-label="Annotate frame" disabled={locked||!clock.duration} aria-pressed={drawing} onClick={annotate}><PenLine size={14}/></button>}
 
         <button type="button" className="note-loop" disabled={!selected} aria-pressed={loop} title="Loop from the start of this timestamp" aria-label="Loop issue" onClick={()=>{
           setLoop(!loop);if(!loop&&selected)reviewIssue(selected);
@@ -246,7 +250,7 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
         <button type="button" aria-label={transport.muted?'Unmute preview':'Mute preview'} title={transport.muted?'Unmute':'Mute'} onClick={()=>{if(media)media.muted=!media.muted;}}>{transport.muted||transport.volume===0?<VolumeX size={14}/>:<Volume2 size={14}/>}</button>
         {onToggleExpanded&&<button type="button" title={expanded?'Restore preview':'Expand preview'} aria-label={expanded?'Restore preview':'Expand preview'} aria-pressed={expanded} onClick={onToggleExpanded}>{expanded?<Minimize2 size={15}/>:<Maximize2 size={15}/>}</button>}
         <details className="note-preview-menu"><summary aria-label="More playback controls" title="More playback controls"><Ellipsis size={15}/></summary><div className="note-preview-menu-content">
-          <button type="button" title="Shift + M" disabled={!clock.duration} onClick={e=>{
+          <button type="button" title="Shift + M" disabled={locked||!clock.duration} onClick={e=>{
             e.currentTarget.closest('details')?.removeAttribute('open');
             if(media){const now=Math.floor(media.currentTime);createMarker(Math.max(0,now-5),now||undefined);}
           }}><RotateCcw size={13}/>Last 5 seconds</button>

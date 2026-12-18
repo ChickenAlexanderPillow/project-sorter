@@ -41,7 +41,6 @@ struct ClientInfo {
     #[serde(default)]
     identity: Option<ClientIdentity>,
     #[serde(default)]
-    approval_identity_changed: bool,
     name: String,
     path: String,
     #[serde(default)]
@@ -92,6 +91,7 @@ struct ExportStatus {
     approval_versions: Vec<ExportVersion>,
     latest_version: Option<u32>,
     latest_filename: Option<String>,
+    approval_company: Option<String>,
     approval_ready: bool,
     approval_in_progress: bool,
     approval_progress_phase: Option<String>,
@@ -1164,6 +1164,7 @@ fn scan_export_status(client_path: &Path) -> ExportStatus {
     let latest_filename = latest.map(|export| export.filename.clone());
     ExportStatus {
         versions: display_versions,
+        approval_company: approval_versions.first().and_then(|v| approval_company(&exports_dir, v)),
         approval_versions,
         latest_version,
         latest_filename,
@@ -2052,7 +2053,6 @@ fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
     if name.starts_with("XX") {
         return ClientInfo {
             video_number,
-            approval_identity_changed: false,
             identity: identity.clone(),
             name: name.to_string(),
             path: path.to_string_lossy().to_string(),
@@ -2121,7 +2121,6 @@ fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
 
     ClientInfo {
         video_number,
-        approval_identity_changed: approval_identity_changed(path,identity.as_ref()),
         identity,
         name: name.to_string(),
         path: path.to_string_lossy().to_string(),
@@ -2891,14 +2890,12 @@ fn set_client_huddle_template_sync(client_path:String,huddle_template:String)->R
 }
 
 /// Sponsorship is shared with thumbnail ingestion through the client manifest.
-fn approval_identity_changed(root:&Path,identity:Option<&ClientIdentity>)->bool{
-    let Some(identity)=identity else{return false};
-    let label=identity.companies.iter().map(|c|c.name.trim()).collect::<Vec<_>>().join(" & ");
-    let Ok(versions)=scan_approval_versions(&root.join("03_EXPORTS")) else{return false};
-    let Some(version)=versions.first() else{return false};
-    let path=root.join("03_EXPORTS/APPROVAL/JSON").join(format!("{}.review.json",version.filename));
-    fs::read(path).ok().and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|v|v.get("client").and_then(|v|v.as_str()).map(|v|v!=label)).unwrap_or(false)
+fn approval_company(exports: &Path, version: &ExportVersion) -> Option<String> {
+    let directory = Path::new(&version.relative_path).parent()?;
+    if directory != Path::new("APPROVAL") { return None; }
+    let path = exports.join(directory).join("JSON").join(format!("{}.review.json", version.filename));
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    Some(manifest.get("client")?.as_str()?.trim().to_owned())
 }
 
 #[tauri::command]
@@ -4391,7 +4388,11 @@ mod tests {
         )
         .unwrap();
         fs::write(final_dir.join("Spotlight_V1.mp4"), b"old final").unwrap();
+        fs::create_dir_all(approval.join("JSON")).unwrap();
+        let manifest = approval.join("JSON/Spotlight_V2_APPROVAL_1080p_WM_TC.mp4.review.json");
+        fs::write(&manifest, br#"{"client":"Updated Company"}"#).unwrap();
         let status = scan_export_status(&client);
+        assert_eq!(status.approval_company.as_deref(), Some("Updated Company"));
         assert_eq!(status.latest_version, Some(2));
         assert!(status.approval_ready);
         assert_eq!(status.final_version, Some(1));

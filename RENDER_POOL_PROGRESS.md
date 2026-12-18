@@ -1,6 +1,6 @@
 # Render pool implementation tracker
 
-[Implementation plan](RENDER_POOL_PLAN.md) · Updated 16 December 2026
+[Implementation plan](RENDER_POOL_PLAN.md) · Updated 17 December 2026
 
 ## Permanent parallel-development rules
 
@@ -12,9 +12,11 @@ Every session and model must develop alongside production and keep existing func
 - Work on one phase only. Never close Phase 1 on local simulations or automatically start Phase 2.
 - **PC A only through Phase 6.** Use Dev A and Simulated B on this computer. Do not ask the editor to install, launch or check anything on physical B until Phase 7. Record simulations and physical evidence separately. These instructions supersede earlier session log entries.
 
-**Current state** - **Phase 7 in progress; installer and preflight built on A.** The isolated package contains the native worker, shared generator and Pepper with embedded web assets. A passed installation, runtime checks and upgrade/rollback rehearsal; physical B, reboots and final review remain open. Phase 1 still needs B's Docker receipt. [Phase 7 evidence](../pepper-render-pool-dev/tools/render-pool/phase7-evidence.json)
+**Previous scope** - **Phase 7 redirected to approvals only.** The [previous combined test package](../pepper-render-pool-dev/tools/render-pool/phase7-evidence.json) passed install, sign-in shortcut and desktop lifecycle tests on A. It still depends on a Python supervisor and includes the test generator. That evidence does not verify the new approval-only package.
 
-**Next task** - On B, run the preserved mount-only launcher, then `\\NASPLUS\Vault\.pepper-render-pool-phase2-v1\Install-Phase7-B.cmd`. Return any missing-prerequisite error. Verify B's receipt and matching versions, arrange separate safe reboot/startup checks, and finish the read-only Phase 1 audits. No Phase 8 or live switchover is authorised.
+**Original brief** - [Give Astra this prompt](#astra-implementation-prompt) to implement [Phase 7](RENDER_POOL_PLAN.md#7-pepper-approvals-through-publish) on A. Hold B installation until the replacement passes. The existing Simple launcher and earlier README installation instructions apply to the combined rehearsal only.
+
+**Current state** - Approval Test 0.7.5 passed physical A and B checks, including B NVENC, shared visibility and rollback to 0.7.4 then restoration. All five reviews survived. Both reboots and post-sign-in behaviour are deferred. The historical Phase 1 Docker check is independent. Normal Pepper is unchanged. Release preparation only, with a separate approval required for push and another for live cutover.
 
 ## Phase board
 
@@ -24,16 +26,16 @@ Every session and model must develop alongside production and keep existing func
 | 2. Worker and queue | Sol | Verified on PC A | Local and one-client NAS suites passed. Physical load, Adobe and failover checks remain in Phases 7–8 |
 | 3. Approval integration | Lead model | Verified on PC A | Local and one-client NAS suites passed with real rendering, crash recovery, source checks and rollback |
 | 4. Pepper controls | Sol | Verified on PC A | Two running profiles, standard commands, worker-side Advanced permissions, review confirmation, background completion and rollback |
-| 5. Shared thumbnail projects | Lead model | Verified on PC A | Both suites passed migration, handover, stale writes, cold recovery, playback, publication and restore |
-| 6. Ingestion and OpenAI | Sol + lead review | Verified on PC A | Local and one-client NAS counting mocks, request checkpoints, crash recovery, informed retry, edit protection and single-scanner rollback passed |
-| 7. Installation | Sol | In progress; A installer verified, physical B pending | B install/GPU/NAS receipt, matching packages, Phase 1 Docker review, independent reboots and physical upgrade/rollback |
-| 8. Acceptance and release | Lead model | After 7 and Phase 1 sign-off | Repeat deferred checks on both PCs, compare performance and review rollback. Require approval before live cutover |
+| 5. Shared thumbnail projects | Lead model | Verified on PC A, deferred | Both suites passed migration, handover, stale writes, cold recovery, playback, publication and restore |
+| 6. Ingestion and OpenAI | Sol + lead review | Verified on PC A, deferred | Local and one-client NAS counting mocks, request checkpoints, crash recovery, informed retry, edit protection and single-scanner rollback passed |
+| 7. Approval delivery | Release preparation | Physical test passed, reboots deferred | Publisher, hosted build and update verification |
+| 8. Acceptance | Separate authorisation | Pending | Two-PC acceptance, rollback and explicit cutover approval |
 
 For Phases 2–6 use **Verified on PC A** after the development gate passes. This allows the next phase to start on request. Log the exact simulated scenarios, measured results and outstanding physical checks. Keep **Verified on both PCs** and **Released** separate.
 
 ## Phase 7 deferred Docker check
 
-Preserve run `a2e0b988db464471adf684e04d8ae873` and build `c8f03985e93884491654b6afd3409f30bbc8182ff57a8926c636918815e849f0`. Do not rebuild the pinned probe or relaunch either Windows role. Plan B's installation and isolated volume provisioning as part of Phase 7. Installing Docker alone does not provide NAS access.
+Preserve run `a2e0b988db464471adf684e04d8ae873` and build `c8f03985e93884491654b6afd3409f30bbc8182ff57a8926c636918815e849f0`. Do not rebuild the pinned probe or relaunch either Windows role. This legacy diagnostic remains open for review. Do not install Docker on B for the native approval candidate. Installing Docker alone does not provide NAS access.
 
 Once B has a local Linux Docker engine with Compose, the local `alpine:latest` image and the existing Vault volume mapping expected by the pinned probe, run **Check-B-Docker-a2e0b9.cmd** on B from `\\NASPLUS\Vault\.pepper-render-pool-lab-v1`. This checks only the run subdirectory at `/production` and `/mnt/production`. If B needs an equivalent isolated development volume, adapt and verify the mount-only check separately without changing production configuration or copying credentials. Verify the same sentinel, return nonces and Windows-held handle denial.
 
@@ -48,18 +50,15 @@ python -B .\check_evidence.py pair a2e0b988db464471adf684e04d8ae873
 
 - Repeat scheduling and load tests with both real GPUs, including Adobe export detection, stale telemetry and independent worker loss.
 - Race synthetic approvals across PCs and check cross-client visibility, publication, recovery and source hashes. Compare actual parallel throughput and editing responsiveness.
-- Verify both Pepper interfaces, command routing, permissions and background operation. Test project handover, rejected stale edits, cache rebuilds and restart with either PC absent.
-- Run both isolated scanners against test media with counting mocks. Confirm duplicate suppression and uncertain-request handling. Attach real machine IDs, timings, failures and rollback evidence before any release decision.
+- Verify both Pepper interfaces, manual review with mocked Frame.io, exact clean Publish output and no duplicate handling across restart. Keep thumbnail acceptance deferred.
 
 ## Start a new conversation
 
-Choose the phase owner in the model picker. Paste the following into a chat rooted at `C:\Coding\pepper-render-pool-dev`. Replace N with the phase number.
+### Astra implementation prompt
 
-> Read RENDER_POOL_PROGRESS.md and RENDER_POOL_PLAN.md first. Follow both documents' mandatory parallel-development rules throughout. Implement phase N only. Check worktrees and applicable repository instructions first. Use isolated fixtures and mock external services. Do not activate production workers, migrate live data, make paid calls or deploy. Run the phase tests, record evidence and unresolved gates in RENDER_POOL_PROGRESS.md, and give me the changed files, results and next handoff. For Phases 2–6 use only PC A, run both simulated roles there and record physical follow-ups for Phases 7–8. Do not request PC B participation early.
+Open a new Astra chat in `C:\Coding\pepper-render-pool-dev` and paste this prompt.
 
-### Phase 2 prompt
-
-> Begin Pepper Render Pool Phase 2 only. Read RENDER_POOL_PLAN.md, RENDER_POOL_PROGRESS.md, tools/render-pool-probe/README.md and tools/render-pool-probe/pair-evidence.json first. Check worktrees and repository instructions. Preserve all uncommitted work and leave production untouched. Build the reusable two-worker simulator on PC A, with distinct development identities, processes, local stores, logs and ports, plus a shared isolated test root. Use the verified Windows ownership protocol, immutable records, a simulated renderer and controllable per-worker load, Adobe and failure signals. Implement and test the complete Phase 2 worker, queue and scheduling scope in the plan. Preserve pair 07. Physical PC B is deferred to Phase 7. Do not ask for B, install anything there, or close Phase 1. Record local evidence and deferred physical checks in the tracker, then stop before Phase 3.
+> Implement Phase 7 only, following the 17 December approval-only scope in RENDER_POOL_PLAN.md and RENDER_POOL_PROGRESS.md. Read both first, inspect worktrees and instructions, and preserve unrelated changes. Bundle approval detection, worker, renderer and dependencies in Pepper through the existing Publish action. Keep manual Frame.io review and exact clean 04_FINAL output. Use Pepper's Windows sign-in lifecycle and prepare its signed GitHub Actions update path. Leave thumbnails, n8n, live Docker services, schedules, media and credentials untouched. Start with isolated PC A fixtures and test the actual packaged app without external services. The previous combined Simple installer is superseded. Only hand off a verified approval-only candidate to B. Record evidence and outstanding physical checks in both trackers. Do not deploy, push, close Phase 1 or begin Phase 8.
 
 ### Independent review prompt
 
@@ -68,10 +67,10 @@ Choose the phase owner in the model picker. Paste the following into a chat root
 ## Decisions to carry forward
 
 - Both matching PCs can operate alone with the NAS online. No permanent primary or required NAS application.
-- The generator runs locally on both. A single active editor controls each shared project. The other requests handover.
-- Approvals favour lower load and alternate on ties. Finish a current approval when an Adobe export starts. Hold new work on that PC. Workers continue after Pepper closes.
+- Deferred thumbnail design only. The generator runs locally on both. A single active editor controls each shared project. The other requests handover.
+- Approvals favour lower load and alternate on ties. Finish a current approval when an Adobe export starts. Hold new work on that PC. Minimising keeps processing active. On close, finish active work and stop owned processes. Pepper opens at sign-in.
 - Both editors see the shared queue. Pause own worker and retry failures are standard. Priority and reassignment are Advanced.
-- Transcription uses OpenAI. OpenCut is excluded. Keep Frame.io in the existing manual review workflow.
+- Keep Frame.io in the existing manual review workflow. Leave live thumbnail transcription and generation alone.
 - Preserve current thumbnail behaviour, including guest-specific visibility, independent positioning, front-to-back sidebar order and matching lower-third credits.
 
 ## Evidence still needed
@@ -79,7 +78,7 @@ Choose the phase owner in the model picker. Paste the following into a chat root
 | Item | State |
 | --- | --- |
 | Common isolated NAS test directory and sentinel verified on A and B | Both Windows clients and A’s two Docker aliases verified. B’s Docker check awaits installation |
-| Background account and container permissions after reboot | Phase 7 on both PCs |
+| Pepper sign-in, GPU and Windows share permissions after reboot | Phase 7 on both PCs. Docker is separate |
 | Exclusive ownership and stale-writer protection on the real share | Verified on the two Windows clients in pair 07. Injected outage and actual child kills |
 | Adobe export detection during actual editing | Unverified |
 | Inventory and backup of database, portraits, retained audio and workflow state | Phase 5 synthetic database and asset rehearsal passed. Live inventory, backup and workflow reconciliation remain deferred |
@@ -301,3 +300,42 @@ Physical setup workspace: `93bae2b6ef87434fa541a3ac8d7b6dc3`. Final handoff pack
 Read-only pair 07 audit still verified 108 accepted claims and 105 terminal WAVs, with only B's Docker receipt missing. Its pinned build, original scripts and Windows evidence were not modified or rerun. A separate wrapper supports an existing isolated Vault volume name without changing production configuration. Phase 1 and Phase 7 remain open. Require physical B GPU/NAS/mount/runtime checks, matching versions, separate safe reboots, physical upgrade/rollback and notification review, then final Phase 1 review. No Phase 8, live migration, production schedules/services, credentials or client media changed.
 
 [Phase 7 evidence](../pepper-render-pool-dev/tools/render-pool/phase7-evidence.json) - [Installation and update runbook](../pepper-render-pool-dev/tools/render-pool/README.md#phase-7--isolated-installation-and-upgrades)
+
+### 17 December 2026 - Phase 7 - Portable installer verified on A
+
+NAS rehearsal 36e5dae7bb0b482a888ce20732b1632b passed in 254.391 seconds with only Windows System32 on PATH and invalid host Python and .NET roots. First setup and repeat setup verified private runtimes, NVENC, API health, installation identity, a new session and unchanged shared thumbnail project bytes. A previous failure to resolve Node and FFprobe was fixed by using their absolute package paths.
+
+Published release a7f56d6b173384145f0d9e2e37749d63cacb1dadcac03acba46a74ef09398191 for workspace 93bae2b6ef87434fa541a3ac8d7b6dc3. Updated only the isolated A instance and confirmed a healthy receipt. Use the Simple launcher above on B. The older framework-dependent launchers remain historical. No global runtimes, live integrations, production services or schedules changed. The B runtime, visual checks, physical upgrade and rollback, reboot checks and the separate pair 07 review remain open.
+
+### 17 December 2026 - Phase 7 - Pepper at Windows sign-in
+
+Updated the Simple launcher to 5d177658f98f1fa0a2f23a1245a580fd1b5e9581f2615c741e570f102d46aac5. Portable rehearsal 3580f09384464c49a3a57e75efef1961 passed in 269.074 seconds. Launched the rehearsal Startup shortcut, verified a visible test desktop and local API, rejected duplicate launch, paused the worker, closed the window, verified shutdown and reopened with pause preserved. A now has the matching test Pepper sign-in shortcut. Production Pepper and its GitHub release workflow are unchanged.
+
+This supersedes the earlier standalone startup decision. Verify physical B, active approval drain on desktop close, reboot and actual two-PC startup. The existing signed updater still excludes lab packages. Future production release requirements are in the render pool README.
+
+### 17 December 2026 - Approval-only handoff to Astra
+
+Planning change only. Phase 7 now covers the self-contained Pepper approval workflow through Publish. The renderer source was copied into the development worktree and matches the reviewed hash. Its integration and removal of sibling build dependencies remain pending. Preserve prior thumbnail work for later. The combined test build and Startup shortcut on A remain in place, so avoid duplicate workers and use fresh marked test profiles. Do not use the earlier B launcher for this scope. No deployment, service changes or new physical results.
+
+### 17 December 2026 - Phase 7 approval-only candidate 0.7.5
+
+**Verified on PC A. Physical PC B and Phase 1 remain open.** Use the isolated installer below only for Phase 7. The combined Simple launcher is historical. No production release, feed, schedule, service, client data or integration changes. No Phase 8.
+
+`\\NASPLUS\Vault\.pepper-render-pool-phase2-v1\35da6b13d7e04c5f8792742ade353795\installer\Pepper Approval Test_0.7.5_x64-setup.exe`
+
+SHA-256 `59bc6a28eb5fdfa9b03892ca009d30d3196b3eb2974f153bff2a73cc6b131652`. Rechecked after staging on the marked NAS. [Sanitised receipts and scenario results](../pepper-render-pool-dev/tools/render-pool/approval-candidate-evidence.json) and [runbook](../pepper-render-pool-dev/tools/render-pool/README.md#phase-7-approval-only-candidate).
+
+- Reconciled current main and local editor changes in the dev tree. Pinned the reviewed Pepper renderer. Built NSIS from a clean Pepper-only file export using npm ci and a local Cargo cache. The isolated build uses a distinct product, executable, configuration, Startup shortcut and workspace. The production workflow change prepares inert resources in the signed package. No production activation, CI run, signing keys, feed install or live upgrade exercised.
+- PC A used isolated application and WebView profiles in the existing Windows account. PATH was restricted to System32 with invalid external runtime roots. No separate clean Windows account, network firewall sandbox or real reboot. No Docker or generator prerequisite. Existing combined instance and startup entry left alone. Private worker inventory and hashes checked. Startup shortcut manually launched. Installed 0.7.3, upgraded to 0.7.4 and 0.7.5, rolled back to 0.7.4 and restored 0.7.5. Stable identity, one candidate Startup entry, four completed jobs, pause and Published status survived. Candidate closed paused with no owned worker left running.
+- On A's marked NAS workspace, V1 used NVENC p4, V2 used forced NVENC failure and libx264 veryfast. 0.7.5 refreshed V2 with fallback, then recovered a second explicit identity refresh after killing the desktop during FFmpeg. Old worker and encode exited. New session reclaimed generation 2 and completed with NVENC. Two earlier V2 identity revisions and V1 retained. All four 1080p reviews and FINAL decoded with audio. The editor's single Publish created only `04_FINAL/ALPHA_EXHIBITOR_FINAL.mp4` plus normal metadata and staging directory. Its 17,511,394 bytes matched PENDING V2 and the original synthetic export, SHA-256 `e7f5fa3c8444e18d847dee32d8d0dbcac279363aab4fdc1c3c48999479450aa3`. No premature FINAL.
+- Inspected actual progress, review branding and timecode, earlier details, clean Publish preview and Published row. Manual V1 review hit the disabled integration guard. V2 separate-link prompt cancelled. No real provider calls. Verified active Cancel, minimise and Finish and exit on 0.7.4. Silent reinstall during encoding refused with status 2. Tested concurrent launch on 0.7.5. AVG CyberCapture temporarily displayed a second isolated test window during inspection. Only one real worker registered and one desktop remained. No AVG changes. Simulator now uses the installed .NET host and direct media paths. Packaged worker is a GUI-subsystem binary with hidden children.
+- 107 frontend tests and 169 Rust tests passed with 5 ignored. Worker suite passed 28 jobs, 32 claims and 11 acknowledgements. Negative suite passed. Approval suite e3df5b2abcb94c8a9f8cffec5537df19 passed 19 process kills and a cold audit of 388 records. Switch fixture 603d9a4c47264528863695ec52f5ec29 ran legacy V1, Pepper V2 and legacy V3 with isolated SQLite backups, watcher history, sidecar and hash checks. No discovery overlap. Private worker 9606b4f3f63a4bd8b19177e283d8c255 refused a future contract without shared mutation, reported a missing contract and recovered.
+- Earlier timing failures missed the short FFmpeg stage during restart. Added a simulator-only synchronisation point. Replaced Chocolatey shims after visible consoles. Restored ProgramFiles for NVIDIA telemetry after an isolated PATH test exposed unavailable encoder readings. A's Premiere signal was unknown. Injected idle for synthetic rendering only, with real load measurements and accelerated timing. No actual NAS disconnect. Check the expanded queue for pause or telemetry status when the compact indicator says Ready.
+- Next gates are physical B installation, identity, matching hashes, GPU, NAS permissions, sign-in after separate safe reboots, physical upgrade and rollback, and separate historical pair 07 review. No Docker installation for this candidate. Leave real Adobe detection and physical failover acceptance for explicit Phase 8 authorisation.
+
+### 17 December 2026 - Normal Pepper disabled release rehearsal
+
+- Based on remote main 651354b. Excluded uncommitted editor and Help changes, lab profiles, evidence, credentials and test installers. The shipping worker accepts only a local check. Shared root resolution is blocked before any I/O. First successful Settings check creates a persistent local ID. No queue controls, startup change or background processing. A later signed update is required for activation.
+- Local production-format 0.1.66 used disposable signing only. Verified signed installer, extracted app, nine approval files and four media tools files. Tested 105 frontend and 168 Rust cases with five Rust skips. Separate local synthetic approval run passed 19 forced worker exits and legacy handoff. Normal updater parsed both Windows targets and accepted 0.1.64 and 0.1.65. It correctly rejected the lab signature under the production key.
+- Separate RC identity and offline settings, no production launch. Repacked 0.1.65 binary, silent upgrade to isolated 0.1.66, downgrade and restoration preserved the config across installers and the ID after first check. Observed Settings, integrations and exit. The old installer leaves inert resource files. Production identity install and live updater remain untested. A has one Approval Test shortcut plus two older lab shortcuts, left untouched.
+- No push, live feed change or PC restart. Both updater secrets exist by name. The publisher environment and protected main are outstanding. Confirm certificate backup and per-user trust, hosted signing and corresponding source availability for public FFmpeg distribution. Latest verified production release is 0.1.65. Recheck run numbering before publishing. No Phase 8 or cutover.

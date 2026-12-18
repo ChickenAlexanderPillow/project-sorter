@@ -110,8 +110,14 @@
 .ig-workspace .ig-sidebar-client{flex-direction:row;align-items:center;white-space:nowrap}
 .ig-workspace .ig-review-edit:hover{text-decoration:underline}
 .ig-group-preview .ig-source-preview-meta .ig-icon-button{margin-left:auto}
-.ig-client-batch{display:flex;align-items:center}
+.ig-client-batch{display:flex;align-items:center;flex-wrap:wrap;container-type:inline-size}
+@container (max-width:310px){
+  .ig-client-batch>.ig-client-selection{flex-basis:100%;justify-content:flex-end;border:0;padding:0 11px}
+  .ig-client-batch .ig-client-assign{gap:6px;padding:10px 6px 10px 9px}
+  .ig-client-batch .pepper-client-label{gap:4px}
+}
 .ig-client-batch>.ig-client-drop-heading{flex:1;min-width:0}
-.ig-client-batch>input{margin:0 0 0 10px;cursor:pointer}
+.ig-client-selection{display:flex;padding:0 11px 0 9px;border-left:1px solid #444}
+.ig-client-selection .ig-text-button{font-size:10px}
 .ig-client-batch+.ig-group-media-section{border-top:1px solid #363636}
 .ig-unassigned>.ig-group-section-title>input{margin:0;cursor:pointer}

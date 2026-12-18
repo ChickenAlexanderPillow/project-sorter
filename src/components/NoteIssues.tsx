@@ -53,7 +53,7 @@ export function IssueLabel({type}:{type?:IssueType}) {
 }
 
 export function markerDetails(task:NoteTask,ref:NoteReference) {
-  return {taskId:task.id,referenceId:ref.id,timecode:ref.timecode,end_timecode:ref.end_timecode,
+  return {readOnly:task.read_only,taskId:task.id,referenceId:ref.id,timecode:ref.timecode,end_timecode:ref.end_timecode,
     text:task.text || ref.text || '',issue:ref.issue,parent:(task.issue||'') as IssueType,
     completed:task.completed||!!ref.completed,drawings:ref.drawings||[],replacement:ref.replacement||''};
 }

@@ -11,3 +11,8 @@ export function identityError(value: ClientIdentity): string | null {
   if (value.people.some(p => !p.name.trim() || !value.companies.some(c => c.id === p.company_id))) return "Enter each person's name and company.";
   return null;
 }
+
+// Match the approval watcher's order and case-insensitive deduplication.
+export function approvalCompanyLabel(identity: ClientIdentity) {
+  return [...new Map(identity.companies.map(({name}) => [name.trim().toLocaleLowerCase('en-GB'), name.trim()])).values()].join(' & ');
+}

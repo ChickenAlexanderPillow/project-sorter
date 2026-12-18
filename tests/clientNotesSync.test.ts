@@ -175,3 +175,51 @@ test('a copied instruction is displayed once without losing distinct marker text
   assert.equal(markerCaption('Cut the pause','Cut the pause after the question'),'Cut the pause after the question');
   assert.equal(markerCaption('Title'),'');
 });
+
+test('an ownership change during a request wins over stale edits or deletion', () => {
+  const old = task('legacy');
+  const claimed = {...old, text:'Saved elsewhere', owner:'PC-B', read_only:true};
+  assert.deepEqual(rebaseNotes([old], [{...old,completed:true}], [claimed]), [claimed]);
+  assert.deepEqual(rebaseNotes([old], [], [claimed]), [claimed]);
+});
+
+test('rejected saves still show remote updates without losing the draft', async () => {
+  let shared = [task('local')];
+  let shown: NoteTask[] = [];
+  let status = '';
+  const sync = new ClientNotesSync({
+    load: async () => shared,
+    save: async () => { throw Error('share is read-only'); },
+  }, rows => { shown = rows; }, value => { status = value; });
+  await sync.refresh();
+  sync.update([task('local', 'draft')]);
+  shared = [task('local'), task('other')];
+  await sync.refresh(true);
+  assert.deepEqual(shown, [task('local', 'draft'), task('other')]);
+  assert.equal(status, 'error');
+  shared = [task('local'), task('other', 'changed again')];
+  await sync.refresh(true);
+  assert.equal(shown[1].text, 'changed again');
+});
+
+test('a stalled write allows reads and a late save cannot roll back another PC', async () => {
+  const pending = deferred<NoteTask[]>();
+  let shared = [task('mine')];
+  let shown: NoteTask[] = [];
+  let writes = 0;
+  const sync = new ClientNotesSync({
+    load: async () => structuredClone(shared),
+    save: async () => { writes++; return pending.promise; },
+  }, rows => { shown = rows; }, () => {});
+  await sync.refresh();
+  sync.update([task('mine', 'sent')]);
+  const saving = sync.refresh(true);
+  sync.update([task('mine', 'still typing')]);
+  shared = [task('mine', 'sent'), {...task('theirs'), owner:'B', read_only:true}];
+  await sync.refresh(true);
+  assert.equal(shown[1].text, 'theirs');
+  pending.resolve([task('mine', 'sent')]);
+  await saving;
+  assert.equal(writes, 1);
+  assert.deepEqual(shown, [task('mine','still typing'), shared[1]]);
+});

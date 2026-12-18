@@ -678,9 +678,17 @@ fn file_selected_sync(project_root:String,eligible_client_paths:Option<Vec<Strin
 }
 fn file_selected_sync_filtered(project_root:String,eligible_client_paths:Option<Vec<String>>,eligible_file_ids:Option<std::collections::HashSet<String>>)->Result<Manifest,String>{
     let root=PathBuf::from(project_root);let _lease=acquire_edit_lease(&root)?;let mut state=read_manifest(&root)?;
-    file_with_lease(&root, &mut state, eligible_client_paths, eligible_file_ids, &_lease)
+    file_with_lease(&root, &mut state, eligible_client_paths, eligible_file_ids, &_lease, None)
 }
-fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option<Vec<String>>, eligible_file_ids:Option<std::collections::HashSet<String>>, _lease:&WriterLease)->Result<Manifest,String>{
+type FilingChannel = tauri::ipc::Channel<(String, String, usize, f64)>;
+
+fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option<Vec<String>>, eligible_file_ids:Option<std::collections::HashSet<String>>, _lease:&WriterLease, progress:Option<&FilingChannel>)->Result<Manifest,String>{
+    // Keep local review progress separate from a simultaneous collector's shared status.
+    let report = |phase:&str, name:&str, done:usize, fraction:f64| {
+        if let Some(channel)=progress {
+            let _=channel.send((phase.into(),name.into(),done,fraction));
+        }
+    };
     let total=state.files.iter().filter(|f|f.status=="Verified").map(|f|if f.clients.is_empty(){usize::from(f.client.is_some())}else{f.clients.len()}).sum::<usize>();let mut completed=0usize;
     for i in 0..state.files.len(){
         let f=state.files[i].clone();if f.status=="Filed"||f.status!="Verified"||eligible_file_ids.as_ref().is_some_and(|ids|!ids.contains(&f.id)){continue;}
@@ -691,13 +699,14 @@ fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option
         targets.sort_by(|a,b|a.1.cmp(&b.1));targets.dedup_by(|a,b|a.1==b.1);let target_count=targets.len();
         if let Some(eligible)=eligible_client_paths.as_ref(){targets.retain(|(_,relative)|eligible.contains(relative));}
         if targets.is_empty(){continue;}
+        report("Checking inbox",&f.name,completed,0.0);
         let legacy_rel=role_destination(&f.role).ok_or_else(||format!("Choose a media type for {} before organising",f.name))?;
         let source=PathBuf::from(&f.inbox_path);if !source.is_file()||hash_with_lease(&source,Some(_lease))?!=f.sha256{return Err(format!("Inbox file is missing or changed: {}",f.name));}
         for (client,relative) in targets{
             if eligible_client_paths.as_ref().is_some_and(|paths|!paths.contains(&relative)){continue;}
             if client.is_empty()||client=="_INGEST"||!valid_client_name(&client)||!valid_client_path(&relative){return Err(format!("Invalid client destination: {client}"));}
             let client_root=root.join(&relative);if !client_root.is_dir(){return Err(format!("Client no longer exists: {client} ({relative})"));}
-            if f.destinations.iter().any(|d|Path::new(d).parent().map(|p|p.starts_with(&client_root)).unwrap_or(false)){continue;}
+            if f.destinations.iter().any(|d|Path::new(d).parent().map(|p|p.starts_with(&client_root)).unwrap_or(false)){completed+=1;continue;}
             let rel=if let Some(purpose)=role_purpose(&f.role){crate::workspace::destination_for_client_in_config(&client_root,purpose,None)?.unwrap_or_else(||legacy_rel.to_string())}else{legacy_rel.to_string()};
             let dir=client_root.join(rel);if !dir.is_dir(){return Err(format!("Client destination folder is missing: {}",dir.display()));}
             let canonical_root=root.canonicalize().map_err(|e|e.to_string())?;let canonical_client=client_root.canonicalize().map_err(|e|e.to_string())?;let canonical_dir=dir.canonicalize().map_err(|e|e.to_string())?;
@@ -707,13 +716,22 @@ fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option
             let mut dest=dir.join(&f.name);let mut n=1;while dest.exists(){if hash_with_lease(&dest,Some(_lease)).ok().as_deref()==Some(f.sha256.as_str()){break;}let stem=Path::new(&f.name).file_stem().unwrap_or_default().to_string_lossy();let ext=Path::new(&f.name).extension().and_then(|x|x.to_str()).unwrap_or("");let suffix=if ext.is_empty(){String::new()}else{format!(".{ext}")};dest=dir.join(format!("{stem} (Ingest {n}){suffix}"));n+=1;}
             if dest.to_string_lossy().encode_utf16().count()>32760{return Err(format!("Destination path is too long: {}",dest.display()));}
             let free=available_space(&dir)?;if f.size>free.saturating_sub(free/50){return Err(format!("Not enough destination space for {}",f.name));}
-            if !dest.exists(){let tmp=dest.with_extension(format!("{}.partial",Uuid::new_v4()));append_journal(&root,serde_json::json!({"action":"transfer_started","at":chrono::Utc::now().to_rfc3339(),"temp_path":tmp.to_string_lossy(),"file_id":f.id,"client":client.clone()}))?;if let Err(e)=copy_with_heartbeat(&source,&tmp,&_lease,|_|{}){let _=fs::remove_file(&tmp);let _=append_journal(&root,serde_json::json!({"action":"transfer_completed","at":chrono::Utc::now().to_rfc3339(),"temp_path":tmp.to_string_lossy()}));return Err(e);}if let Some(t)=f.source_modified.as_deref().and_then(time_from_ns){if let Err(e)=filetime::set_file_mtime(&tmp,filetime::FileTime::from_system_time(t)){state.files[i].timestamp_warning=Some(format!("Could not preserve filed modification time: {e}"));}}if let Some(raw)=f.source_created.as_deref(){if let Some(t)=time_from_ns(raw){if let Some(w)=preserve_creation_time(&tmp,Some(t)){state.files[i].timestamp_warning=Some(w);}}}if let Err(e)=fs::rename(&tmp,&dest){let _=fs::remove_file(&tmp);return Err(e.to_string());}append_journal(&root,serde_json::json!({"action":"transfer_completed","at":chrono::Utc::now().to_rfc3339(),"temp_path":tmp.to_string_lossy()}))?;}
+            if !dest.exists(){let tmp=dest.with_extension(format!("{}.partial",Uuid::new_v4()));append_journal(&root,serde_json::json!({"action":"transfer_started","at":chrono::Utc::now().to_rfc3339(),"temp_path":tmp.to_string_lossy(),"file_id":f.id,"client":client.clone()}))?;
+                let mut last=std::time::Instant::now();
+                report("Copying",&f.name,completed,0.0);
+                if let Err(e)=copy_with_heartbeat(&source,&tmp,&_lease,|bytes|{
+                    if progress.is_some() && last.elapsed().as_millis()>=250 {
+                        report("Copying",&f.name,completed,bytes as f64/f.size.max(1) as f64);
+                        last=std::time::Instant::now();
+                    }
+                }){let _=fs::remove_file(&tmp);let _=append_journal(&root,serde_json::json!({"action":"transfer_completed","at":chrono::Utc::now().to_rfc3339(),"temp_path":tmp.to_string_lossy()}));return Err(e);}if let Some(t)=f.source_modified.as_deref().and_then(time_from_ns){if let Err(e)=filetime::set_file_mtime(&tmp,filetime::FileTime::from_system_time(t)){state.files[i].timestamp_warning=Some(format!("Could not preserve filed modification time: {e}"));}}if let Some(raw)=f.source_created.as_deref(){if let Some(t)=time_from_ns(raw){if let Some(w)=preserve_creation_time(&tmp,Some(t)){state.files[i].timestamp_warning=Some(w);}}}if let Err(e)=fs::rename(&tmp,&dest){let _=fs::remove_file(&tmp);return Err(e.to_string());}append_journal(&root,serde_json::json!({"action":"transfer_completed","at":chrono::Utc::now().to_rfc3339(),"temp_path":tmp.to_string_lossy()}))?;}
+            report("Checking copy",&f.name,completed,1.0);
             if fs::metadata(&dest).map_err(|e|e.to_string())?.len()!=f.size || hash_with_lease(&dest,Some(_lease))?!=f.sha256 {
                 return Err(format!("Final NAS copy could not be verified: {}",dest.display()));
             }
             state.files[i].destinations.push(dest.to_string_lossy().into_owned());write_manifest(&root,&state)?;
             append_journal(&root,serde_json::json!({"action":"file_committed","at":chrono::Utc::now().to_rfc3339(),"file_id":f.id,"client":client,"client_path":relative,"destination":dest.to_string_lossy()}))?;
-            completed+=1;report_progress(&root,"filing",&f.name,completed,total);
+            completed+=1;report("Organising",&f.name,completed,0.0);report_progress(&root,"filing",&f.name,completed,total);
         }
         if state.files[i].destinations.len()>=target_count{state.files[i].status="Filed".into();write_manifest(&root,&state)?;}
     }
@@ -782,7 +800,7 @@ fn copy_project_media_sync(project_root:String,client_path:String,files:Vec<Proj
             ids.insert(file.id.clone());
         }
         write_manifest(&root,&state)?;
-        let filed=file_with_lease(&root,&mut state,None,Some(ids.clone()),&lease)?;
+        let filed=file_with_lease(&root,&mut state,None,Some(ids.clone()),&lease,None)?;
         if filed.files.iter().filter(|f|ids.contains(&f.id)&&f.status=="Filed"&&f.destinations.len()==1).count()!=ids.len(){return Err("Some selected files were not filed. Verified recovery copies remain in Import media.".into());}
         report_progress(&root,"complete","",selected.len(),selected.len());
         Ok(ProjectMediaCopyResult{copied:selected.len()-already_present,already_present})

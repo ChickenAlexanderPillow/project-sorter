@@ -1,7 +1,7 @@
 export type IssueType = '' | 'note' | 'remove' | 'fix' | 'replace' | 'insert' | 'check';
 export type Drawing = {id:string; shape:'circle'|'arrow'|'box'|'freehand'; points?:[number,number][]; x:number; y:number; end_x:number; end_y:number; at:number};
 export type NoteReference = { issue?: IssueType; completed?: boolean; replacement?:string; drawings?:Drawing[]; id: string; relative_path: string; name: string; timecode: string; end_timecode?: string; text?: string };
-export type NoteTask = { issue?: IssueType; id: string; text: string; completed: boolean; references: NoteReference[] };
+export type NoteTask = { owner?: string; read_only?: boolean; issue?: IssueType; id: string; text: string; completed: boolean; references: NoteReference[] };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 // Rebase edits made during an outstanding request onto its returned snapshot.
@@ -11,13 +11,14 @@ export function rebaseNotes(base: NoteTask[], local: NoteTask[], remote: NoteTas
   for (const before of base) {
     if (!local.some(task => task.id === before.id)) {
       const index = result.findIndex(task => task.id === before.id);
-      if (index >= 0 && same(result[index], before)) result.splice(index, 1);
+      if (index >= 0 && !result[index].read_only && same(result[index], before)) result.splice(index, 1);
     }
   }
   for (const task of local) {
     const before = base.find(item => item.id === task.id);
     if (same(task, before)) continue;
     const index = result.findIndex(item => item.id === task.id);
+    if (result[index]?.read_only || task.read_only) continue;
     if (index < 0 || !before) {
       if (index < 0) result.push(task); else result[index] = task;
       continue;
@@ -59,6 +60,8 @@ export class ClientNotesSync {
   private base: NoteTask[] | null = null;
   private local: NoteTask[] = [];
   private running = false;
+  private refreshRequested = false;
+  private write: { started: number; reading: boolean } | null = null;
   private stopped = false;
   private changedAt = 0;
   private dirtySince = 0;
@@ -73,33 +76,96 @@ export class ClientNotesSync {
   }
 
   update(tasks: NoteTask[]) {
-    if (same(tasks, this.local)) return;
+    if (same(tasks, this.local)) return false;
     if (same(this.local, this.base)) this.dirtySince = Date.now();
     this.local = tasks;
     this.changedAt = Date.now();
     this.onStatus('saving', '');
+    return true;
+  }
+
+  // A stalled share must not block all subsequent polls. Ignore late reads.
+  private async read() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.transport.load(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(Error('Shared notes read timed out')), 10000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private accept(remote: NoteTask[], before: NoteTask[] | null) {
+    const next = before === null ? remote : rebaseNotes(before, this.local, remote);
+    const changed = this.base === null || !same(next, this.local);
+    this.base = remote;
+    this.local = next;
+    if (!this.stopped && changed) this.onTasks(next);
   }
 
   async refresh(force = false): Promise<void> {
-    if (this.running || this.stopped) return;
+    if (this.stopped) return;
+    if (this.running) {
+      const write = this.write;
+      if (!write) {
+        if (force) this.refreshRequested = true;
+        return;
+      }
+      // Allow a read while waiting for the NAS writer lock. Never start a
+      // second write or apply a late read after the write has finished.
+      if (write.reading || (!force && Date.now() - write.started < 1000)) return;
+      write.reading = true;
+      try {
+        const remote = await this.read();
+        if (this.write === write && !this.stopped) {
+          if (!same(remote, this.base)) this.accept(remote, this.base);
+          if (Date.now() - write.started >= 10000) this.onStatus('error', 'Still waiting for the shared folder to save notes.');
+        }
+      } catch (reason) {
+        if (this.write === write && !this.stopped) this.onStatus('error', String(reason));
+      } finally {
+        write.reading = false;
+      }
+      return;
+    }
     const dirty = this.base !== null && !same(this.local, this.base);
     if (dirty && !force && Date.now() - this.changedAt < 350 && Date.now() - this.dirtySince < 1000) return;
     this.running = true;
     const submitted = this.local;
+    const original = this.base;
     try {
-      const remote = dirty ? await this.transport.save(submitted, this.base!) : await this.transport.load();
-      const next = dirty ? rebaseNotes(submitted, this.local, remote) : this.base === null ? remote : rebaseNotes(this.base, this.local, remote);
-      const changed = this.base === null || !same(next, this.local);
-      this.base = remote;
-      this.local = next;
-      if (!this.stopped) {
-        if (changed) this.onTasks(next);
-        this.onStatus(same(next, remote) ? 'saved' : 'saving', '');
+      if (dirty) {
+        this.write = { started: Date.now(), reading: false };
+        let saved: NoteTask[];
+        try {
+          saved = await this.transport.save(submitted, original!);
+        } finally {
+          this.write = null;
+        }
+        // A concurrent poll may already have seen a newer revision.
+        if (this.base !== original && !this.stopped) saved = await this.read();
+        this.accept(saved, submitted);
+      } else {
+        this.accept(await this.read(), original);
       }
+      if (!this.stopped) this.onStatus(same(this.local, this.base) ? 'saved' : 'saving', '');
     } catch (reason) {
       if (!this.stopped) this.onStatus('error', String(reason));
+      // Repeated save failures used to prevent every future read.
+      if (dirty && !this.stopped) {
+        try { this.accept(await this.read(), this.base); }
+        catch { /* Keep the save error and retry on the next poll. */ }
+      }
     } finally {
       this.running = false;
+      if (this.refreshRequested && !this.stopped) {
+        this.refreshRequested = false;
+        void this.refresh(true);
+      }
       // Leaving a client must not discard its debounce or edits made during a save.
       if (this.stopped && this.base !== null && !same(this.local, this.base)) {
         const pending = this.local;

@@ -14,16 +14,24 @@ import { ClientClips } from './ClientClips';
 import { useClientClips, type ClientClip } from './useClientClips';
 import { isVideoCallHuddle } from './gangPreview';
 
-export function ClientWorkspace({onIdentitySaved,identity, projectRoot,clientPath,reviewDefault,hasApprovals,finalPath,mainPublished=false,publishDisabled=false,clipPublishStates,onPublishClip,clientType,huddleTemplate,studioRequest=0,advancedMode=false,children,onContextMenu}:{projectRoot:string;clientPath:string;identity?:ClientIdentity|null; onIdentitySaved:(path:string,identity:ClientIdentity)=>void;reviewDefault:boolean;hasApprovals:boolean;finalPath?:string|null;mainPublished?:boolean;publishDisabled?:boolean;clipPublishStates:Record<string,"Queued"|"Publishing">;onPublishClip:(clip:ClientClip)=>Promise<void>;clientType?:string|null;huddleTemplate?:string|null;studioRequest?:number;advancedMode?:boolean;children:ReactNode;onContextMenu:FileContextMenu}){
+export function ClientWorkspace({onIdentitySaved,identity, projectRoot,clientPath,exporting,reviewDefault,hasApprovals,finalPath,mainPublished=false,publishDisabled=false,clipPublishStates,onPublishClip,clientType,huddleTemplate,studioRequest=0,advancedMode=false,children,onContextMenu}:{projectRoot:string;clientPath:string;identity?:ClientIdentity|null; onIdentitySaved:(path:string,identity:ClientIdentity)=>void;exporting:boolean;reviewDefault:boolean;hasApprovals:boolean;finalPath?:string|null;mainPublished?:boolean;publishDisabled?:boolean;clipPublishStates:Record<string,"Queued"|"Publishing">;onPublishClip:(clip:ClientClip)=>Promise<void>;clientType?:string|null;huddleTemplate?:string|null;studioRequest?:number;advancedMode?:boolean;children:ReactNode;onContextMenu:FileContextMenu}){
   const showStudio=isVideoCallHuddle(clientType,huddleTemplate);
-  const [tab,setTab]=useState<'review'|'files'|'studio'|'drive'>(()=>showStudio&&studioRequest?'studio':reviewDefault?'review':'files');
-  const previousDefault=useRef(reviewDefault);
+  const [tab,setTab]=useState<'review'|'files'|'studio'|'drive'>(()=>showStudio&&studioRequest?'studio':exporting||reviewDefault?'review':'files');
+  const previousDefault=useRef(reviewDefault||exporting);
+  const wasExporting=useRef(exporting);
   const [error,setError]=useState('');const id=useId();
   const [clientFilesRevision,setClientFilesRevision]=useState(0);
   const [reviewTab,setReviewTab]=useState<'main'|'clips'>('main');
   const clips=useClientClips(clientPath,tab==='review');
   useEffect(()=>{if(!clips.length)setReviewTab('main');},[clips.length]);
-  useEffect(()=>{if(reviewDefault&&!previousDefault.current)setTab('review');previousDefault.current=reviewDefault;},[reviewDefault]);
+  useEffect(()=>{
+    if(exporting && !wasExporting.current) {
+      setTab('review');
+      setReviewTab('main');
+    } else if(reviewDefault && !previousDefault.current) setTab('review');
+    wasExporting.current=exporting;
+    previousDefault.current=reviewDefault||exporting;
+  },[reviewDefault,exporting]);
   useEffect(()=>{if(showStudio&&studioRequest)setTab('studio');},[studioRequest,showStudio]);
   useEffect(()=>{if(!advancedMode&&tab==='drive')setTab('files');},[advancedMode,tab]);
   return <section className="client-workspace" data-help-topic={tab}>

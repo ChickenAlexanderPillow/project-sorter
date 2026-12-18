@@ -12,7 +12,7 @@ pub struct ComputerNames {
     pub machine: String,
     pub names: BTreeMap<String, String>,
 }
-fn machine() -> String {
+pub(crate) fn machine() -> String {
     std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".into())

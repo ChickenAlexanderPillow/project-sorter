@@ -3,7 +3,7 @@ import { ClientPeople } from './ClientPeople';
 import type { ClientIdentity } from './clientIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { AudioLines, Check, ChevronRight, File, Files, GripVertical, Headphones, Image, LoaderCircle, NotebookPen, Package, RefreshCw, Trash2, Video } from 'lucide-react';
+import { LockKeyhole, AudioLines, Check, ChevronRight, File, Files, GripVertical, Headphones, Image, LoaderCircle, NotebookPen, Package, RefreshCw, Trash2, Video } from 'lucide-react';
 import { formatNoteTime, parseNoteTime } from './noteTiming';
 import { startNativeFileDrag } from './nativeFileDrag';
 import type { FileContextMenu } from './ClientFiles';
@@ -15,7 +15,7 @@ import { markerCaption, ClientNotesSync, setTaskDone, patchMarker, type NoteTask
 type MediaFile = { name: string; path: string; relative_path: string; kind: string };
 type Listing = { files: MediaFile[] };
 export type ClientNoteMarker = ReturnType<typeof markerDetails>;
-export type ClientNotePreview = { patch:(taskId:string,id:string,changes:Partial<MediaReference>)=>void; taskId: string; referenceId: string; path: string; name: string; kind: string; timecode: string; markers: ClientNoteMarker[]; revealMarker: (taskId: string, referenceId: string) => void; addTimestamp: (value: string, end?: string, owner?:string, issue?:Task['issue']) => ClientNoteMarker; editTimestamp: (taskId: string, referenceId: string, value: string, end?: string) => void };
+export type ClientNotePreview = { readOnly?: boolean; patch:(taskId:string,id:string,changes:Partial<MediaReference>)=>void; taskId: string; referenceId: string; path: string; name: string; kind: string; timecode: string; markers: ClientNoteMarker[]; revealMarker: (taskId: string, referenceId: string) => void; addTimestamp: (value: string, end?: string, owner?:string, issue?:Task['issue']) => ClientNoteMarker; editTimestamp: (taskId: string, referenceId: string, value: string, end?: string) => void };
 type MediaCategory = 'all' | 'video' | 'audio' | 'stills' | 'stock';
 const CATEGORIES: { id: MediaCategory; name: string; Icon: typeof Files }[] = [
   { id: 'all', name: 'All', Icon: Files }, { id: 'video', name: 'Video', Icon: Video },
@@ -38,10 +38,10 @@ const isDraft = (task: Task) => !task.completed && !task.text.trim() && !(task.r
 const orderTasks = (tasks: Task[]) => [...tasks.filter(task => !task.completed), ...tasks.filter(task => task.completed)];
 const prepareLoadedTasks = (saved: Task[]) => {
   let loadedTasks = orderTasks(saved.map(task => ({ ...task, references: task.references || [] })));
-  const legacyMarkers = loadedTasks.filter(task => !task.text.trim() && task.references.length > 0 && task.references.every(reference => reference.timecode.trim()));
+  const legacyMarkers = loadedTasks.filter(task => !task.owner && !task.text.trim() && task.references.length > 0 && task.references.every(reference => reference.timecode.trim()));
   for (const markerTask of legacyMarkers) {
     const path = markerTask.references[0]?.relative_path;
-    const owner = loadedTasks.find(task => task.id !== markerTask.id && task.references.some(reference => reference.relative_path === path && !reference.timecode.trim()));
+    const owner = loadedTasks.find(task => !task.owner && task.id !== markerTask.id && task.references.some(reference => reference.relative_path === path && !reference.timecode.trim()));
     if (owner) loadedTasks = loadedTasks.map(task => task.id === owner.id ? { ...task, references: [...task.references, ...markerTask.references] } : task).filter(task => task.id !== markerTask.id);
   }
   const normalizedTasks = normalizeTasks(orderTasks(loadedTasks));
@@ -53,6 +53,7 @@ const normalizeTasks = (tasks: Task[]) => {
 };
 const savedTasks = (tasks: Task[]) => tasks.filter(task => !isDraft(task));
 function migrateInlineReferences(task: Task, files: MediaFile[]): Task {
+  if (task.owner) return task;
   let text = task.text;
   const references = [...(task.references || [])];
   for (const file of [...files].sort((a, b) => b.relative_path.length - a.relative_path.length)) {
@@ -108,20 +109,23 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
     let current = true;
     setFilter('');
     setLoaded(false); setTasks([]); setError(''); setStatus('saving'); setMention(null); setMentionFile(null);
+    // Keep the sync baseline in the same order as the editor. Rendering
+    // completed rows last must not trigger another write on every poll.
+    const prepare = (rows: Task[]) => savedTasks(prepareLoadedTasks(rows).tasks);
     const session = new ClientNotesSync({
-      load: () => invoke<Task[]>('client_edit_notes_load', { clientPath }),
-      save: (tasks, baseTasks) => invoke<Task[]>('client_edit_notes_save', { clientPath, tasks, baseTasks }),
+      load: () => invoke<Task[]>('client_edit_notes_load', { clientPath }).then(prepare),
+      save: (tasks, baseTasks) => invoke<Task[]>('client_edit_notes_save', { clientPath, tasks, baseTasks }).then(prepare),
     }, saved => {
       if (!current) return;
       setTasks(previous => {
         const draft = previous.find(isDraft);
-        return normalizeTasks([...prepareLoadedTasks(saved).tasks.filter(task => !isDraft(task)), ...(draft ? [draft] : [])]);
+        return normalizeTasks([...saved, ...(draft ? [draft] : [])]);
       });
       setLoaded(true);
     }, (nextStatus, reason) => { if (current) { setStatus(nextStatus); setError(reason); } });
     sync.current = session;
     void session.refresh();
-    const interval = window.setInterval(() => { void session.refresh(); }, 2000);
+    const interval = window.setInterval(() => { void session.refresh(); }, 1000);
     const refresh = () => { void session.refresh(true); };
     const visible = () => { if (document.visibilityState === 'visible') refresh(); };
     window.addEventListener('focus', refresh);
@@ -155,7 +159,10 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
   }, [mention]);
 
   useLayoutEffect(() => {
-    if (loaded) sync.current?.update(savedTasks(tasks));
+    if (!loaded) return;
+    if (!sync.current?.update(savedTasks(tasks))) return;
+    const timer = window.setTimeout(() => { void sync.current?.refresh(); }, 380);
+    return () => window.clearTimeout(timer);
   }, [loaded, tasks]);
 
   useEffect(() => {
@@ -174,9 +181,9 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
     const next = [...current]; const [task] = next.splice(from, 1); next.splice(to, 0, task);
     return normalizeTasks(next);
   });
-  const updateTask = (id: string, update: Partial<Task>) => setTasks(current => normalizeTasks(current.map(task => task.id === id ? { ...task, ...update } : task)));
-  const patch=(taskId:string,id:string,changes:Partial<MediaReference>|null)=>setTasks(current=>normalizeTasks(current.map(task=>task.id===taskId?patchMarker(task,id,changes):task)));
-  const finish=(id:string,done:boolean)=>setTasks(current=>normalizeTasks(current.map(task=>task.id===id?setTaskDone(task,done):task)));
+  const updateTask = (id: string, update: Partial<Task>) => setTasks(current => normalizeTasks(current.map(task => !task.read_only && task.id === id ? { ...task, ...update } : task)));
+  const patch=(taskId:string,id:string,changes:Partial<MediaReference>|null)=>setTasks(current=>normalizeTasks(current.map(task=>!task.read_only&&task.id===taskId?patchMarker(task,id,changes):task)));
+  const finish=(id:string,done:boolean)=>setTasks(current=>normalizeTasks(current.map(task=>!task.read_only&&task.id===id?setTaskDone(task,done):task)));
   const completeTask=(id:string)=>{
     if(completing.has(id))return;
     setCompleting(current=>new Set([...current,id]));
@@ -186,7 +193,7 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
   const removeTask = (id: string) => {
     if (tasks.some(task => task.id === id && isDraft(task))) return;
     if (activePreviewId?.startsWith(`${id}:`)) onPreviewChange(null);
-    setTasks(current => normalizeTasks(current.filter(task => task.id !== id)));
+    setTasks(current => normalizeTasks(current.filter(task => task.read_only || task.id !== id)));
     setMention(null); setMentionFile(null);
   };
   const addAfter = () => {
@@ -219,7 +226,7 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
     const before = task.text.slice(0, mention.start), after = task.text.slice(field.selectionStart ?? mention.start);
     const nextText = `${before}${before.endsWith(' ') && after.startsWith(' ') ? after.slice(1) : after}`;
     const reference: MediaReference = { id: crypto.randomUUID(), relative_path: chosen.relative_path, name: chosen.name, timecode: '' };
-    setTasks(current => normalizeTasks(current.map(item => item.id === task.id ? { ...item, text: nextText, references: [...(item.references || []), reference] } : item)));
+    setTasks(current => normalizeTasks(current.map(item => !item.read_only && item.id === task.id ? { ...item, text: nextText, references: [...(item.references || []), reference] } : item)));
     closePicker(); cursor.current = { id: task.id, position: before.length };
     requestAnimationFrame(() => {
       const input = inputRefs.current.get(task.id);
@@ -241,7 +248,7 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
   const activeCount = activeTasks.filter(task => !isDraft(task)).length;
   const openReferencePreview = (task: Task, reference: MediaReference, file: MediaFile) => {
     setSelectedTask(task.id);
-    onPreviewChange({ patch,taskId: task.id, referenceId: reference.id, path: file.path, name: file.name, kind: file.kind, timecode: reference.timecode,
+    onPreviewChange({ readOnly:task.read_only, patch,taskId: task.id, referenceId: reference.id, path: file.path, name: file.name, kind: file.kind, timecode: reference.timecode,
       revealMarker: (taskId, referenceId) => {
         setSelectedTask(taskId);
         requestAnimationFrame(() => {
@@ -255,12 +262,12 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
       markers: tasks.flatMap(item => item.references.filter(mark => mark.relative_path === reference.relative_path && mark.timecode.trim()).map(mark => markerDetails(item,mark))),
       addTimestamp: (value, end='', owner=task.id, issue) => {
         const marker: MediaReference = { issue, id:crypto.randomUUID(), name:file.name, relative_path:file.relative_path, timecode:value, end_timecode:end, text:'', completed:false };
-        setTasks(current => normalizeTasks(current.map(item => item.id === owner ? { ...item, completed:false, references: [...item.references, marker] } : item)));
+        setTasks(current => normalizeTasks(current.map(item => !item.read_only && item.id === owner ? { ...item, completed:false, references: [...item.references, marker] } : item)));
         return markerDetails({...task,id:owner,completed:false},marker);
       },
       editTimestamp: (taskId, referenceId, value, end='') => {
         if (!value.trim()) patch(taskId,referenceId,null);
-        else setTasks(current => current.map(item => item.id === taskId ? { ...item, references: item.references.map(mark => mark.id === referenceId ? { ...mark, timecode: value, end_timecode: end } : mark) } : item));
+        else setTasks(current => current.map(item => !item.read_only && item.id === taskId ? { ...item, references: item.references.map(mark => mark.id === referenceId ? { ...mark, timecode: value, end_timecode: end } : mark) } : item));
       },
     });
   };
@@ -320,7 +327,7 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
   });
   const typeMenu=(event:React.MouseEvent,task:Task,ref?:MediaReference)=>{
     const target=event.target as HTMLElement;
-    if(isDraft(task)||target.closest('textarea:not([readonly]),input'))return;
+    if(task.read_only||isDraft(task)||target.closest('textarea:not([readonly]),input'))return;
     event.preventDefault();
     event.stopPropagation();
     if(ref)onContextMenu(event,ref.timecode,markerMenu(ref,task.issue,issue=>patch(task.id,ref.id,{issue}),()=>patch(task.id,ref.id,null)));
@@ -338,16 +345,16 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
           event.stopPropagation();
           if(file&&!(event.target as HTMLElement).closest('button,input,[role="textbox"]'))openReferencePreview(task,reference,file);
         }} data-marker-id={reference.id} data-marker-task={task.id} key={reference.id}>
-        <button type="button" role="checkbox" className="issue-check" aria-checked={task.completed||!!reference.completed}
+        <button type="button" role="checkbox" className="issue-check" disabled={task.read_only} aria-checked={task.completed||!!reference.completed}
           aria-label={(task.completed||reference.completed?'Reopen ':'Complete ')+reference.timecode}
           title={task.completed||reference.completed?'Reopen instruction':'Complete instruction'}
           onClick={()=>patch(task.id,reference.id,{completed:!(task.completed||reference.completed)})}>
           <Check size={10} strokeWidth={3}/>
         </button>
         <button type="button" className="cen-note-marker" onKeyDown={event=>{
-          if(event.key==='Delete'){event.preventDefault();event.stopPropagation();patch(task.id,reference.id,null);}
+          if(!task.read_only&&event.key==='Delete'){event.preventDefault();event.stopPropagation();patch(task.id,reference.id,null);}
         }} aria-pressed={activePreviewId === `${task.id}:${reference.id}`} disabled={!file} title={`Open ${reference.name} at ${reference.timecode}`} onClick={() => { if (file) openReferencePreview(task, reference, file); }}>{!!reference.drawings?.length&&<PenLine aria-label="Annotation" size={11}/>}<span>{formatNoteTime(parseNoteTime(reference.timecode)??0).replace(/^00:/,'')}{reference.end_timecode&&<><br/><span className="cen-range-end">&ndash; {formatNoteTime(parseNoteTime(reference.end_timecode)??0).replace(/^00:/,'')}</span></>}</span></button>
-        {selected?<textarea rows={1} className="cen-marker-caption" aria-label="Marker instruction"
+        {selected&&!task.read_only?<textarea rows={1} className="cen-marker-caption" aria-label="Marker instruction"
           placeholder="Add instruction…" value={editingInstruction===reference.id?reference.text||'':caption}
           onBlur={()=>setEditingInstruction(null)} onClick={event=>event.stopPropagation()}
           onChange={event=>{setEditingInstruction(reference.id);patch(task.id,reference.id,{text:event.target.value});}}
@@ -356,7 +363,7 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
             if(event.key==='Escape'||(event.key==='Enter'&&!event.shiftKey)){event.preventDefault();event.currentTarget.blur();}
           }}/>:caption&&<span className="cen-marker-caption">{caption}</span>}
         <IssueLabel type={reference.issue!==task.issue?reference.issue:undefined}/>
-        {selected&&<MarkerInspector marker={reference} parent={task.issue} files={files}
+        {selected&&!task.read_only&&<MarkerInspector marker={reference} parent={task.issue} files={files}
           playback={playback} seek={seek} patch={changes=>patch(task.id,reference.id,changes)}/>}
         {reference.replacement&&<button type="button" className="issue-file" title={attached?attached.relative_path+' \u2013 Preview or drag replacement media':'Replacement media unavailable'} disabled={!attached}
           onPointerDown={event=>{if(attached&&event.button===0){draggedMedia.current=false;drag.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY,path:attached.path};event.currentTarget.setPointerCapture(event.pointerId);}}}
@@ -408,8 +415,8 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
     {<>
       <div className="cen-task-list">
         {filter&&!activeCount&&<div className="cen-no-match" role="status">No open notes for {issueName(filter)}</div>}
-        {activeTasks.map(task => <div onContextMenu={event=>typeMenu(event,task)} data-note-id={task.id} data-note-draft={isDraft(task)} className={`cen-task-row ${reordering===task.id?'reordering':''} ${selectedTask===task.id?'selected':''} ${completing.has(task.id)?'completing':''} ${dropTarget?.id===task.id ? dropTarget.before ? 'drop-before' : 'drop-after' : ''}`} key={task.id} onClick={event=>{if((event.target as Element).closest('button,input,[role="textbox"]'))return;setSelectedTask(task.id);if(!activePreviewId?.startsWith(task.id+':'))event.currentTarget.querySelector<HTMLButtonElement>('.cen-ref-label:not(:disabled)')?.click();}}>
-          <button type="button" className="cen-reorder" disabled={isDraft(task)} title="Drag to reorder; use arrow keys to move" aria-label={`Reorder note: ${task.text}`} onPointerDown={event => {
+        {activeTasks.map(task => <div data-locked={task.read_only||undefined} title={task.read_only?`Only ${task.owner} can edit this note`:undefined} onContextMenu={event=>typeMenu(event,task)} data-note-id={task.id} data-note-draft={isDraft(task)} className={`cen-task-row ${reordering===task.id?'reordering':''} ${selectedTask===task.id?'selected':''} ${completing.has(task.id)?'completing':''} ${dropTarget?.id===task.id ? dropTarget.before ? 'drop-before' : 'drop-after' : ''}`} key={task.id} onClick={event=>{if((event.target as Element).closest('button,input,[role="textbox"]'))return;setSelectedTask(task.id);if(!activePreviewId?.startsWith(task.id+':'))event.currentTarget.querySelector<HTMLButtonElement>('.cen-ref-label:not(:disabled)')?.click();}}>
+          <button type="button" className="cen-reorder" disabled={task.read_only||isDraft(task)} title="Drag to reorder; use arrow keys to move" aria-label={`Reorder note: ${task.text}`} onPointerDown={event => {
             if (event.button !== 0 || isDraft(task)) return;
             event.preventDefault(); event.stopPropagation();
             event.currentTarget.focus();
@@ -446,10 +453,10 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
             noteDrag.current = null; setReordering(null); setDropTarget(null);
             if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
           }} onPointerCancel={() => { noteDrag.current = null; setReordering(null); setDropTarget(null); }} onLostPointerCapture={() => { noteDrag.current = null; setReordering(null); setDropTarget(null); }} onKeyDown={event=>{if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();const index=activeTasks.findIndex(item=>item.id===task.id);const target=activeTasks[index+(event.key==='ArrowUp'?-1:1)];if(target)moveTask(task.id,target.id);}}}><GripVertical size={13}/></button>
-          <button type="button" className="cen-task-toggle" role="checkbox" aria-checked={completing.has(task.id)|| (task.references.some(r=>r.timecode&&r.completed)?'mixed':false)} aria-label={isDraft(task) ? 'New note checkbox' : `Mark complete: ${task.text}`} disabled={isDraft(task)} onClick={() => completeTask(task.id)}>{completing.has(task.id)?<Check size={12}/>:task.references.some(r=>r.timecode&&r.completed)?<span aria-hidden="true">&minus;</span>:null}</button>
+          <button type="button" className="cen-task-toggle" role="checkbox" aria-checked={completing.has(task.id)|| (task.references.some(r=>r.timecode&&r.completed)?'mixed':false)} aria-label={isDraft(task) ? 'New note checkbox' : `Mark complete: ${task.text}`} disabled={task.read_only||isDraft(task)} onClick={() => completeTask(task.id)}>{completing.has(task.id)?<Check size={12}/>:task.references.some(r=>r.timecode&&r.completed)?<span aria-hidden="true">&minus;</span>:null}</button>
           <div className="cen-task-input-wrap"><div className="cen-task-main">
-            <IssueLabel type={task.issue}/>
-            <textarea rows={1} ref={node => { if (node) inputRefs.current.set(task.id, node); else inputRefs.current.delete(task.id); }} value={task.text} style={{ width: `${Math.max(task.text ? 6 : 15, Math.min(90, Math.max(...task.text.split('\n').map(line => line.length)) + 2))}ch` }} onMouseDown={event => { if(event.currentTarget.readOnly || !task.text) { if(event.detail > 1) event.preventDefault(); } }} readOnly={!isDraft(task)&&editingTask!==task.id} onDoubleClick={event=>{if(isDraft(task)&&!task.text){event.preventDefault();return;}if(editingTask!==task.id){event.preventDefault();setEditingTask(task.id);requestAnimationFrame(()=>{const field=inputRefs.current.get(task.id);field?.focus();field?.setSelectionRange(field.value.length,field.value.length);});}}} onFocus={()=>{if(isDraft(task))setEditingTask(task.id);}} onBlur={()=>setEditingTask(current=>current===task.id?null:current)} aria-label={isDraft(task) ? 'New editing note' : 'Editing task'} placeholder={isDraft(task) ? "Add a note..." : "Untitled note"} onChange={event => {
+            {task.read_only&&<LockKeyhole size={11} aria-label={`Only ${task.owner} can edit this note`}/>}<IssueLabel type={task.issue}/>
+            <textarea rows={1} ref={node => { if (node) inputRefs.current.set(task.id, node); else inputRefs.current.delete(task.id); }} value={task.text} style={{ width: `${Math.max(task.text ? 6 : 15, Math.min(90, Math.max(...task.text.split('\n').map(line => line.length)) + 2))}ch` }} onMouseDown={event => { if(event.currentTarget.readOnly || !task.text) { if(event.detail > 1) event.preventDefault(); } }} readOnly={task.read_only||(!isDraft(task)&&editingTask!==task.id)} onDoubleClick={event=>{if(task.read_only)return;if(isDraft(task)&&!task.text){event.preventDefault();return;}if(editingTask!==task.id){event.preventDefault();setEditingTask(task.id);requestAnimationFrame(()=>{const field=inputRefs.current.get(task.id);field?.focus();field?.setSelectionRange(field.value.length,field.value.length);});}}} onFocus={()=>{if(isDraft(task))setEditingTask(task.id);}} onBlur={()=>setEditingTask(current=>current===task.id?null:current)} aria-label={isDraft(task) ? 'New editing note' : 'Editing task'} placeholder={isDraft(task) ? "Add a note..." : "Untitled note"} onChange={event => {
               event.currentTarget.style.height = 'auto'; event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
               const value = event.target.value, position = event.target.selectionStart ?? value.length;
               updateTask(task.id, { text: value });
@@ -474,16 +481,16 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
             {renderProgress(task)}
           </div>
           </div>
-          <button type="button" className="cen-attach" title="Attach media" aria-label="Attach media" onClick={()=>{const field=inputRefs.current.get(task.id);if(field){field.focus();field.setSelectionRange(task.text.length,task.text.length);placePicker(field);setMention({taskId:task.id,start:task.text.length,query:''});setCategory('all');setActive(0);}}}>@</button><button type="button" className={`cen-task-remove ${isDraft(task)?'empty':''}`} aria-label={`Remove task: ${task.text || 'empty task'}`} disabled={isDraft(task)} onClick={() => removeTask(task.id)}><Trash2 size={13}/></button>
+          <button type="button" className="cen-attach" disabled={task.read_only} title="Attach media" aria-label="Attach media" onClick={()=>{const field=inputRefs.current.get(task.id);if(field){field.focus();field.setSelectionRange(task.text.length,task.text.length);placePicker(field);setMention({taskId:task.id,start:task.text.length,query:''});setCategory('all');setActive(0);}}}>@</button><button type="button" className={`cen-task-remove ${isDraft(task)?'empty':''}`} aria-label={`Remove task: ${task.text || 'empty task'}`} disabled={task.read_only||isDraft(task)} onClick={() => removeTask(task.id)}><Trash2 size={13}/></button>
         </div>)}
       </div>
       {completedTasks.length > 0 && <details className="cen-completed" aria-label="Completed editing tasks">
         <summary><ChevronRight size={12}/><span>Completed</span><small>{completedTasks.length}</small></summary>
-        {completedTasks.map(task => <div onContextMenu={event=>typeMenu(event,task)} className={`cen-task-row completed ${selectedTask===task.id?'selected':''}`} key={task.id} onClick={()=>setSelectedTask(task.id)}>
-          <span className="cen-reorder-space" aria-hidden="true"/><button type="button" className="cen-task-toggle checked" role="checkbox" aria-checked={true} aria-label={`Mark incomplete: ${task.text}`} onClick={() => finish(task.id,false)}><Check size={12}/></button>
+        {completedTasks.map(task => <div data-locked={task.read_only||undefined} title={task.read_only?`Only ${task.owner} can edit this note`:undefined} onContextMenu={event=>typeMenu(event,task)} className={`cen-task-row completed ${selectedTask===task.id?'selected':''}`} key={task.id} onClick={()=>setSelectedTask(task.id)}>
+          <span className="cen-reorder-space" aria-hidden="true"/><button type="button" className="cen-task-toggle checked" disabled={task.read_only} role="checkbox" aria-checked={true} aria-label={`Mark incomplete: ${task.text}`} onClick={() => finish(task.id,false)}><Check size={12}/></button>
           <div className="cen-task-input-wrap"><div className="cen-task-main">
-            <IssueLabel type={task.issue}/><textarea rows={1} ref={node => { if (node) inputRefs.current.set(task.id, node); else inputRefs.current.delete(task.id); }} value={task.text} style={{ width: `${Math.max(task.text ? 6 : 15, Math.min(90, Math.max(...task.text.split('\n').map(line => line.length)) + 2))}ch` }} onMouseDown={event => { if(event.currentTarget.readOnly || !task.text) { if(event.detail > 1) event.preventDefault(); } }} readOnly={editingTask!==task.id} onDoubleClick={event=>{if(editingTask!==task.id){event.preventDefault();setEditingTask(task.id);requestAnimationFrame(()=>{const field=inputRefs.current.get(task.id);field?.focus();field?.setSelectionRange(field.value.length,field.value.length);});}}} onBlur={()=>setEditingTask(null)} aria-label="Completed editing task" onChange={event => updateTask(task.id, { text: event.target.value })} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addAfter(); } }}/>{Boolean(task.references?.length) && <div className="cen-ref-list">{renderReferences(task)}</div>}</div></div>
-          <button type="button" className="cen-task-remove" aria-label={`Remove task: ${task.text}`} onClick={() => removeTask(task.id)}><Trash2 size={13}/></button>
+            {task.read_only&&<LockKeyhole size={11} aria-label={`Only ${task.owner} can edit this note`}/>}<IssueLabel type={task.issue}/><textarea rows={1} ref={node => { if (node) inputRefs.current.set(task.id, node); else inputRefs.current.delete(task.id); }} value={task.text} style={{ width: `${Math.max(task.text ? 6 : 15, Math.min(90, Math.max(...task.text.split('\n').map(line => line.length)) + 2))}ch` }} onMouseDown={event => { if(event.currentTarget.readOnly || !task.text) { if(event.detail > 1) event.preventDefault(); } }} readOnly={task.read_only||editingTask!==task.id} onDoubleClick={event=>{if(task.read_only)return;if(editingTask!==task.id){event.preventDefault();setEditingTask(task.id);requestAnimationFrame(()=>{const field=inputRefs.current.get(task.id);field?.focus();field?.setSelectionRange(field.value.length,field.value.length);});}}} onBlur={()=>setEditingTask(null)} aria-label="Completed editing task" onChange={event => updateTask(task.id, { text: event.target.value })} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addAfter(); } }}/>{Boolean(task.references?.length) && <div className="cen-ref-list">{renderReferences(task)}</div>}</div></div>
+          <button type="button" className="cen-task-remove" disabled={task.read_only} aria-label={`Remove task: ${task.text}`} onClick={() => removeTask(task.id)}><Trash2 size={13}/></button>
         </div>)}
       </details>}
 

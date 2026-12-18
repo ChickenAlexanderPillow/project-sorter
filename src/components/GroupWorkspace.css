@@ -32,7 +32,7 @@
 .ig-client-search .ig-icon-button,.ig-client-share{width:28px;min-width:28px;height:28px;min-height:28px;padding:5px;color:#999}
 .ig-client-search .ig-icon-button:hover:not(:disabled),.ig-client-share:hover:not(:disabled){background:#333;color:#eee}
 .ig-client-share.active{background:#3b3b3b;color:#eee}
-.ig-client-drop-grid{display:grid;grid-template-columns:1fr;gap:8px}
+.ig-client-drop-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 .ig-client-drop{min-width:0;border:1px solid #414141;border-radius:var(--pepper-radius-card);overflow:hidden;background:#232323;transition:border-color .12s}
 .ig-client-drop-heading{display:flex;align-items:center;gap:3px;padding-right:5px}
 .ig-client-disclosure{width:100%;min-height:46px;padding:0 11px 0 0;border:0;border-radius:0;background:transparent;color:#bcbcbc;text-align:left;transition:background-color .1s ease}
