@@ -28,6 +28,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { type DragDropEvent } from "@tauri-apps/api/webview";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { prepareUpdate } from "./components/prepareUpdate";
 import { check } from "@tauri-apps/plugin-updater";
 import type { PepperUpdate } from "./components/updateProgress";
 import { UpdateDialog } from "./components/UpdateDialog";
@@ -1399,7 +1400,7 @@ export default function App() {
     try {
       const update = import.meta.env.DEV
         ? (await import("./components/devUpdate")).createDevUpdate()
-        : await check();
+        : prepareUpdate(await check());
       if (!update) {
         if (showResult) {
           setSettingsUpdateStatus("Pepper is up to date.");
@@ -4321,7 +4322,7 @@ export default function App() {
       {pendingUpdate && (
         <UpdateDialog
           update={pendingUpdate}
-          operationActive={Boolean(busy || publishingClientPath || frameIoBusyPath || creatingClient || ingestOperationBusy || localIngestActive)}
+          operationActive={closeOperationActiveRef.current}
           onBusyChange={value => { updateInProgressRef.current = value; }}
           onDismiss={dismissUpdate}
         />

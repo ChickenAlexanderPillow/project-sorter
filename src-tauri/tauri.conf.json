@@ -50,7 +50,8 @@
     "active": true,
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "./update-hooks.nsh"
       }
     },
     "resources": ["resources/media-tools/*"],

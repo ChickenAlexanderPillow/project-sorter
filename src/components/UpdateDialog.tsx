@@ -13,6 +13,8 @@ interface Props {
 export function UpdateDialog({ update, operationActive, onBusyChange, onDismiss }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const running = useRef(false);
+  const active = useRef(operationActive);
+  active.current = operationActive;
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [error, setError] = useState(false);
   const [complete, setComplete] = useState(false);
@@ -30,6 +32,7 @@ export function UpdateDialog({ update, operationActive, onBusyChange, onDismiss 
       setProgress({ phase: "installing", downloaded: 0 });
       // Paint the restart state before the native installer closes Pepper.
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      if (active.current) throw new Error("Operation started during update");
       await update.install();
       if (update.preview) {
         setComplete(true);

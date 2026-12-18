@@ -29,6 +29,8 @@ mod takehome;
 mod workspace;
 mod background;
 mod render_pool;
+#[cfg(windows)]
+mod pepper_update;
 mod computer_names;
 mod nas_storage;
 
@@ -3759,6 +3761,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(windows)]
+            pepper_update::download_pepper_update,
+            #[cfg(windows)]
+            pepper_update::install_pepper_update,
             render_pool::approval_pool,
             nas_storage::nas_get_storage,
             ingest::ingest_load,
