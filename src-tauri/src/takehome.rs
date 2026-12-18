@@ -93,8 +93,33 @@ impl Action { fn preview(&self) -> PreviewFile { match self {
 struct CachedHash { stamp:Vec<u64>, record:FileRecord, checked:Instant }
 static HASH_CACHE:OnceLock<Mutex<BTreeMap<PathBuf,CachedHash>>>=OnceLock::new();
 fn hash_cache()->&'static Mutex<BTreeMap<PathBuf,CachedHash>> { HASH_CACHE.get_or_init(||Mutex::new(BTreeMap::new())) }
+// Windows can assign the same ChangeTime to two writes within one clock tick.
+// Keep the write-denying handle until that tick ends before caching a digest.
+// If the clock stalls, skip caching. Never wait with the cache mutex held.
+fn cache_stamp(file: &fs::File) -> Option<Vec<u64>> {
+    let stamp = file_stamp(file)?;
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::FILETIME;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetSystemTimeAsFileTime(time: *mut FILETIME);
+        }
+        let start = Instant::now();
+        loop {
+            let mut now = FILETIME::default();
+            unsafe { GetSystemTimeAsFileTime(&mut now) };
+            let tick = ((now.dwHighDateTime as u64) << 32) | now.dwLowDateTime as u64;
+            if stamp[2] != tick { break; }
+            if start.elapsed() >= Duration::from_millis(50) { return None; }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    Some(stamp)
+}
+
 fn remember_verified_file(path:&Path,file:&fs::File,record:&FileRecord){
-    if let (Some(stamp),Ok(mut cache))=(file_stamp(file),hash_cache().lock()){
+    if let (Some(stamp),Ok(mut cache))=(cache_stamp(file),hash_cache().lock()){
         if cache.len()>=20_000{cache.retain(|_,entry|entry.checked.elapsed()<Duration::from_secs(600));if cache.len()>=20_000{cache.clear();}}
         cache.insert(path.to_path_buf(),CachedHash{stamp,record:record.clone(),checked:Instant::now()});
     }
@@ -142,7 +167,7 @@ fn checked_hash(path:&Path,mut progress:impl FnMut(u64))->Result<FileRecord,Stri
         if let Some(cached)=cached {progress(cached.record.size);return Ok(cached.record);}
     }
     let record=hash_open_file(&mut file,path,&mut progress)?;
-    if let Some(stamp)=stamp.filter(|stamp|Some(stamp.clone())==file_stamp(&file)){
+    if let Some(stamp)=stamp.filter(|stamp|Some(stamp.clone())==cache_stamp(&file)){
         let mut cache=hash_cache().lock().map_err(|_|"Hash cache unavailable")?;
         if cache.len()>=20_000 {cache.retain(|_,entry|entry.checked.elapsed()<Duration::from_secs(600));if cache.len()>=20_000{cache.clear();}}
         cache.insert(path.to_path_buf(),CachedHash{stamp,record:record.clone(),checked:Instant::now()});
@@ -1075,8 +1100,8 @@ mod tests {
     fn interrupted_prepare_worker(){
         let Some(root)=std::env::var_os("PEPPER_CRASH_FIXTURE") else{return;};let root=PathBuf::from(root);
         let mut reporter=silent();reporter.on_file_done=Some(Box::new(|done|{if done==1{std::process::exit(77);}}));
-        let _=prepare_with_reporter(root.join("project").to_string_lossy().into(),root.join("project/client").to_string_lossy().into(),root.join("portable").to_string_lossy().into(),&mut reporter);
-        panic!("Worker did not reach the checkpoint");
+        let result=prepare_with_reporter(root.join("project").to_string_lossy().into(),root.join("project/client").to_string_lossy().into(),root.join("portable").to_string_lossy().into(),&mut reporter);
+        panic!("Worker did not reach the checkpoint: {:?}", result.err());
     }
     #[test]
     fn killed_batch_resumes_completed_files_without_recopying(){
