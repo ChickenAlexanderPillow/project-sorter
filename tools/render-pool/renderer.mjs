@@ -104,7 +104,7 @@ async function syncFile(filePath) {
 	try { await handle.sync(); } finally { await handle.close(); }
 }
 
-function run(command, args, { timeoutMs = 0 } = {}) {
+function run(command, args, { timeoutMs = 0, duration = 0 } = {}) {
 	return new Promise((resolve, reject) => {
 		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
@@ -115,7 +115,16 @@ function run(command, args, { timeoutMs = 0 } = {}) {
 			child.kill("SIGTERM");
 			setTimeout(() => child.kill("SIGKILL"), 5000).unref();
 		}, timeoutMs) : null;
-		child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+		child.stdout.on("data", (chunk) => {
+			stdout += chunk.toString();
+			if (!duration) return;
+			const lines = stdout.split("\n");
+			stdout = lines.pop();
+			for (const line of lines) {
+				const time = /^out_time_us=(\d+)$/.exec(line.trim());
+				if (time) console.log("encoded-percent=" + Math.min(100, Math.floor(Number(time[1]) / (duration * 10000))));
+			}
+		});
 		child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
 		child.on("error", (error) => { if (timeout) clearTimeout(timeout); reject(error); });
 		child.on("close", (code) => {
@@ -318,8 +327,9 @@ async function render(options) {
 	const encode = async (encoder) => {
 		const encodeStartedAt = Date.now();
 		console.log(JSON.stringify({ status: "progress", phase: "encoding", encoder, input: inputPath }));
+		console.log("encoded-percent=0");
 		await run(options.ffmpeg, [
-			"-hide_banner", "-y", "-xerror", "-i", inputPath,
+			"-hide_banner", "-nostats", "-progress", "pipe:1", "-y", "-xerror", "-i", inputPath,
 			"-threads", String(ffmpegThreads), "-filter_threads", String(ffmpegThreads), "-filter_complex_threads", String(ffmpegThreads),
 			"-filter_complex", overlayFilter, "-map", "[video]", "-map", "0:a?",
 			...encoderArgs(encoder), "-pix_fmt", "yuv420p",
@@ -327,7 +337,7 @@ async function render(options) {
 			// moov atom in a second pass, which can leave stale/corrupt reads on
 			// the CIFS share even after FFmpeg exits successfully.
 			"-c:a", "aac", "-b:a", "160k", temporaryOutputPath,
-		], { timeoutMs: Number.parseInt(process.env.FFMPEG_TIMEOUT_MS ?? "3600000", 10) });
+		], { duration: sourceMetadata.duration, timeoutMs: Number.parseInt(process.env.FFMPEG_TIMEOUT_MS ?? "3600000", 10) });
 		reportTiming("encoding", encodeStartedAt, { encoder, preset: encoder === "h264_nvenc" ? nvencPreset : "veryfast" });
 	};
 	try {

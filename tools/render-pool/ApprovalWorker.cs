@@ -173,6 +173,8 @@ sealed partial class Worker
         {
             if (!child.Done)
             {
+                // Reserve the last fifth for validation, publication and readback.
+                if (child.Action == "render") a.Progress = 10 + child.EncodedPercent * 70 / 100;
                 if (a.MarkerPhase is not null) Report(a, a.Stage, a.Progress, a.MarkerPhase);
                 return;
             }
@@ -236,7 +238,7 @@ sealed partial class Worker
             }
             if (!plan.Existing && a.ResultHash is null)
             {
-                Report(a, "running", 40, "Rendering approval copy");
+                Report(a, "running", 10, "Rendering approval copy");
                 a.Child = new(files.Scripts, "render",
                     "--force", "--defer-publish", "--input", files.Resolve(plan.Canonical),
                     "--output-dir", Path.Combine(files.Root, Store.Pool, "attempts", owner.AttemptId),

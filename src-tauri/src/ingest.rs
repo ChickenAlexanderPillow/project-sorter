@@ -7,6 +7,8 @@ use uuid::Uuid;
 mod recording_metadata;
 #[path = "ingest_session.rs"]
 mod session;
+#[path = "ingest_snapshot.rs"]
+mod snapshot;
 #[path = "ingest_live_progress.rs"]
 mod live_progress;
 #[path="ingest_transfers.rs"]
@@ -73,6 +75,9 @@ pub struct Manifest {
     pub files: Vec<IngestFile>,
     #[serde(default)]
     pub reviewed_groups: Vec<String>,
+    // Shared checkpoint only. File status and a fresh review decide what may run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_organise: Vec<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct IngestFile {
@@ -209,7 +214,7 @@ fn valid_client_name(name:&str)->bool{let mut parts=Path::new(name).components()
 fn valid_client_path(name:&str)->bool{let path=Path::new(name);!path.is_absolute()&&path.components().all(|c|matches!(c,std::path::Component::Normal(_)))&&!name.split(['\\','/']).any(|c|c.is_empty()||c=="_INGEST")}
 fn read_manifest(root: &Path) -> Result<Manifest, String> {
     let path = manifest_path(root);
-    let bytes = match retry_network_io(|| fs::read(&path)) {
+    let bytes = match retry_network_io(|| snapshot::read(&path)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let backup = path.with_extension("json.bak");
@@ -322,22 +327,19 @@ fn hash_with_lease(path: &Path, lease: Option<&WriterLease>) -> Result<String, S
     hash_with_progress(path, lease, |_| {})
 }
 fn hash_with_progress(path: &Path, lease: Option<&WriterLease>, mut progress: impl FnMut(u64)) -> Result<String, String> {
-    let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+    let input = fs::File::open(path).map_err(|e| e.to_string())?;
     #[cfg(test)]
     HASH_READS.with(|reads| reads.borrow_mut().push(path.to_owned()));
-    // Keep large transfer buffers off Tokio's blocking-thread stack. This path
-    // is shared by Import Media and Project Health copies.
-    let mut h = Sha256::new(); let mut buf = vec![0u8; 1024*1024];
+    let mut hash = Sha256::new();
     let mut bytes = 0u64;
-    loop {
-        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 { break; }
-        h.update(&buf[..n]);
-        bytes += n as u64;
+    stream_chunks(input, |_| {}, |chunk| {
+        hash.update(chunk);
+        bytes += chunk.len() as u64;
         progress(bytes);
-        if let Some(lease)=lease { lease.heartbeat()?; }
-    }
-    Ok(format!("{:x}", h.finalize()))
+        if let Some(lease) = lease { lease.heartbeat()?; }
+        Ok(())
+    })?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 fn timestamp_ns(time:std::time::SystemTime)->Option<String>{time.duration_since(std::time::UNIX_EPOCH).ok().map(|d|d.as_nanos().to_string())}
 fn time_from_ns(raw:&str)->Option<std::time::SystemTime>{let ns=raw.parse::<u128>().ok()?;let secs=u64::try_from(ns/1_000_000_000).ok()?;let nanos=(ns%1_000_000_000)as u32;Some(std::time::UNIX_EPOCH+std::time::Duration::new(secs,nanos))}
@@ -370,52 +372,62 @@ fn stable_read(path: &Path) -> Option<fs::File> {
 fn copy_with_heartbeat(
     source: &Path, dest: &Path, lease: &WriterLease, mut copied: impl FnMut(u64),
 ) -> Result<String, String> {
-    let mut input = fs::File::open(source).map_err(|e| e.to_string())?;
+    let input = fs::File::open(source).map_err(|e| e.to_string())?;
     let mut output = fs::File::create(dest).map_err(|e| e.to_string())?;
     let mut total = 0u64;
-    let mut write = |chunk: &[u8]| {
+    let write = |chunk: &[u8]| {
         output.write_all(chunk).map_err(|e| e.to_string())?;
         total += chunk.len() as u64;
         copied(total);
         lease.heartbeat()
     };
-    const CHUNK: usize = 1024 * 1024;
     let mut hash = Sha256::new();
+    stream_chunks(input, |chunk| hash.update(chunk), write)?;
+    output.sync_all().map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+// Copy hashes on the reader thread while the caller writes. Verification
+// hashes on the caller while the reader fetches the next chunk from the NAS.
+fn stream_chunks(
+    mut input: fs::File,
+    mut on_read: impl FnMut(&[u8]) + Send,
+    mut consume: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    const CHUNK: usize = 1024 * 1024;
     if input.metadata().map_err(|e| e.to_string())?.len() < 8 * CHUNK as u64 {
         let mut buf = vec![0; CHUNK];
         loop {
             let n = input.read(&mut buf).map_err(|e| e.to_string())?;
             if n == 0 { break; }
-            hash.update(&buf[..n]);
-            write(&buf[..n])?;
+            on_read(&buf[..n]);
+            consume(&buf[..n])?;
         }
     } else {
-        // Two reusable buffers let source reads and SHA-256 overlap SMB writes.
-        // Dropping the receiver on a write failure also releases a blocked reader.
+        // Two reusable buffers let I/O overlap SHA-256 in either direction.
+        // Dropping the receiver on a consumer failure also releases a blocked reader.
         std::thread::scope(|scope| -> Result<(), String> {
             let (free, buffers) = std::sync::mpsc::sync_channel(2);
             let (ready, chunks) = std::sync::mpsc::sync_channel(2);
             for _ in 0..2 { free.send(vec![0u8; CHUNK]).unwrap(); }
-            let digest = &mut hash;
             let reader = scope.spawn(move || -> std::io::Result<()> {
                 while let Ok(mut buf) = buffers.recv() {
                     let n = input.read(&mut buf)?;
                     if n == 0 { break; }
-                    digest.update(&buf[..n]);
+                    on_read(&buf[..n]);
                     if ready.send((buf, n)).is_err() { break; }
                 }
                 Ok(())
             });
             for (buf, n) in chunks {
-                write(&buf[..n])?;
+                consume(&buf[..n])?;
                 let _ = free.send(buf);
             }
             reader.join().map_err(|_| "Media reader stopped unexpectedly")?
                 .map_err(|e| e.to_string())
         })?;
     }
-    output.sync_all().map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(())
 }
 
 fn is_ingest_temporary(path:&Path)->bool{if path.extension().and_then(|x|x.to_str())!=Some("partial"){return false;}path.file_stem().and_then(|x|x.to_str()).and_then(|s|s.rsplit_once('.').map(|(_,id)|id.to_string())).and_then(|id|Uuid::parse_str(&id).ok()).is_some()}
@@ -431,7 +443,7 @@ fn available_space(path:&Path)->Result<u64,String>{
 }
 
 #[derive(Serialize)]
-pub struct LeaseStatus{locked:bool,owner:Option<String>,stale:bool,own:bool,collecting:bool,stopping:bool}
+pub struct LeaseStatus{writing:bool,locked:bool,owner:Option<String>,stale:bool,own:bool,collecting:bool,stopping:bool}
 #[derive(Serialize,Deserialize,Clone)]
 pub struct IngestProgress{#[serde(default)] transfers:Vec<transfers::Transfer>,pub project_root:String,pub phase:String,pub source:String,pub completed:usize,pub total:usize,#[serde(default)]pub bytes_copied:u64,#[serde(default)]pub file_size:u64,#[serde(default)]pub completed_sources:Vec<String>,pub updated_at:String}
 fn write_progress(root:&Path,phase:&str,source:&str,completed:usize,total:usize)->Result<(),String>{
@@ -541,26 +553,165 @@ pub async fn ingest_preview_filing(project_root:String,eligible_client_paths:Opt
  tauri::async_runtime::spawn_blocking(move||preview_filing_sync(project_root,eligible_client_paths)).await.map_err(|error|error.to_string())?
 }
 fn preview_filing_sync(project_root:String,eligible_client_paths:Option<Vec<String>>)->Result<Vec<FilingPreview>,String>{
- let root=PathBuf::from(project_root);let state=read_manifest(&root)?;let mut used=std::collections::HashSet::new();let mut rows=Vec::new();
- for f in state.files.iter().filter(|f|f.status=="Verified") {let mut clients=f.clients.clone();if clients.is_empty(){if let Some(c)=f.client.clone(){clients.push(c)}}let role=role_destination(&f.role);
-  if !f.client_paths.is_empty()&&f.client_paths.len()!=clients.len(){return Err(format!("Client destination metadata is inconsistent for {}",f.name));}
-  let mut targets:Vec<(String,String)>=clients.into_iter().enumerate().map(|(i,c)|(c.clone(),f.client_paths.get(i).cloned().unwrap_or(c))).collect();targets.sort_by(|a,b|a.1.cmp(&b.1));targets.dedup_by(|a,b|a.1==b.1);
-  for (client,relative) in targets{if eligible_client_paths.as_ref().is_some_and(|paths|!paths.contains(&relative)){continue;}let mut issue=if role.is_none(){Some(format!("Choose a role and destination for {}",f.name))}else{None};let source=PathBuf::from(&f.inbox_path);let base=root.join(&relative);if client=="_INGEST"||!valid_client_name(&client)||!valid_client_path(&relative)||!base.is_dir(){issue=Some(format!("Client is unavailable or invalid: {client}"));}
-   let legacy_rel=role.unwrap_or("01_MEDIA/080_MISCELLANEOUS");let routed_rel=if let Some(purpose)=role_purpose(&f.role){match crate::workspace::destination_for_client_in_config(&base,purpose,None){Ok(Some(path))=>path,Ok(None)=>legacy_rel.to_string(),Err(error)=>{issue=Some(error);legacy_rel.to_string()}}}else{legacy_rel.to_string()};
-   let mut destination=base.join(&routed_rel).join(&f.name);if issue.is_none()&&!destination.parent().unwrap().is_dir(){issue=Some(format!("Destination folder is missing for {client}"));}
-   // Keep the final review cheap: collection already verified the inbox copy,
-   // and filing checks SHA-256 while staging or before reusing
-   // each copy. A metadata preflight here catches missing/truncated files
-   // without rereading every media byte just to render the review.
-   if issue.is_none()&&!fs::metadata(&source).is_ok_and(|metadata|metadata.is_file()&&metadata.len()==f.size){issue=Some("Verified inbox copy is missing or changed".into());}
-   let mut collision=false;let mut n=1;
-   loop{let already_used=used.contains(&destination.to_string_lossy().to_string());let same=!already_used && fs::metadata(&destination).is_ok_and(|m|m.is_file() && m.len()==f.size) && hash(&destination).ok().as_deref()==Some(f.sha256.as_str());if (same||!destination.exists())&&!already_used{break;}collision=true;let stem=Path::new(&f.name).file_stem().unwrap_or_default().to_string_lossy();let ext=Path::new(&f.name).extension().and_then(|x|x.to_str()).unwrap_or("");let suffix=if ext.is_empty(){String::new()}else{format!(".{ext}")};destination=base.join(&routed_rel).join(format!("{stem} (Ingest {n}){suffix}"));n+=1;}
-   if destination.to_string_lossy().encode_utf16().count()>32760{issue=Some("Destination path exceeds the Windows path limit".into());}
-   if issue.is_none(){used.insert(destination.to_string_lossy().into_owned());}
-   rows.push(FilingPreview{file_id:f.id.clone(),name:f.name.clone(),role:f.role.clone(),client:client.clone(),destination:destination.to_string_lossy().into_owned(),collision,issue});
-  }
- }
- Ok(rows)
+ let root=PathBuf::from(project_root);let state=read_manifest(&root)?;
+ preview_assignments(&root, &state, eligible_client_paths.as_deref())
+}
+
+fn preview_assignments(
+    root: &Path,
+    state: &Manifest,
+    eligible_client_paths: Option<&[String]>,
+) -> Result<Vec<FilingPreview>, String> {
+    use std::collections::HashMap;
+    // Only reuse routing and folder observations within this one preview.
+    let mut directories = HashMap::new();
+    let mut routes = HashMap::new();
+    let mut used = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    let eligible =
+        eligible_client_paths.map(|paths| paths.iter().collect::<std::collections::HashSet<_>>());
+    for f in state.files.iter().filter(|f| f.status == "Verified") {
+        let mut clients = f.clients.clone();
+        if clients.is_empty() {
+            if let Some(c) = f.client.clone() {
+                clients.push(c)
+            }
+        }
+        let role = role_destination(&f.role);
+        if !f.client_paths.is_empty() && f.client_paths.len() != clients.len() {
+            return Err(format!(
+                "Client destination metadata is inconsistent for {}",
+                f.name
+            ));
+        }
+        let mut targets: Vec<(String, String)> = clients
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| (c.clone(), f.client_paths.get(i).cloned().unwrap_or(c)))
+            .collect();
+        targets.sort_by(|a, b| a.1.cmp(&b.1));
+        targets.dedup_by(|a, b| a.1 == b.1);
+        let inbox_valid = std::cell::OnceCell::new();
+        for (client, relative) in targets {
+            if eligible
+                .as_ref()
+                .is_some_and(|paths| !paths.contains(&relative))
+            {
+                continue;
+            }
+            let mut issue = if role.is_none() {
+                Some(format!("Choose a role and destination for {}", f.name))
+            } else {
+                None
+            };
+            let base = root.join(&relative);
+            if client == "_INGEST"
+                || !valid_client_name(&client)
+                || !valid_client_path(&relative)
+                || !*directories
+                    .entry(base.clone())
+                    .or_insert_with(|| base.is_dir())
+            {
+                issue = Some(format!("Client is unavailable or invalid: {client}"));
+            }
+            let legacy_rel = role.unwrap_or("01_MEDIA/080_MISCELLANEOUS");
+            let routed_rel = if let Some(purpose) = role_purpose(&f.role) {
+                match routes
+                    .entry((base.clone(), purpose))
+                    .or_insert_with(|| {
+                        crate::workspace::destination_for_client_in_config(&base, purpose, None)
+                    })
+                    .clone()
+                {
+                    Ok(Some(path)) => path,
+                    Ok(None) => legacy_rel.to_string(),
+                    Err(error) => {
+                        issue = Some(error);
+                        legacy_rel.to_string()
+                    }
+                }
+            } else {
+                legacy_rel.to_string()
+            };
+            let mut destination = base.join(&routed_rel).join(&f.name);
+            let folder = destination.parent().unwrap();
+            if issue.is_none()
+                && !*directories
+                    .entry(folder.to_owned())
+                    .or_insert_with(|| folder.is_dir())
+            {
+                issue = Some(format!("Destination folder is missing for {client}"));
+            }
+            // Keep the final review cheap: collection already verified the inbox copy,
+            // and filing checks timestamps on moves and SHA-256 on copies.
+            // A metadata preflight here catches missing/truncated files
+            // without rereading every media byte just to render the review.
+            if issue.is_none()
+                && !*inbox_valid.get_or_init(|| {
+                    fs::metadata(&f.inbox_path)
+                        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == f.size)
+                })
+            {
+                issue = Some("Verified inbox copy is missing or changed".into());
+            }
+            let mut collision = false;
+            let mut n = 1;
+            loop {
+                let already_used = used.contains(&destination.to_string_lossy().to_string());
+                if !already_used {
+                    match fs::metadata(&destination) {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                        Err(e) => {
+                            return Err(format!("Could not check {}: {e}", destination.display()))
+                        }
+                        Ok(m)
+                            if m.is_file()
+                                && m.len() == f.size
+                                && hash(&destination).ok().as_deref()
+                                    == Some(f.sha256.as_str()) =>
+                        {
+                            break
+                        }
+                        _ => {}
+                    }
+                }
+                collision = true;
+                let stem = Path::new(&f.name)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                let ext = Path::new(&f.name)
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("");
+                let suffix = if ext.is_empty() {
+                    String::new()
+                } else {
+                    format!(".{ext}")
+                };
+                destination = base
+                    .join(&routed_rel)
+                    .join(format!("{stem} (Ingest {n}){suffix}"));
+                n += 1;
+            }
+            if destination.to_string_lossy().encode_utf16().count() > 32760 {
+                issue = Some("Destination path exceeds the Windows path limit".into());
+            }
+            if issue.is_none() {
+                used.insert(destination.to_string_lossy().into_owned());
+            }
+            rows.push(FilingPreview {
+                file_id: f.id.clone(),
+                name: f.name.clone(),
+                role: f.role.clone(),
+                client: client.clone(),
+                destination: destination.to_string_lossy().into_owned(),
+                collision,
+                issue,
+            });
+        }
+    }
+    Ok(rows)
 }
 #[tauri::command]
 pub async fn ingest_lease_status(project_root:String)-> Result<LeaseStatus, String> {
@@ -576,19 +727,28 @@ fn read_lease_status(project_root:&str)->Result<LeaseStatus,String>{
     let root=Path::new(project_root);
     let dir=root.join("_INGEST/state");
     let exists=|name:&str| retry_network_io(||dir.join(name).try_exists()).map_err(|e|e.to_string());
-    let collecting=exists("collector.lock")?;
-    if !collecting && !exists("writer.lock")? {
+    // A collector can coexist with an organiser. An expired collector must
+    // never hide an active writer or offer recovery while that writer works.
+    let heartbeat = |name: &str| -> Result<Option<bool>, String> {
+        match retry_network_io(|| fs::metadata(dir.join(name)).and_then(|m| m.modified())) {
+            Ok(time) => Ok(Some(time.elapsed().is_ok_and(|age| age.as_secs() > 180))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    };
+    let collector = heartbeat("collector.lock")?;
+    let writer = heartbeat("writer.lock")?;
+    let collecting = collector == Some(false) || (collector.is_some() && writer.is_none());
+    let Some(stale) = (if collecting { collector } else { writer }) else {
         retry_network_io(||fs::metadata(root)).map_err(|e|e.to_string())?;
-        return Ok(LeaseStatus{locked:false,owner:None,stale:false,own:false,collecting:false,stopping:false})
-    }
+        return Ok(LeaseStatus{writing:false,locked:false,owner:None,stale:false,own:false,collecting:false,stopping:false})
+    };
     let path=dir.join(if collecting{"collector.lock"}else{"writer.lock"});
     let owner=retry_network_io(||fs::read_to_string(&path)).map_err(|e|e.to_string())?;
-    let modified=fs::metadata(&path).and_then(|m|m.modified()).map_err(|e|e.to_string())?;
-    let stale=modified.elapsed().is_ok_and(|age|age.as_secs()>180);
     let machine=std::env::var("COMPUTERNAME").unwrap_or_else(|_|"unknown".into());
     let own=owner.lines().any(|l|l==format!("machine={machine}"))
         && owner.lines().any(|l|l==format!("pid={}",std::process::id()));
-    Ok(LeaseStatus{locked:true,owner:Some(owner),stale,own,collecting,stopping:collecting&&exists("stop-request")?})
+    Ok(LeaseStatus{writing:writer.is_some(),locked:true,owner:Some(owner),stale,own,collecting,stopping:collecting&&exists("stop-request")?})
 }
 #[tauri::command]
 pub async fn ingest_recover_stale_lease(project_root:String)-> Result<(), String> {
@@ -598,6 +758,7 @@ pub async fn ingest_recover_stale_lease(project_root:String)-> Result<(), String
 pub fn ingest_recover_stale_lease_sync(project_root:String)->Result<(),String>{
  let root=PathBuf::from(project_root);
  let status=read_lease_status(&root.to_string_lossy())?;
+ if !status.stale { return Err("No inactive ingest session is available for recovery".into()); }
  let path=root.join(if status.collecting{"_INGEST/state/collector.lock"}else{"_INGEST/state/writer.lock"});
  let age=fs::metadata(&path).and_then(|m|m.modified()).and_then(|t|t.elapsed().map_err(std::io::Error::other)).map_err(|e|e.to_string())?;
  if age<std::time::Duration::from_secs(180){return Err("Writer lease heartbeat is recent; recovery is not available yet".into());}
@@ -605,8 +766,9 @@ pub fn ingest_recover_stale_lease_sync(project_root:String)->Result<(),String>{
  fs::remove_file(&claimed).map_err(|e|e.to_string())?;
  // Only clean partial files while both writers are excluded. A different PC
  // may already be copying or filing other media in this project.
- let Ok(_collector)=acquire_named_lease(&root,"collector.lock") else {return Ok(())};
+ // Reconcile a pending move even when an old collector lock also remains.
  let _writer=acquire_lease(&root)?;
+ let Ok(_collector)=acquire_named_lease(&root,"collector.lock") else {return Ok(())};
  let journal_path=root.join("_INGEST/state/journal.jsonl");let mut pending=std::collections::HashSet::new();
  if let Ok(contents)=fs::read_to_string(&journal_path){for line in contents.lines(){if let Ok(value)=serde_json::from_str::<serde_json::Value>(line){let path=value.get("temp_path").and_then(|v|v.as_str()).map(PathBuf::from);match value.get("action").and_then(|v|v.as_str()){Some("transfer_started")=>if let Some(p)=path{pending.insert(p);},Some("transfer_completed")=>if let Some(p)=path{pending.remove(&p);},_=>{}}}}}
  let canonical_root=root.canonicalize().map_err(|e|e.to_string())?;for temp in pending{if !is_ingest_temporary(&temp){continue;}if let (Ok(parent),Ok(candidate))=(temp.parent().unwrap_or(Path::new(".")).canonicalize(),temp.canonicalize()){if parent.starts_with(&canonical_root)&&candidate.starts_with(&canonical_root){let _=fs::remove_file(candidate);}}}
@@ -639,13 +801,14 @@ pub async fn ingest_collect(project_root: String, sources: Vec<String>, append: 
     }).await.map_err(|e|e.to_string())?
 }
 
-fn same_source_path(a:&Path,b:&Path)->bool{
-    let key=|path:&Path|{
-        let path=fs::canonicalize(path).unwrap_or_else(|_|path.to_path_buf());
-        let text=path.to_string_lossy().replace('\\',"/");
-        if cfg!(windows){text.to_lowercase()}else{text}
-    };
-    key(a)==key(b)
+fn source_path_key(path: &Path) -> String {
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = path.to_string_lossy().replace('\\', "/");
+    if cfg!(windows) { text.to_lowercase() } else { text }
+}
+
+fn same_source_path(a: &Path, b: &Path) -> bool {
+    source_path_key(a) == source_path_key(b)
 }
 
 #[cfg(test)]
@@ -690,12 +853,13 @@ fn backfill_recording_metadata(root: &Path, state: &mut Manifest, lease: &Writer
         if original.starts_with(&reserved) || same_source_path(&original, Path::new(&file.inbox_path)) { continue; }
         let Ok(before) = fs::metadata(&original) else { continue; };
         if !before.is_file() || before.len() != file.size { continue; }
+        let guard = stable_read(&original);
         report_progress(root,"metadata",&file.name,index,state.files.len());
         if hash_with_lease(&original,Some(lease)).ok().as_deref() != Some(file.sha256.as_str()) { continue; }
         let metadata = recording_metadata::read(&original, file.source_created.as_deref(), file.source_modified.as_deref(), || lease.heartbeat());
         let Ok(after) = fs::metadata(&original) else { continue; };
         if before.len() != after.len() || before.modified().ok() != after.modified().ok()
-            || hash_with_lease(&original,Some(lease)).ok().as_deref() != Some(file.sha256.as_str()) { continue; }
+            || (guard.is_none() && hash_with_lease(&original,Some(lease)).ok().as_deref() != Some(file.sha256.as_str())) { continue; }
         lease.heartbeat()?;
         // Retry temporary probe failures on a later collection, without replacing
         // existing evidence or making unavailable originals a collection error.
@@ -746,7 +910,9 @@ fn collect_files_tracked(
             if completed==0 { transfers::update(tx,"collecting",&path.to_string_lossy(),bytes,size); }
         }else{report_copy_progress(root,path,completed,total,bytes,size,finished);}
     };
-    let inbox = root.join("_INGEST/sources"); fs::create_dir_all(&inbox).map_err(|e| e.to_string())?;
+    let inbox = root.join("_INGEST/sources");
+    // The transfer coordinator creates this once for all its workers.
+    if updates.is_none() { fs::create_dir_all(&inbox).map_err(|e| e.to_string())?; }
     let mut state = if updates.is_some(){Manifest::default()}else{read_manifest(root)?};
     let concurrent=_lease.path.file_name().is_some_and(|n|n=="collector.lock");
     if updates.is_none(){backfill_recording_metadata(root, &mut state, _lease)?;}
@@ -755,17 +921,16 @@ fn collect_files_tracked(
         if concurrent && updates.is_none() && root.join("_INGEST/state/stop-request").exists(){break;}
 
         let src = PathBuf::from(&source);
-        if !src.exists() { return Err(format!("Source is unavailable: {source}")); }
+        let selected = fs::metadata(&src).map_err(|e| format!("Source is unavailable: {source}: {e}"))?;
         let reserved=root.join("_INGEST");if src.starts_with(&reserved)&&!src.starts_with(&inbox){return Err("Choose files from _INGEST/sources; ingest state files are reserved".into());}
         let id = Uuid::new_v4().to_string(); let batch_dir = inbox.join(&id);
-        let selected_root = if src.is_dir() { src.clone() } else { src.parent().unwrap_or(Path::new(".")).to_path_buf() };
+        let selected_root = if selected.is_dir() { src.clone() } else { src.parent().unwrap_or(Path::new(".")).to_path_buf() };
         if src.components().any(|component| component.as_os_str().to_string_lossy().eq_ignore_ascii_case(".pepper")) { return Err("Pepper workspace metadata is not an ingest source.".into()); }
-        let candidates: Vec<PathBuf> = if src.is_file() { if is_ingest_temporary(&src){return Err("Incomplete ingest transfer files cannot be collected".into());}vec![src.clone()] } else {
+        let candidates: Vec<PathBuf> = if selected.is_file() { if is_ingest_temporary(&src){return Err("Incomplete ingest transfer files cannot be collected".into());}vec![src.clone()] } else {
             let mut found=Vec::new();for entry in walkdir::WalkDir::new(&src).follow_links(false).into_iter().filter_entry(|entry|!entry.path().starts_with(&reserved)&&(entry.depth()==0||!entry.file_type().is_dir()||!entry.file_name().to_string_lossy().eq_ignore_ascii_case(".pepper"))){let entry=entry.map_err(|e|e.to_string())?;if entry.file_type().is_file()&&!is_ingest_temporary(entry.path()){found.push(entry.into_path());}}found
         };
-        let required=candidates.iter().filter(|p|!p.starts_with(&inbox)).try_fold(0u64,|sum,p|fs::metadata(p).map(|m|sum.saturating_add(m.len())).map_err(|e|e.to_string()))?;
+        let required = if selected.is_file() && !src.starts_with(&inbox) { selected.len() } else { candidates.iter().filter(|p|!p.starts_with(&inbox)).try_fold(0u64,|sum,p|fs::metadata(p).map(|m|sum.saturating_add(m.len())).map_err(|e|e.to_string()))? };
         let free=available_space(&inbox)?;if required>free.saturating_sub(free/20){return Err(format!("Not enough destination space: need {required} bytes, have {free} bytes available"));}
-        fs::create_dir_all(&batch_dir).map_err(|e| e.to_string())?;
         append_journal(&root,serde_json::json!({"action":"source_started","at":chrono::Utc::now().to_rfc3339(),"source":source.clone(),"batch_id":id.clone()}))?;
         total+=candidates.len().saturating_sub(1);
         phase("inventorying",&source,completed,total);
@@ -777,24 +942,23 @@ fn collect_files_tracked(
             let rel = original.strip_prefix(&selected_root).map_err(|e| e.to_string())?;
             let mut dest = batch_dir.join(rel);
             let in_place=original.starts_with(&inbox);
-            if !in_place { if let Some(parent) = dest.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; } }
+
             let before = fs::metadata(&original).map_err(|e| e.to_string())?;
             let modified = before.modified().ok().and_then(timestamp_ns);
             let created_time=before.created().ok();let created = created_time.and_then(timestamp_ns);
-            // Equal-size media might be a retry, including a path alias. Resolve
-            // identity before copying in that case. Size alone never proves a match.
+            // A different card can have many equal-size clips. Only pre-hash
+            // possible retries, resolving aliases before comparing content.
             let guard = if in_place { None } else { stable_read(&original) };
-            let initial_hash = if guard.is_none() || state.files.iter().any(|file| file.size == before.len()) {
+            let original_key = std::cell::LazyCell::new(|| source_path_key(&original));
+            let retries: Vec<_> = state.files.iter().filter(|file| {
+                file.size == before.len() && (source_path_key(Path::new(&file.source)) == *original_key
+                    || source_path_key(&Path::new(&file.source).join(&file.relative_path)) == *original_key)
+            }).collect();
+            let initial_hash = if guard.is_none() || !retries.is_empty() {
                 phase("verifying",&original.to_string_lossy(),completed,total);
                 Some(hash_with_lease(&original,Some(_lease))?)
             } else { None };
-            // Retry identity is the original path AND its content, not merely a
-            // matching filename/hash on another card. Keep existing decisions/IDs.
-            if let Some(existing)=state.files.iter().find(|file|{
-                initial_hash.as_ref() == Some(&file.sha256)
-                    && (same_source_path(Path::new(&file.source),&original)
-                        || same_source_path(&Path::new(&file.source).join(&file.relative_path),&original))
-            }){
+            if let Some(existing) = retries.into_iter().find(|file| initial_hash.as_ref() == Some(&file.sha256)) {
                 let existing_copy=Path::new(&existing.inbox_path);
                 let digest=hash_with_lease(existing_copy,Some(_lease)).map_err(|e|format!("Could not verify previously collected copy {}: {e}",existing_copy.display()))?;
                 if digest!=existing.sha256{return Err(format!("Previously collected copy has changed: {}",existing_copy.display()));}
@@ -812,6 +976,7 @@ fn collect_files_tracked(
                 original_hash=initial_hash.ok_or("Missing in-place source digest")?;
                 None
             }else{
+                fs::create_dir_all(dest.parent().ok_or("Missing batch directory")?).map_err(|e| e.to_string())?;
                 let tmp = dest.with_extension(format!("{}.partial", Uuid::new_v4()));
                 append_journal(&root,serde_json::json!({"action":"transfer_started","at":chrono::Utc::now().to_rfc3339(),"temp_path":tmp,"inbox_path":dest,"file_id":Uuid::new_v4().to_string()}))?;
                 copy_progress(&original,completed,total,0,before.len(),&completed_sources);
@@ -857,7 +1022,6 @@ fn collect_files_tracked(
             completed+=1;completed_sources.push(original.to_string_lossy().into_owned());copy_progress(&original,completed,total,before.len(),before.len(),&completed_sources);
         }
         append_journal(&root,serde_json::json!({"action":"source_complete","at":chrono::Utc::now().to_rfc3339(),"source":source.clone(),"batch_id":id,"files":completed}))?;
-        if fs::read_dir(&batch_dir).map(|mut d|d.next().is_none()).unwrap_or(false){let _=fs::remove_dir(&batch_dir);}
     }
     if updates.is_some(){Ok(state)}else if concurrent {read_manifest(root)}else{write_manifest(root,&state)?;Ok(state)}
 }
@@ -1013,7 +1177,7 @@ fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option
         let all_targets = targets.clone();
         if let Some(eligible)=eligible_client_paths.as_ref(){targets.retain(|(_,relative)|eligible.contains(relative));}
         if targets.is_empty(){continue;}
-        report("Checking inbox",&f.name,completed,0.0);
+        report("Organising",&f.name,completed,0.0);
         let legacy_rel=role_destination(&f.role).ok_or_else(||format!("Choose a media type for {} before organising",f.name))?;
         let source=PathBuf::from(&f.inbox_path);
         let changed = || format!("Inbox file is missing or changed: {}", f.name);
@@ -1021,8 +1185,9 @@ fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option
             return Err(changed());
         }
         let mut inbox_checked = false;
-        let check_inbox = |checked: &mut bool| -> Result<(), String> {
+        let check_inbox = |checked: &mut bool, checked_index: usize| -> Result<(), String> {
             if !*checked {
+                report("Checking inbox",&f.name,checked_index,0.0);
                 if hash_with_lease(&source, Some(_lease))? != f.sha256 { return Err(changed()); }
                 *checked = true;
             }
@@ -1033,7 +1198,7 @@ fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option
             if eligible_client_paths.as_ref().is_some_and(|paths|!paths.contains(&relative)){continue;}
             if client.is_empty()||client=="_INGEST"||!valid_client_name(&client)||!valid_client_path(&relative){return Err(format!("Invalid client destination: {client}"));}
             let client_root=root.join(&relative);if !client_root.is_dir(){return Err(format!("Client no longer exists: {client} ({relative})"));}
-            if f.destinations.iter().any(|d|Path::new(d).parent().map(|p|p.starts_with(&client_root)).unwrap_or(false)){check_inbox(&mut inbox_checked)?;completed+=1;continue;}
+            if f.destinations.iter().any(|d|Path::new(d).parent().map(|p|p.starts_with(&client_root)).unwrap_or(false)){check_inbox(&mut inbox_checked, completed)?;completed+=1;continue;}
             let rel=if let Some(purpose)=role_purpose(&f.role){crate::workspace::destination_for_client_in_config(&client_root,purpose,None)?.unwrap_or_else(||legacy_rel.to_string())}else{legacy_rel.to_string()};
             let dir=client_root.join(rel);if !dir.is_dir(){return Err(format!("Client destination folder is missing: {}",dir.display()));}
             let canonical_root=root.canonicalize().map_err(|e|e.to_string())?;let canonical_client=client_root.canonicalize().map_err(|e|e.to_string())?;let canonical_dir=dir.canonicalize().map_err(|e|e.to_string())?;
@@ -1048,7 +1213,7 @@ fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option
             let reuse = loop {
                 if !dest.try_exists().map_err(|e| e.to_string())? { break false; }
                 if fs::metadata(&dest).is_ok_and(|m| m.is_file() && m.len() == f.size) {
-                    check_inbox(&mut inbox_checked)?;
+                    check_inbox(&mut inbox_checked, completed)?;
                     if hash_with_lease(&dest, Some(_lease)).ok().as_deref() == Some(&f.sha256) {
                         break true;
                     }
@@ -1517,6 +1682,39 @@ mod tests {
         HASH_READS.with(|reads| reads.take())
     }
 
+    #[test]
+    #[ignore = "Local ingest benchmark with generated equal-size clips"]
+    fn measure_ingest_batch() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("show");
+        let card = temp.path().join("card");
+        fs::create_dir_all(root.join("Client/01_MEDIA/080_MISCELLANEOUS")).unwrap();
+        fs::create_dir_all(&card).unwrap();
+        for n in 0..6 {
+            fs::write(card.join(format!("clip{n}.bin")), vec![n; 32*1024*1024]).unwrap();
+        }
+        let project = root.to_string_lossy().into_owned();
+        let start = std::time::Instant::now();
+        let mut state = collect_sync(project.clone(), vec![card.to_string_lossy().into_owned()]).unwrap();
+        eprintln!("Collect {:?}, {} standalone hashes", start.elapsed(), take_hash_reads().len());
+        assert_eq!(state.files.len(), 6);
+        for f in &mut state.files {
+            f.client = Some("Client".into());
+            f.role = "Miscellaneous".into();
+        }
+        write_manifest(&root, &state).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..100 {
+            let rows = preview_filing_sync(project.clone(), None).unwrap();
+            assert_eq!(rows.len(), 6);
+            assert!(rows.iter().all(|r| r.issue.is_none()));
+        }
+        eprintln!("100 previews {:?}", start.elapsed());
+        let start = std::time::Instant::now();
+        assert!(file_sync(project).unwrap().files.iter().all(|f| f.status == "Filed"));
+        eprintln!("Organise {:?}, {} standalone hashes", start.elapsed(), take_hash_reads().len());
+    }
+
     #[cfg(windows)]
     #[test]
     fn guarded_collection_reads_back_only_the_copy_and_rechecks_retries() {
@@ -1540,6 +1738,14 @@ mod tests {
         assert_eq!(fs::read(&inbox).unwrap(), fs::read(&src).unwrap());
         assert_eq!(import().files.len(), 1);
         assert_eq!(take_hash_reads(), vec![src.clone(), inbox]);
+        let other = temp.path().join("other.wav");
+        fs::copy(&src, &other).unwrap();
+        let next = collect_with_lease(&root, vec![other.to_string_lossy().into_owned()], &lease).unwrap();
+        assert_eq!(next.files.len(), 2);
+        assert_eq!(next.files[1].duplicate_of.as_ref(), Some(&next.files[0].id));
+        let reads = take_hash_reads();
+        assert_eq!(reads.len(), 1);
+        assert!(is_ingest_temporary(&reads[0]));
         let writer = fs::OpenOptions::new().write(true).open(&src).unwrap();
         assert!(stable_read(&src).is_none());
         drop(writer);
@@ -1586,12 +1792,14 @@ mod tests {
         write_manifest(&root, &state).unwrap();
         let dest = dir.join("take.wav");
         fs::write(&inbox, b"tampered").unwrap();
+        filetime::set_file_mtime(&inbox, filetime::FileTime::from_unix_time(1600000000, 0)).unwrap();
         assert!(file_sync(project.clone()).err().unwrap().contains("changed"));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         assert!(read_manifest(&root).unwrap().files[0].destinations.is_empty());
         assert_eq!(fs::read(&src).unwrap(), b"original");
 
         fs::write(&inbox, b"original").unwrap();
+        filetime::set_file_mtime(&inbox, filetime::FileTime::from_unix_time(1600000000, 0)).unwrap();
         take_hash_reads();
         let filed = file_sync(project.clone()).unwrap();
         assert_eq!(filed.files[0].status, "Filed");
@@ -1614,6 +1822,7 @@ mod tests {
         assert_eq!(fs::read(&dest).unwrap(), b"original");
 
         fs::write(&inbox, b"original").unwrap();
+        filetime::set_file_mtime(&inbox, filetime::FileTime::from_unix_time(1600000000, 0)).unwrap();
         fs::write(&dest, b"different size").unwrap();
         take_hash_reads();
         preview_filing_sync(project.clone(), None).unwrap();
@@ -1630,7 +1839,7 @@ mod tests {
         let a=root.join("Client_A/01_MEDIA/040_AUDIO_RAW");let b=root.join("Client_B/01_MEDIA/040_AUDIO_RAW");
         fs::create_dir_all(&inbox).unwrap();fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
         let incoming=inbox.join("REC.wav");fs::write(&incoming,b"recording").unwrap();fs::write(a.join("REC.wav"),b"existing different").unwrap();
-        let digest=hash(&incoming).unwrap();let mut state=Manifest{schema_version:1,files:vec![IngestFile{id:"one".into(),batch_id:"batch".into(),collected_at:None,newly_collected:false,name:"REC.wav".into(),source:"card".into(),source_name:"card".into(),relative_path:"REC.wav".into(),inbox_path:incoming.to_string_lossy().into_owned(),role:"Raw audio".into(),size:9,sha256:digest.clone(),source_modified:None,source_created:None,recording_metadata:None,timestamp_warning:None,status:"Verified".into(),group_id:Some("group-one".into()),group_name:Some("Interview".into()),client:None,clients:vec!["Client_A".into(),"Client_B".into()],client_paths:vec!["Client_A".into(),"Client_B".into()],destinations:vec![],duplicate_of:None,counterpart_id:None}],reviewed_groups:vec![]};
+        let digest=hash(&incoming).unwrap();let mut state=Manifest{schema_version:1,pending_organise:vec![],files:vec![IngestFile{id:"one".into(),batch_id:"batch".into(),collected_at:None,newly_collected:false,name:"REC.wav".into(),source:"card".into(),source_name:"card".into(),relative_path:"REC.wav".into(),inbox_path:incoming.to_string_lossy().into_owned(),role:"Raw audio".into(),size:9,sha256:digest.clone(),source_modified:None,source_created:None,recording_metadata:None,timestamp_warning:None,status:"Verified".into(),group_id:Some("group-one".into()),group_name:Some("Interview".into()),client:None,clients:vec!["Client_A".into(),"Client_B".into()],client_paths:vec!["Client_A".into(),"Client_B".into()],destinations:vec![],duplicate_of:None,counterpart_id:None}],reviewed_groups:vec![]};
         write_manifest(&root,&state).unwrap();state=file_sync(root.to_string_lossy().into_owned()).unwrap();
         assert_eq!(state.files[0].status,"Filed");assert_eq!(state.files[0].destinations.len(),2);assert!(incoming.exists());
         assert!(state.files[0].destinations.iter().all(|p|hash(Path::new(p)).unwrap()==digest));
@@ -1674,9 +1883,33 @@ mod tests {
     fn lease_prevents_a_second_writer_and_backup_recovers_corrupt_manifest(){
         let temp=tempfile::tempdir().unwrap();let root=temp.path().join("show");fs::create_dir_all(&root).unwrap();
         let _lease=acquire_lease(&root).unwrap();assert!(acquire_lease(&root).is_err());drop(_lease);
-        let first=Manifest{schema_version:1,files:vec![],reviewed_groups:vec![]};write_manifest(&root,&first).unwrap();
-        let second=Manifest{schema_version:1,files:vec![],reviewed_groups:vec!["Interview".into()]};write_manifest(&root,&second).unwrap();
+        let first=Manifest{schema_version:1,pending_organise:vec![],files:vec![],reviewed_groups:vec![]};write_manifest(&root,&first).unwrap();
+        let second=Manifest{schema_version:1,pending_organise:vec![],files:vec![],reviewed_groups:vec!["Interview".into()]};write_manifest(&root,&second).unwrap();
         fs::write(manifest_path(&root),b"not json").unwrap();let recovered=read_manifest(&root).unwrap();assert!(recovered.reviewed_groups.is_empty());
+    }
+
+    #[test]
+    fn live_writer_takes_priority_over_expired_collector() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join("_INGEST/state");
+        fs::create_dir_all(&dir).unwrap();
+        let collector = dir.join("collector.lock");
+        let writer = dir.join("writer.lock");
+        fs::write(&collector, "machine=old").unwrap();
+        fs::write(&writer, "machine=organiser").unwrap();
+        let project = root.to_string_lossy();
+        let overlap = read_lease_status(&project).unwrap();
+        assert!(overlap.collecting && overlap.writing && !overlap.stale);
+        assert!(ingest_recover_stale_lease_sync(project.to_string()).is_err());
+        filetime::set_file_mtime(&collector, filetime::FileTime::from_unix_time(0,0)).unwrap();
+        let status = read_lease_status(&project).unwrap();
+        assert!(status.locked && !status.stale && !status.collecting);
+        assert_eq!(status.owner.as_deref(), Some("machine=organiser"));
+        assert!(ingest_recover_stale_lease_sync(project.to_string()).is_err());
+        assert!(collector.exists() && writer.exists());
+        fs::remove_file(writer).unwrap();
+        assert!(read_lease_status(&project).unwrap().stale);
     }
 
     #[test]
@@ -1695,7 +1928,7 @@ pub struct SourcePlan { revision:String, sources:Vec<serde_json::Value> }
 pub mod decisions;
 fn read_source_plan(root:&Path)->Result<SourcePlan,String>{
     let path=root.join("_INGEST/state/selection.json");
-    match retry_network_io(||fs::read(&path)){Ok(data)=>serde_json::from_slice(&data).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{retry_network_io(||fs::metadata(root)).map_err(|e|e.to_string())?;Ok(SourcePlan::default())},Err(e)=>Err(e.to_string())}
+    match retry_network_io(||snapshot::read(&path)){Ok(data)=>serde_json::from_slice(&data).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{retry_network_io(||fs::metadata(root)).map_err(|e|e.to_string())?;Ok(SourcePlan::default())},Err(e)=>Err(e.to_string())}
 }
 #[tauri::command]
 pub async fn ingest_source_plan(project_root:String)->Result<SourcePlan,String>{

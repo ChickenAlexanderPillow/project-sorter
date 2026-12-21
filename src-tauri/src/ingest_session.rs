@@ -23,7 +23,7 @@ fn contains(root: &str, path: &str) -> bool {
     path == root || path.starts_with(&(root + "/"))
 }
 pub(super) fn read_session(root: &Path) -> Result<Option<CopySession>, String> {
-    match retry_network_io(|| fs::read(root.join("_INGEST/state/copy-session.json"))) {
+    match retry_network_io(|| snapshot::read(&root.join("_INGEST/state/copy-session.json"))) {
         Ok(bytes) => {
             let mut session: CopySession =
                 serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -69,7 +69,8 @@ fn save_inventory(
         .collect::<std::collections::HashSet<_>>();
     for selected in sources {
         let selected = Path::new(selected);
-        let files: Vec<PathBuf> = if selected.is_dir() {
+        let is_dir = selected.is_dir();
+        let files: Vec<PathBuf> = if is_dir {
             walkdir::WalkDir::new(selected)
                 .follow_links(false)
                 .into_iter()
@@ -103,7 +104,7 @@ fn save_inventory(
                 .and_then(|v| v.get("source_root"))
                 .and_then(|v| v.as_str())
                 .filter(|p| contains(p, &text));
-            let fallback = if selected.is_dir() {
+            let fallback = if is_dir {
                 selected
             } else {
                 path.parent().unwrap_or(selected)

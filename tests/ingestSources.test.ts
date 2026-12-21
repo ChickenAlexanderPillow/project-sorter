@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {visibleIngestSources,ingestSourceGroups,sourceContains,type CopySession} from '../src/components/ingestSources.ts';
+import {verifiedOrigins,sourceCardLabel,visibleIngestSources,ingestSourceGroups,sourceContains,type CopySession} from '../src/components/ingestSources.ts';
 const file=(path:string,root='E:/',label='Camera card')=>({path,name:path.split('/').pop()!,kind:'video',role:'Full-resolution video',size:100,modified:'123',source_root:root,source_label:label,device_root:root,removable:true});
 const a=file('E:/A.mp4'),b=file('E:/B.mp4'),c=file('F:/C.mp4','F:/','Audio recorder');
 const progress={phase:'collecting',source:b.path,bytes_copied:42,file_size:100,completed_sources:[a.path]};
@@ -44,4 +44,19 @@ test('each active source shows its own file and phase, with no early copied tick
  const both={...progress,transfers:[progress,{...progress,source:c.path,phase:'verifying'}]};
  const groups=ingestSourceGroups([a,b,c],[verified(a)],both,true);
  assert.deepEqual(groups.map(g=>[g.current?.path,g.phase,g.done]),[[b.path,'collecting',1],[c.path,'verifying',0]]);
+});
+
+test('idle import ignores a previous folder inventory, retaining a paused plan',()=>{
+ const old={...a,removable:false,device_root:undefined};
+ const paused={...b,removable:false,device_root:undefined};
+ assert.deepEqual(visibleIngestSources([paused],{...session,sources:[old,paused]},null,false).map(f=>f.path),[b.path]);
+});
+test('verified media is independent of the current copy and excludes filed or unverified files',()=>{
+ const row=(path:string)=>verified(file(path));
+ const rows=[row('F:/PRIVATE/M4ROOT/CLIP/C0778.MP4'),row('D:/00001_Guest.WAV'),row('D:/00002_Guest.WAV'),row('D:/00003_Interviewer.WAV'),{...verified(a),status:'Filed'},{...verified(b),sha256:''}];
+ assert.deepEqual(verifiedOrigins(rows).map(o=>[o.label,o.count]),[['Camera',1],['Guest',2],['Interviewer',1]]);
+});
+test('same-named folders show the distinguishing ancestor',()=>{
+ const roots=['Z:/shoot-002/Event/Main Camera','Z:/shoot-004/Event/Main Camera'];
+ assert.equal(sourceCardLabel(roots[1],'Main Camera',roots),'shoot-004 / Main Camera');
 });

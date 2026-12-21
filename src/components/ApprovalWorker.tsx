@@ -14,7 +14,7 @@ type Pool = {
   revision: string;
   workerId: string;
   workers: Row[];
-  jobs: { workerId?: string; stage?: string; name: string; id: string; state: string; progress: number }[];
+  jobs: { workerId?: string; client?: string; stage?: string; name: string; id: string; state: string; progress: number }[];
   error?: string;
 };
 

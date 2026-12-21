@@ -91,7 +91,23 @@ fn probe(
                 }
                 break;
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                // Wake at process exit instead of rounding every short probe up to 50 ms.
+                #[cfg(windows)]
+                {
+                    use std::os::windows::io::AsRawHandle;
+                    #[link(name = "kernel32")]
+                    unsafe extern "system" {
+                        fn WaitForSingleObject(handle: *mut std::ffi::c_void, ms: u32) -> u32;
+                    }
+                    // The child owns the process handle for the entire bounded wait.
+                    if unsafe { WaitForSingleObject(child.as_raw_handle(), 50) } == u32::MAX {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+                #[cfg(not(windows))]
+                std::thread::sleep(Duration::from_millis(50));
+            }
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();

@@ -20,7 +20,13 @@ export function visibleIngestSources(draft:SourceMedia[],session:CopySession|nul
   const inventory=session?.sources.map(file=>({...file,remote:!session.local,source_machine:session.machine,in_session:true}))||[];
   const sources:SourceMedia[]=[];const seen=new Set<string>();
   const localDraft=draft.map(file=>({...file,in_session:false,source_machine:file.source_machine||(session?.local?session.machine:undefined)}));
-  const ordered=active||!session?.local?[...inventory,...localDraft]:[...localDraft,...inventory];
+  // A session persists after completion. Only the saved plan can be resumed.
+  const planned=new Map(localDraft.map(file=>[key(file.path),file]));
+  const retained=active?inventory:inventory.filter(file=>{
+    const current=planned.get(key(file.path));
+    return current&&current.size===file.size&&current.modified===file.modified;
+  });
+  const ordered=active||!session?.local?[...retained,...localDraft]:[...localDraft,...retained];
   for(const file of ordered){const identity=key(file.path);if(!seen.has(identity)){seen.add(identity);sources.push(file);}}
   // Older importers may not have published an inventory yet. Still display
   // the current transfer without pretending that its source is on this PC.
@@ -28,6 +34,37 @@ export function visibleIngestSources(draft:SourceMedia[],session:CopySession|nul
     sources.push({path:progress.source,name:basename(progress.source),kind:'unknown',role:'Unclassified supporting file',size:progress.file_size,remote:true,unknown_queue:true});
   }
   return sources;
+}
+
+// Historical paths describe where media came from, never a connected device.
+export function verifiedOrigins(files:Copied[]){
+  const origins=new Map<string,{root:string;label:string;count:number}>();
+  for(const file of files){
+    if(file.status!=='Verified'||!file.sha256)continue;
+    const end=file.source.length-basename(file.source).length;
+    const root=file.source.slice(0,end===3&&file.source[1]===':'?end:Math.max(0,end-1))||file.source;
+    const track=basename(file.source).match(/^\d+[_ -](.+)\.wav$/i)?.[1];
+    const label=track||(/[\\/]M4ROOT[\\/]CLIP$/i.test(root)?'Camera':basename(root));
+    const id=key(root)+'|'+(track||'').toLowerCase();
+    const origin=origins.get(id)??{root,label,count:0};
+    origin.count++;
+    origins.set(id,origin);
+  }
+  return [...origins.values()];
+}
+
+export function sourceCardLabel(root:string,label:string,roots:string[]){
+  if(roots.length<2)return label;
+  const parts=root.split(/[\\/]/).filter(Boolean);
+  const others=roots.filter(path=>key(path)!==key(root)).map(path=>key(path).split('/'));
+  for(let depth=2;depth<=parts.length;depth++){
+    const parent=parts[parts.length-depth];
+    if(others.every(path=>path[path.length-depth]!==parent.toLowerCase())){
+      const short=parent.replace(/-\d{8}T\d{6}Z-\d+-(\d+)$/,' $1');
+      return short+' / '+label;
+    }
+  }
+  return root;
 }
 export function ingestSourceGroups(sources:SourceMedia[],copied:Copied[],progress:CopySnapshot|null,active:boolean){
   const groups=new Map<string,{id:string;root:string;label:string;machine:string;remote:boolean;deviceRoot:string|null;removable:boolean;files:SourceMedia[]}>();

@@ -37,6 +37,21 @@ sealed class RenderChildren : IDisposable
     readonly Process process;
     readonly Task<string> stdout;
     readonly Task<string> stderr;
+    volatile int encodedPercent;
+    public int EncodedPercent => encodedPercent;
+
+    async Task<string> ReadRenderOutput(StreamReader reader)
+    {
+        var output = new System.Text.StringBuilder();
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            if (line.StartsWith("encoded-percent=", StringComparison.Ordinal) &&
+                int.TryParse(line.AsSpan("encoded-percent=".Length), out var percent) && percent is >= 0 and <= 100)
+                encodedPercent = percent;
+            else output.AppendLine(line);
+        }
+        return output.ToString();
+    }
     readonly Stopwatch clock = Stopwatch.StartNew();
     public string Action { get; }
     public bool Done => process.HasExited || clock.Elapsed.TotalHours >= 3;
@@ -70,7 +85,7 @@ sealed class RenderChildren : IDisposable
             start.ArgumentList.Add(Path.GetFullPath(Path.Combine(scripts, "../media-tools/ffprobe.exe")));
         }
         process = Process.Start(start) ?? throw new IOException("Node failed to start");
-        stdout = process.StandardOutput.ReadToEndAsync();
+        stdout = action == "render" ? ReadRenderOutput(process.StandardOutput) : process.StandardOutput.ReadToEndAsync();
         stderr = process.StandardError.ReadToEndAsync();
     }
 

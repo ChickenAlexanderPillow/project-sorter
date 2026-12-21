@@ -22,6 +22,7 @@ sealed class ApprovalFiles(Store store, Profile profile)
     public string Scripts => AppContext.BaseDirectory;
     public string Root => store.Root;
     public static string Folder(string alias) => alias[..(alias.IndexOf(Export + "/", StringComparison.Ordinal) + Export.Length)];
+    public static string ClientFolder(string alias) => Folder(alias)["media/".Length..^Export.Length];
     public static string ReviewName(string input) => Path.GetFileNameWithoutExtension(input) + "_APPROVAL_1080p_WM_TC.mp4";
     public static string Marker(Job job) => Folder(job.Source.Alias) + "/APPROVAL/JSON/.staging/" +
         ReviewName(job.Prepared!.Canonical) + ".progress.json";

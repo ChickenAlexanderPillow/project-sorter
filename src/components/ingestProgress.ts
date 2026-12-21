@@ -35,7 +35,7 @@ export function recategorizePendingFiles<T extends {id:string;status:string;role
 }
 
 export function copySessionActive(lease:{locked:boolean;stale:boolean;collecting?:boolean},progress:{phase:string}|null):boolean{
-  return lease.locked&&!lease.stale&&(Boolean(lease.collecting)||['collecting','inventorying','metadata','verifying'].includes(progress?.phase||''));
+  return lease.locked&&!lease.stale&&(lease.collecting??['collecting','inventorying','metadata','verifying'].includes(progress?.phase||''));
 }
 export function currentFilePercent(progress:{phase:string;bytes_copied:number;file_size:number}|null):number|null{
   return progress?.phase==='collecting'&&progress.file_size>0?Math.min(100,Math.max(0,Math.floor(progress.bytes_copied/progress.file_size*100))):null;

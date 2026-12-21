@@ -6,7 +6,7 @@ Started 18 December 2026. Keep the original proposal numbers when discussing cha
 |---|---|---|---|
 | 1 | Persistent local SQLite project index | Backlog | Compare cold and warm project opens. Reconcile changes from another PC, retain full refresh and flag stale offline data. The NAS remains authoritative. |
 | 2 | Stop polling every client for approval progress | Part of the [Docker to Pepper handover](RENDER_POOL_PROGRESS.md) | After cutover, check idle directory reads on both PCs. Verify active progress, completion and recovery without per-client staging scans every five seconds. No separate watcher change planned. |
-| 3 | Reduce large media transfers in Collect and Organise | Implemented and NAS smoke-tested, bandwidth measurement pending | Count whole-file passes, test corruption and retries, then compare elapsed time and SMB bytes on matched workloads. See below. |
+| 3 | Reduce large media transfers in Collect and Organise | Same-volume moves tested locally and on NAS. SMB measurements pending | Count whole-file passes, test corruption and retries, then compare elapsed time and SMB bytes on matched workloads. See below. |
 | 4 | Share project change discovery between PCs | Backlog | Review what the Pepper approval workers already provide before adding a service. Verify both PCs converge after disconnection and retain direct NAS fallback. |
 | 5 | Reuse media analysis across workflows | Backlog | Count probes for unchanged media across Collect, Edit, Project Health, Review and Publish. Reuse metadata, hashes, thumbnails, waveforms and transcript availability where safe. Invalidate on change. |
 | 6 | Schedule background work by priority | Backlog | Measure playback and interaction during Collect, Publish, approval processing, indexing and rendering. Preserve active transfers and writer heartbeats. |
@@ -18,6 +18,20 @@ Started 18 December 2026. Keep the original proposal numbers when discussing cha
 Consider an Advanced performance monitor for directory scans, full-file reads, copied bytes, verification time, refresh duration, background work and cache hits. Keep application I/O counts separate from actual SMB traffic.
 
 ## 3. Collect and Organise
+
+### 21 December 2026 - Skip full readback on unchanged moves
+
+- Supersedes the staged checksum step below. After Collect verifies the copy, Organise checks the staged file type, size and preserved modification time. It confirms the published file before committing. A missing, uncertain or changed timestamp triggers SHA-256. A size mismatch stops filing. A same-size change preserving modification time can go undetected.
+- Full verification remains for actual copies, reuse of existing destinations and recovery of a published move. Collision tests cover both normal moves and fallback verification.
+- Local six-file benchmark (192 MiB) took 63 ms for Organise with zero full-file hashes, down from 146 ms. Rust library suite passed 192 tests with 9 ignored. Ran the benchmark and `organise_live_nas` separately. Temporary fixtures under `Z:\Pepper-QA-1812` confirmed zero hashes for a normal move, shared assignments, retries and recovery. The test directory was removed. No release or production bandwidth measurement.
+
+### 21 December 2026 - Import, review and verification
+
+- Collect checks source identity before pre-hashing equal-size media. Guarded new files still get a streaming SHA-256 and independent destination readback. Retries recheck the existing copy. A Windows read guard also avoids a second hash during legacy metadata backfill. Short FFprobe calls wake on process exit.
+- Large-file verification overlaps reading and hashing with two bounded buffers. The same loop handles Collect and Organise. Folder and routing results last for one preview only. Confirmation reads the manifest once under the writer lease and checks the review against that snapshot.
+- The workspace shares its first manifest load with polling. Unassigned arrivals leave an open review alone. Polling still runs every 750 ms and respects outstanding edits.
+- Run `cargo test --manifest-path src-tauri/Cargo.toml --lib measure_ingest_batch -- --ignored --nocapture` on Windows. One local before/after comparison with six generated 32 MiB files, one client and no collisions gave Collect 1.625 s to 1.371 s, 100 backend previews 62.1 ms to 37.2 ms, and Organise 175 ms to 146 ms. Standalone Collect hashes fell from 11 to 6, saving 160 MiB of source reads. These timings cover synchronous backend calls on local disk. Camera formats, shared NAS loads and live UI timing remain unmeasured.
+- Rust library suite passed 189 tests with 9 ignored. The benchmark above passed separately. TypeScript and 25 ingest tests passed.
 
 ### 18 December 2026 - move-first Organise
 

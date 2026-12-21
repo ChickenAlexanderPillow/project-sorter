@@ -88,3 +88,8 @@ test('both transfers contribute once and verification gates completion',()=>{
  progress.completed_sources.push(b.path);
  assert.equal(overallCopiedPercent(progress,sources),100);
 });
+
+test('a live writer with an expired collector cannot revive retained copy progress',()=>{
+ assert.equal(copySessionActive({locked:true,stale:false,collecting:false},snapshot('F:/C0090.MP4')),false);
+ assert.equal(copySessionActive({locked:true,stale:false,collecting:true},null),true);
+});

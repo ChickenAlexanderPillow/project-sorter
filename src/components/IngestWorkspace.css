@@ -390,3 +390,11 @@
 .ig-source-transfer-label{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:10px;margin-top:7px;color:#bbb}
 
 .ig-ingest-computer{font-size:10px;color:#999;padding-left:20px;line-height:1.4}
+
+.ig-origins,.ig-transfer-title{font-size:11px;color:#b3b3b3;margin-bottom:10px}
+.ig-origins summary{cursor:pointer;width:fit-content}
+.ig-origins summary:hover{color:#eee}
+.ig-origins>div{display:flex;gap:12px;margin:6px 0 0 14px}
+.ig-origins strong{font-weight:500;flex:none;color:#ddd}
+.ig-origins strong{max-width:30%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ig-origins span{text-align:left;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}

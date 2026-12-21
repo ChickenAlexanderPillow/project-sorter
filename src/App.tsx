@@ -53,6 +53,7 @@ import "./App.css";
 import "./components/ClientStatus.css";
 import { IntegrationBrand } from "./components/IntegrationBrand";
 import { ApprovalWorker, useApprovalPool } from "./components/ApprovalWorker";
+import { approvalCopyProgress } from "./components/approvalCopyProgress";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { StudioMailPeopleSettings, StudioMailSettings } from "./components/StudioMailSettings";
 import { WorkspaceSettings } from "./components/WorkspaceSettings";
@@ -452,6 +453,7 @@ type ClientListRowProps = {
   publishingClientPath: string | null;
   clipPublishStates: Record<string, "Queued" | "Publishing">;
   publishProgress: PublishProgress | null;
+  copyPercent: number | null;
   hoverClientRef: RefObject<string | null>;
   workspaceTypeNames: Record<string, string>;
   frameIoConfigured: boolean;
@@ -474,7 +476,7 @@ type ClientListRowProps = {
 };
 
 const ClientListRow = memo(function ClientListRow({
-  client, index, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, actions,
+  client, index, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, actions,
 }: ClientListRowProps) {
   const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
 
@@ -535,7 +537,7 @@ const ClientListRow = memo(function ClientListRow({
   const publishingProgressPercent = publishingThisClient && publishProgress?.client_path === client.path && publishProgress.total > 0
     ? Math.max(0, Math.min(100, Math.floor(publishProgress.completed / publishProgress.total * 100)))
     : null;
-  const operationProgressActive = publishingThisClient || latestFrameIoBusy;
+  const operationProgressActive = publishingThisClient || latestFrameIoBusy || copyPercent !== null;
   const frameIoUploadLabel = latestFrameIoState === "uploading"
     ? uploadPercent !== null ? `Uploading ${uploadPercent}%` : "Uploading…"
     : latestFrameIoState === "processing" ? "Processing on Frame.io…"
@@ -799,9 +801,9 @@ const ClientListRow = memo(function ClientListRow({
           <span className="client-operation-progress">
             <progress
               className="frameio-upload-progress"
-              value={publishingThisClient ? publishingProgressPercent ?? 0 : latestFrameIoBusy ? approvalProgressPercent : undefined}
+              value={publishingThisClient ? publishingProgressPercent ?? 0 : latestFrameIoBusy ? approvalProgressPercent : copyPercent ?? undefined}
               max={100}
-              aria-label={publishingThisClient ? "Publishing export" : latestFrameIoBusy ? "Uploading approval to Frame.io" : exportProgressLabel}
+              aria-label={publishingThisClient ? "Publishing export" : latestFrameIoBusy ? "Uploading approval to Frame.io" : "Creating approval copy"}
             />
           </span>
         ) : <>
@@ -3945,6 +3947,7 @@ export default function App() {
                   publishingClientPath={publishingClientPath}
                   clipPublishStates={clipPublishStates}
                   publishProgress={publishProgress?.client_path === client.path ? publishProgress : null}
+                  copyPercent={approvalCopyProgress(workspaceRoot, client.path, approvalPool)}
                   hoverClientRef={hoverClientRef}
                   workspaceTypeNames={workspaceTypeNames}
                   frameIoConfigured={frameIoConfigured}

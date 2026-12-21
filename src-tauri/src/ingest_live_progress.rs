@@ -52,7 +52,12 @@ fn instant(value: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
     chrono::DateTime::parse_from_rfc3339(value).ok()
 }
 pub(super) fn read(root: &Path) -> Result<Option<IngestProgress>, String> {
-    let primary = fs::read(root.join("_INGEST/state/progress.json"));
+    let primary = super::snapshot::read(&root.join("_INGEST/state/progress.json"));
+    // A stale snapshot cannot confirm a current transfer. Let the lease and
+    // manifest refresh independently instead of retaining old activity.
+    if primary.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock) {
+        return Ok(None);
+    }
     let primary_error = primary
         .as_ref()
         .err()

@@ -38,7 +38,15 @@ mod tests {
             progress = n;
         }).unwrap();
         assert_eq!(progress, data.len() as u64);
-        assert_eq!(digest, hash(&src).unwrap());
+        assert_eq!(digest, format!("{:x}", Sha256::digest(&data)));
+        let mut checked = 0;
+        assert_eq!(digest, hash_with_progress(&dst, Some(&lease), |n| {
+            assert!(n > checked);
+            checked = n;
+        }).unwrap());
+        assert_eq!(checked, progress);
+        let err = stream_chunks(fs::File::open(&src).unwrap(), |_| {}, |_| Err("stop".into()));
+        assert_eq!(err.unwrap_err(), "stop");
         assert_eq!(fs::read(dst).unwrap(), data);
     }
 
@@ -412,6 +420,23 @@ fn edit_media(
     Ok((state, plan))
 }
 
+// Persist confirmed IDs before the first move. A later collector may add new
+// verified files, so a retry must never assume all current files were reviewed.
+pub(super) fn checkpoint_review(
+    root: &Path,
+    state: &mut Manifest,
+    ids: &std::collections::HashSet<String>,
+    lease: &WriterLease,
+) -> Result<(), String> {
+    lease.check_owner()?;
+    let previous: std::collections::HashSet<_> = state.pending_organise.iter().collect();
+    state.pending_organise = state.files.iter()
+        .filter(|f| f.status == "Verified" && (ids.contains(&f.id) || previous.contains(&f.id)))
+        .map(|f| f.id.clone())
+        .collect();
+    write_manifest(root, state)
+}
+
 #[tauri::command]
 pub async fn ingest_file_review(
     project_root: String,
@@ -423,24 +448,29 @@ pub async fn ingest_file_review(
         let root = Path::new(&project_root);
         let lease = acquire_edit_lease(root)?;
         let ids: std::collections::HashSet<_> = review.iter().map(|r| r.file_id.clone()).collect();
-        let mut current =
-            preview_filing_sync(project_root.clone(), Some(eligible_client_paths.clone()))?;
+        let mut state = read_manifest(root)?;
+        let mut current = preview_assignments(root, &state, Some(&eligible_client_paths))?;
         current.retain(|r| ids.contains(&r.file_id));
         if current != review || current.iter().any(|r| r.issue.is_some()) || current.is_empty() {
             return Err(
                 "Destinations changed. Close this review and check the files again.".into(),
             );
         }
-        let mut state = read_manifest(root)?;
+        checkpoint_review(root, &mut state, &ids, &lease)?;
         let result = file_with_lease(
             root,
             &mut state,
             Some(eligible_client_paths),
-            Some(ids),
+            Some(ids.clone()),
             &lease,
             Some(&on_progress),
             FilingMode::Organise,
-        );
+        ).and_then(|mut filed| {
+            lease.check_owner()?;
+            filed.pending_organise.retain(|id| !ids.contains(id));
+            write_manifest(root, &filed)?;
+            Ok(filed)
+        });
         if !root.join("_INGEST/state/collector.lock").exists() {
             let _ = write_progress(
                 root,
