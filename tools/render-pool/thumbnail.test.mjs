@@ -54,6 +54,7 @@ test('Publish, recovery, interrupted billable work and legacy compatibility', as
 		let body = '';
 		for await (const chunk of req) body += chunk;
 		calls.push(req.method + ' ' + req.url);
+		if (req.url === '/missing-helper') res.statusCode = 503;
 		const send = (value) => res.end(JSON.stringify(value));
 		if (req.method === 'GET' && req.url.startsWith('/projects/')) {
 			if (!project) res.statusCode = 404;
@@ -116,4 +117,9 @@ test('Publish, recovery, interrupted billable work and legacy compatibility', as
 	assert.equal((await recover()).errors[0].reason, 502);
 	assert.equal((await recover()).errors[0].reason, 'inspect-transcribe-and-suggest.pending');
 	assert.equal(count('transcribe-and-suggest'), 2);
+	failPaid = false;
+	await fs.utimes(video, new Date(), new Date(Date.now() - 120000));
+	const fallback = await run({ ...opts, recovery: true, notify: api + '/missing-helper' });
+	assert.deepEqual(fallback.openInBrowser, [project.project_id]);
+	assert.equal((await recover()).eligible, 0);
 });

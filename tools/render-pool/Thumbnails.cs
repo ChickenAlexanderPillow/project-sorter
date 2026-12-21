@@ -41,6 +41,7 @@ sealed partial class Worker
                                 var result = child.Result() ?? throw new IOException("Thumbnail worker unavailable");
                                 File.WriteAllText(status, result);
                                 if (full) recovery = Now + 300000;
+                                OpenThumbnailProjects(result);
                             }
                         }
                     }
@@ -54,6 +55,26 @@ sealed partial class Worker
                 await Task.Delay(25000, stop);
             }
             await Task.Delay(5000, stop);
+        }
+    }
+
+    // Some hosts do not run the optional browser helper. Only open the local
+    // generator with a project ID. Never launch a URL supplied by the API.
+    static void OpenThumbnailProjects(string result)
+    {
+        using var report = System.Text.Json.JsonDocument.Parse(result);
+        if (!report.RootElement.TryGetProperty("openInBrowser", out var projects)) return;
+        foreach (var item in projects.EnumerateArray())
+        {
+            if (item.GetString() is not { Length: > 0 and <= 100 } id ||
+                !id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) continue;
+            var url = "http://localhost:5173/?projectId=" + id;
+            try
+            {
+                using var browser = System.Diagnostics.Process.Start(
+                    new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception) { Log("Could not open Thumbnail Generator"); }
         }
     }
 }

@@ -715,7 +715,7 @@ async function ingest(opts, key, name, client, final, counts) {
 				signal: AbortSignal.timeout(5000),
 			});
 		} catch {
-			counts.openFailed++;
+			(counts.openInBrowser ??= []).push(project);
 		}
 	}
 }
@@ -725,7 +725,7 @@ export async function run(options) {
 	const { root, api, dryRun, recovery } = opts;
 	const inbox = path.join(root, pool, 'thumbnail-inbox');
 	opts.exclusions = (await readOptional(path.join(root, pool, 'thumbnail-exclusions.txt'))) ?? '';
-	const counts = { eligible: 0, completed: 0, waiting: 0, openFailed: 0, errors: [] };
+	const counts = { eligible: 0, completed: 0, waiting: 0, errors: [] };
 	if (!dryRun) {
 		await ensureApiHealthy(api);
 		await directory(inbox);
