@@ -14,7 +14,8 @@ import { ClientLabel, parseClientLabel } from "./ClientLabel";
 import { MediaSourceBrowser } from "./MediaSourceBrowser";
 import { defaultRole, mediaKind, mediaRoleIcon, type SourceMedia } from "./MediaTypes";
 import {IngestProgressBar} from "./IngestProgressBar";
-import {type Transfer,advanceCollectProgress,emptyCollectProgress,normalizeIngestPath,copySessionActive,currentFilePercent,overallCopiedPercent} from "./ingestProgress";
+import {advanceCollectProgress,emptyCollectProgress,normalizeIngestPath,copySessionActive,currentFilePercent,overallCopiedPercent} from "./ingestProgress";
+import {ingestStatus, type Lease, type Progress} from "./ingestStatus";
 import { pendingIngestSources } from "./pendingIngestSources";
 import {visibleIngestSources, type CopySession} from "./ingestSources";
 import { IngestEject } from "./IngestEject";
@@ -24,10 +25,8 @@ import "./ImportSelection.css";
 type IngestFile = { id:string; batch_id:string; collected_at:string|null; newly_collected:boolean; name:string; source:string; source_name:string; relative_path:string; inbox_path:string; role:string; size:number; sha256:string; source_modified:string|null; source_created:string|null; recording_metadata?:RecordingMetadata|null; timestamp_warning:string|null; status:string; group_id?:string|null; group_name:string|null; client:string|null; clients:string[]; client_paths:string[]; destinations:string[]; duplicate_of:string|null; counterpart_id:string|null };
 type Manifest = { schema_version:number; files:IngestFile[]; reviewed_groups:string[]; pending_organise?:string[] };
 type Client = { name:string; path:string; status:string; client_type?:string|null; sponsored?:boolean };
-type Lease = { locked:boolean; writing?:boolean; owner:string|null; stale:boolean; own?:boolean; collecting?:boolean; stopping?:boolean };
 type SourcePlan = {revision:string;sources:SourceMedia[]};
 type FailedEdit={ids:string[];role:string|null;paths:string[]|null;share:boolean;message:string};
-type Progress = { transfers?:Transfer[]; updated_at:string; project_root:string; phase:string; source:string; completed:number; total:number; bytes_copied:number; file_size:number; completed_sources:string[] };
 type ReviewDestination = { file_id:string; name:string; role:string; client:string; destination:string; collision:boolean; issue:string|null };
 type StagedSource = SourceMedia;
 const versionKey=(path:string,size:number,modified?:string|null)=>JSON.stringify([normalizeIngestPath(path),size,modified]);
@@ -111,7 +110,11 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
     const poll = async () => {
       const ownOperation=operation.current, epoch=operationEpoch.current,pollSaveVersion=saveVersion.current;
       try {
-        const [leaseResult,progressResult,manifestResult,planResult,sessionResult]=await Promise.allSettled([invoke<Lease>('ingest_lease_status',{projectRoot}),invoke<Progress|null>('ingest_progress',{projectRoot}),invoke<Manifest>('ingest_load',{projectRoot}),invoke<SourcePlan>('ingest_source_plan',{projectRoot}),invoke<CopySession|null>('ingest_copy_session',{projectRoot})]);
+        const [progressResult,leaseResult,sessionResult,manifestResult,planResult]=await Promise.allSettled([
+          ...ingestStatus.workspace(projectRoot),
+          invoke<Manifest>('ingest_load',{projectRoot}),
+          invoke<SourcePlan>('ingest_source_plan',{projectRoot}),
+        ]);
         if(!active||epoch!==operationEpoch.current)return;
         if(manifestResult.status==='rejected'||planResult.status==='rejected'||leaseResult.status==='rejected'){
           const reason=manifestResult.status==='rejected'?String(manifestResult.reason):'';

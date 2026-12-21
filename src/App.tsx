@@ -4,10 +4,13 @@ import { approvalCompanyLabel, companyLabel, identityFromName, identityError, ty
 import type {CopySession} from "./components/ingestSources";
 import {ComputerNamesSettings,useComputerNames} from "./components/ComputerNamesSettings";
 import {ingestActivityLabel,currentFilePercent,overallCopiedPercent} from "./components/ingestProgress";
+import {ingestStatus} from "./components/ingestStatus";
 import { NotificationActivities } from "./components/NotificationActivities";
 import { activityPercent, type NotificationActivity } from "./components/notificationActivity";
 import { useBackgroundActivities } from "./components/useBackgroundActivities";
 import { usePreventSpaceScroll } from "./components/usePreventSpaceScroll";
+import { AudioQueue, AudioSetup } from "./components/AudioTools";
+import { audioBusy } from "./components/audioQueue";
 import { createCloseRequestHandler } from "./components/closeRequest";
 import { ClientDropConfirm, type DropPreview, type DropChoices } from "./components/ClientDropConfirm";
 import { ClientIssuesDialog, type ClientIssue } from "./components/ClientIssuesDialog";
@@ -1096,28 +1099,19 @@ export default function App() {
     setLocalIngestActive(false);
     setSharedIngestActive(false);
     if (!projectRoot) return;
-    let active = true;
-    let timer: number | undefined;
     let leaseExpiry: number | undefined;
-    const poll = async () => {
-      try {
-        const [next,lease,session]=await Promise.all([invoke<IngestProgress|null>("ingest_progress",{projectRoot}),invoke<{locked:boolean;own:boolean;stale:boolean}>('ingest_lease_status',{projectRoot}),invoke<CopySession|null>('ingest_copy_session',{projectRoot}).catch(()=>null)]);
-        if(active)setIngestCopySession(previous=>JSON.stringify(previous)===JSON.stringify(session)?previous:session);
-        if(active){
-          window.clearTimeout(leaseExpiry);
-          setLocalIngestActive(lease.locked&&lease.own&&!lease.stale);
-          setSharedIngestActive(lease.locked&&!lease.stale);
-          leaseExpiry=window.setTimeout(()=>{setLocalIngestActive(false);setSharedIngestActive(false);},180_000);
-        }
-        if (active) setIngestProgress(current =>
-          current?.project_root === next?.project_root && current?.phase === next?.phase
-            && current?.source === next?.source && current?.completed === next?.completed
-            && current?.total === next?.total && current?.bytes_copied===next?.bytes_copied && current?.file_size===next?.file_size ? current : next);
-      } catch { /* Brief disconnects retain progress; unconfirmed activity expires. */ }
-      finally { if (active) timer = window.setTimeout(() => void poll(), 1500); }
-    };
-    void poll();
-    return () => { active = false; window.clearTimeout(timer); window.clearTimeout(leaseExpiry); };
+    const stop = ingestStatus.watch(projectRoot, (next, lease, session) => {
+      setIngestCopySession(previous=>JSON.stringify(previous)===JSON.stringify(session)?previous:session);
+      window.clearTimeout(leaseExpiry);
+      setLocalIngestActive(Boolean(lease.locked&&lease.own&&!lease.stale));
+      setSharedIngestActive(lease.locked&&!lease.stale);
+      leaseExpiry=window.setTimeout(()=>{setLocalIngestActive(false);setSharedIngestActive(false);},180_000);
+      setIngestProgress(current =>
+        current?.project_root === next?.project_root && current?.phase === next?.phase
+          && current?.source === next?.source && current?.completed === next?.completed
+          && current?.total === next?.total && current?.bytes_copied===next?.bytes_copied && current?.file_size===next?.file_size ? current : next);
+    });
+    return () => { stop(); window.clearTimeout(leaseExpiry); };
   }, [projectRoot]);
 
   const [projectRoots, setProjectRoots] = useState<ProjectRootOption[]>([]);
@@ -1316,7 +1310,7 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const handler = createCloseRequestHandler({
-      shouldWarn: () => closeOperationActiveRef.current || updateInProgressRef.current,
+      shouldWarn: () => audioBusy() || closeOperationActiveRef.current || updateInProgressRef.current,
       confirmClose: async () => {
         const shouldClose = await confirm("An operation is still running. Closing Pepper may interrupt it. Close Pepper anyway?", { title: "Pepper is busy", kind: "warning" });
         return active && shouldClose;
@@ -3492,6 +3486,7 @@ export default function App() {
           <span className="topbar-brand-wordmark">Pepper</span>
         </div>
         <div className="topbar-actions window-controls">
+          <AudioQueue />
           <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showUndoConfirm ? "status" : showNewClientForm || showProjectMenu || showProjectCreate || identityClient ? "projects" : "overview"} />
           <div className="notification-center" ref={notificationCenterRef}>
             {lowStorageWarnings.length > 0 && <button
@@ -4114,6 +4109,7 @@ export default function App() {
             </section>}
           </>}
           {settingsSection === "integrations" && <div className="settings-integrations">
+            <AudioSetup integration />
             <StudioMailSettings />
             <section className="integration-provider" aria-labelledby="integration-nas-title">
               <header className="integration-heading">

@@ -17,6 +17,18 @@ test('all raw videos matching the selected whole-second duration are grouped, pr
   assert.deepEqual(gangPreviewFiles(files,'b',metadata).map(file=>file.path),['a','b','c']);
   assert.deepEqual(gangPreviewFiles(files,'other',metadata),[]);
 });
+test('Mindway AI cameras group from either selection despite an early departure',()=>{
+  const files=[file('00-00-00_Tim-Poole_PRIMARY_CAM_Dec-18-2026.mp4'),file('00-00-00_Yardena-Almagor_PRIMARY_CAM_Dec-18-2026.mp4')];
+  const metadata={[files[0].path]:duration(1173.689),[files[1].path]:duration(1174.5)};
+  for(const selected of files)assert.deepEqual(gangPreviewFiles(files,selected.path,metadata),files);
+});
+test('extra tolerance requires matching camera dates and offsets and stops at five seconds',()=>{
+  const files=['00-00-00_A_PRIMARY_CAM_Dec-18-2026.mp4','00-00-00_B_PRIMARY_CAM_Dec-18-2026.mp4',
+    '00-00-01_C_PRIMARY_CAM_Dec-18-2026.mp4','00-00-00_D_PRIMARY_CAM_Dec-19-2026.mp4',
+    '00-00-00_E_PRIMARY_CAM_Dec-18-2026.mp4'].map(name=>file(name));
+  const metadata=Object.fromEntries(files.map((f,i)=>[f.path,duration([600,605,603,603,605.01][i])]));
+  assert.deepEqual(gangPreviewFiles(files,files[0].path,metadata),files.slice(0,2));
+});
 test('proxies, audio, unknown, invalid and failed durations are excluded',()=>{
   const files=[file('a'),file('b','Proxy'),file('c','Raw','audio'),file('d'),file('e'),file('f'),file('g')];
   const metadata={a:duration(60),b:duration(60),c:duration(60),e:duration(0),f:{...duration(60),duration_ns:'NaN'},g:{...duration(60),probe_error:'failed'}};

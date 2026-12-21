@@ -11,11 +11,19 @@ Started 18 December 2026. Keep the original proposal numbers when discussing cha
 | 5 | Reuse media analysis across workflows | Backlog | Count probes for unchanged media across Collect, Edit, Project Health, Review and Publish. Reuse metadata, hashes, thumbnails, waveforms and transcript availability where safe. Invalidate on change. |
 | 6 | Schedule background work by priority | Backlog | Measure playback and interaction during Collect, Publish, approval processing, indexing and rendering. Preserve active transfers and writer heartbeats. |
 | 7 | Shared lightweight previews | Backlog | Measure playback bandwidth, seek accuracy and storage overhead. Keep original media available and check timestamp alignment. |
-| 8 | Reduce interface updates | Backlog | Profile large client lists and media grids. Check row rendering, timers, inactive players and WebView memory after switching views. |
+| 8 | Reduce interface updates | Import status polling shared in development. Wider profiling pending | Profile large client lists and media grids. Check row rendering, timers, inactive players and WebView memory after switching views. |
 
 ## Measurement backlog
 
 Consider an Advanced performance monitor for directory scans, full-file reads, copied bytes, verification time, refresh duration, background work and cache hits. Keep application I/O counts separate from actual SMB traffic.
+
+## 8. Import status refresh
+
+### 21 December 2026 - Faster recovery from stale shared files
+
+- Pepper retries a mismatched snapshot after 40 ms. If both reads fail validation, the first cooldown is 500 ms, allowing the next normal 750 ms poll to try again. Repeated mismatches double the cooldown up to 12 seconds. A disappearing lock triggers one recheck of both locks.
+- The overview follows the import screen's progress, lock and session requests for the same project. At steady polling rates this removes three duplicate commands every 1.5 seconds, reducing 13 commands to 10. The overview resumes independent polling when the workspace stops refreshing.
+- Simulated time tests covered cooldowns, recovery, project isolation and polling handoff. The Remote project opened normally in the development app. The original NAS delay was not reproduced. Actual SMB traffic and cross-PC recovery time remain unmeasured.
 
 ## 3. Collect and Organise
 

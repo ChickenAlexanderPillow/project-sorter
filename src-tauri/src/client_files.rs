@@ -135,8 +135,14 @@ fn list_assets(client_path: &Path, category: &str) -> Result<ClientAssets, Strin
                 continue;
             }
             let path = entry.path();
+            let name=entry.file_name().to_string_lossy();
+            if matches!(category,"all"|"audio") && path.strip_prefix(&folder).unwrap_or(path).iter().any(|c|crate::audio_paths::private(&c.to_string_lossy())){continue}
+            if name.to_ascii_lowercase().ends_with(".json") && (category=="audio"||name.starts_with("CLEAN_")) {continue}
+            if (label=="Clean"||category=="all")&&path.parent().is_some_and(|dir|dir.join(".audio-pending.json").is_file()){continue}
+            let synced=(label=="Clean"||category=="all")&&name.to_ascii_lowercase().ends_with(".mov")
+                &&(label=="Clean"||name.starts_with("CLEAN_Synced_"))&&crate::audio_preview::streams(path).is_ok();
             // All retains supporting files as well as every media/project kind.
-            let kind = if category == "all" {
+            let kind = if synced {"audio"} else if category == "all" {
                 if project_file(path) { "project" } else { crate::media_browser::media_kind(path).unwrap_or("other") }
             } else if category == "edit" {
                 if !project_file(path) {

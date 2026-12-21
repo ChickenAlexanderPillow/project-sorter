@@ -93,12 +93,31 @@ pub(super) fn can_move(
     Ok(true)
 }
 
+// Some SMB shares persist the Hidden bit after renaming a dotfile. Also
+// handle moves resumed from the old .pepper-*.moving naming scheme.
+#[cfg(windows)]
+fn ensure_visible(path: &Path) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::{
+        SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
+    };
+    let attrs = fs::symlink_metadata(path).map_err(io)?.file_attributes();
+    if attrs & FILE_ATTRIBUTE_HIDDEN.0 != 0 {
+        let remaining = attrs & !FILE_ATTRIBUTE_HIDDEN.0;
+        let flags = if remaining == 0 { FILE_ATTRIBUTE_NORMAL } else { FILE_FLAGS_AND_ATTRIBUTES(remaining) };
+        let name = windows::core::HSTRING::from(path.as_os_str());
+        unsafe { SetFileAttributesW(&name, flags) }
+            .map_err(|e| format!("Could not make {} visible: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 impl Move {
     fn start(root: &Path, f: &IngestFile, dest: &Path) -> Result<Self, String> {
         let op = Self {
             id: f.id.clone(),
             source: f.inbox_path.clone().into(),
-            stage: dest.with_file_name(format!(".pepper-{}.moving", Uuid::new_v4())),
+            stage: dest.with_file_name(format!("pepper-{}.moving", Uuid::new_v4())),
             dest: dest.to_owned(),
             digest: f.sha256.clone(),
         };
@@ -132,6 +151,8 @@ impl Move {
     }
 
     fn commit(&self, root: &Path, state: &mut Manifest, i: usize) -> Result<(), String> {
+        #[cfg(windows)]
+        ensure_visible(&self.dest)?;
         let f = &mut state.files[i];
         if Path::new(&f.inbox_path) != self.dest {
             f.inbox_path = self.dest.to_string_lossy().into_owned();
@@ -238,7 +259,7 @@ pub(super) fn recover(root: &Path, lease: &WriterLease) -> Result<(), String> {
         .stage
         .file_name()
         .and_then(|n| n.to_str())
-        .and_then(|n| n.strip_prefix(".pepper-"))
+        .and_then(|n| n.strip_prefix("pepper-").or_else(|| n.strip_prefix(".pepper-")))
         .and_then(|n| n.strip_suffix(".moving"));
     let parent = op
         .dest
@@ -446,11 +467,29 @@ mod tests {
         let restored = ingest_load_sync(project.clone()).unwrap();
         assert_eq!(restored.files[0].status, "Verified");
         assert!(inbox.exists() && !op.stage.exists() && !pending(root).exists());
-        let op = Move::start(root, &restored.files[0], &dest).unwrap();
+        let mut op = Move::start(root, &restored.files[0], &dest).unwrap();
+        assert!(op.stage.file_name().unwrap().to_str().unwrap().starts_with("pepper-"));
+        // Simulate an interrupted move from a previous Pepper build.
+        op.stage = dest.with_file_name(format!(".pepper-{}.moving", Uuid::new_v4()));
+        replace_json(&pending(root), &op, false).unwrap();
         move_unique(&inbox, &op.stage).unwrap();
         move_unique(&op.stage, &dest).unwrap();
+        #[cfg(windows)]
+        {
+            use windows::Win32::Storage::FileSystem::*;
+            let name = windows::core::HSTRING::from(dest.as_os_str());
+            unsafe { SetFileAttributesW(&name, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE) }.unwrap();
+        }
         HASH_READS.with(|reads| reads.borrow_mut().clear());
         let done = ingest_load_sync(project.clone()).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN};
+            let attrs = fs::metadata(&dest).unwrap().file_attributes();
+            assert_eq!(attrs & FILE_ATTRIBUTE_HIDDEN.0, 0);
+            assert_ne!(attrs & FILE_ATTRIBUTE_ARCHIVE.0, 0);
+        }
         assert_eq!(HASH_READS.with(|reads| reads.take()), vec![dest.clone()]);
         assert_eq!(done.files[0].status, "Filed");
         assert_eq!(Path::new(&done.files[0].inbox_path), dest);

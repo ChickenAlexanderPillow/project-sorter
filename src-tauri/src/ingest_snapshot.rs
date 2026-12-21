@@ -1,6 +1,69 @@
 // Shared JSON is atomically replaced. On SMB a repeatedly reopened handle can
 // still point at the previous file even after the directory lists its successor.
+#[cfg(any(windows, test))]
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use std::{io, path::Path};
+
+// Most replacements settle by the next workspace poll (750 ms). Persistent
+// stale SMB handles still need a quiet interval in which to expire.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct SnapshotRetries(Mutex<HashMap<PathBuf, (Instant, Duration)>>);
+
+#[cfg(any(windows, test))]
+impl SnapshotRetries {
+    fn read(
+        &self,
+        path: &Path,
+        now: impl Fn() -> Instant,
+        mut open: impl FnMut(bool) -> io::Result<Vec<u8>>,
+    ) -> io::Result<Vec<u8>> {
+        let stale = || {
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Waiting for current shared ingest state",
+            )
+        };
+        let start = now();
+        let previous = {
+            let mut retries = self.0.lock().unwrap();
+            // Discard abandoned projects and start a new incident at the shortest delay.
+            retries.retain(|_, (until, _)| start < *until + Duration::from_secs(30));
+            match retries.get(path) {
+                Some((until, _)) if start < *until => return Err(stale()),
+                entry => entry.copied(),
+            }
+        };
+        // Never hold the shared mutex across filesystem calls.
+        let result = match open(false) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => open(true).map_err(|_| stale()),
+            other => other,
+        };
+        if result
+            .as_ref()
+            .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock)
+        {
+            let delay = previous.map_or(Duration::from_millis(500), |(_, last)| {
+                (last * 2).min(Duration::from_secs(12))
+            });
+            self.0
+                .lock()
+                .unwrap()
+                .insert(path.to_owned(), (now() + delay, delay));
+        } else if previous.is_some() {
+            let mut retries = self.0.lock().unwrap();
+            if retries.get(path).copied() == previous {
+                retries.remove(path);
+            }
+        }
+        result
+    }
+}
 
 #[cfg(not(windows))]
 pub(super) fn read(path: &Path) -> io::Result<Vec<u8>> {
@@ -9,34 +72,14 @@ pub(super) fn read(path: &Path) -> io::Result<Vec<u8>> {
 
 #[cfg(windows)]
 pub(super) fn read(path: &Path) -> io::Result<Vec<u8>> {
-    use std::{
-        collections::HashMap,
-        fs,
-        io::Read,
-        os::windows::fs::OpenOptionsExt,
-        path::PathBuf,
-        sync::{LazyLock, Mutex},
-        time::{Duration, Instant},
-    };
-    // Stop reopening a known stale handle every poll, letting SMB release it.
-    static RETRY: LazyLock<Mutex<HashMap<PathBuf, Instant>>> = LazyLock::new(Default::default);
-    let stale = || {
-        io::Error::new(
-            io::ErrorKind::WouldBlock,
-            "Waiting for current shared ingest state",
-        )
-    };
-    {
-        let mut retry = RETRY.lock().unwrap();
-        retry.retain(|_, until| *until > Instant::now());
-        if retry.contains_key(path) {
-            return Err(stale());
-        }
-    }
-    let open = |alternate: bool| -> io::Result<Vec<u8>> {
+    use std::{fs, io::Read, os::windows::fs::OpenOptionsExt, sync::LazyLock};
+    static RETRY: LazyLock<SnapshotRetries> = LazyLock::new(Default::default);
+    RETRY.read(path, Instant::now, |alternate| {
         let mut options = fs::OpenOptions::new();
         options.read(true);
         if alternate {
+            // Let a replacement finish before the second and final probe.
+            std::thread::sleep(Duration::from_millis(40));
             // Request only read data, attributes and synchronize, with normal
             // delete sharing so the other PC can continue replacing snapshots.
             options.access_mode(0x00100081);
@@ -48,20 +91,7 @@ pub(super) fn read(path: &Path) -> io::Result<Vec<u8>> {
         drop(file);
         validate(path, &metadata, bytes.len())?;
         Ok(bytes)
-    };
-    match open(false) {
-        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-            if let Ok(bytes) = open(true) {
-                return Ok(bytes);
-            }
-            RETRY
-                .lock()
-                .unwrap()
-                .insert(path.to_owned(), Instant::now() + Duration::from_secs(12));
-            Err(stale())
-        }
-        result => result,
-    }
+    })
 }
 
 #[cfg(any(windows, test))]
@@ -92,6 +122,57 @@ fn validate(path: &Path, handle: &std::fs::Metadata, length: usize) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transient_replacement_can_recover_within_the_same_read() {
+        let retries = SnapshotRetries::default();
+        let path = Path::new("manifest.json");
+        let mut probes = vec![];
+        let bytes = retries
+            .read(path, Instant::now, |alternate| {
+                probes.push(alternate);
+                if alternate {
+                    Ok(b"current".to_vec())
+                } else {
+                    Err(io::ErrorKind::WouldBlock.into())
+                }
+            })
+            .unwrap();
+        assert_eq!(bytes, b"current");
+        assert_eq!(probes, [false, true]);
+        assert!(retries.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn stale_reads_back_off_per_file_and_reset_after_success() {
+        let retries = SnapshotRetries::default();
+        let path = Path::new("manifest.json");
+        let mut now = Instant::now();
+        let stale = |_| Err(io::ErrorKind::WouldBlock.into());
+        let fresh = |_| Ok(b"current".to_vec());
+        for ms in [500, 1000, 2000, 4000, 8000, 12000, 12000] {
+            assert_eq!(
+                retries.read(path, || now, stale).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            now += Duration::from_millis(ms - 1);
+            assert_eq!(
+                retries
+                    .read(path, || now, |_| panic!("premature open"))
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::WouldBlock
+            );
+            assert!(retries
+                .read(Path::new("selection.json"), || now, fresh)
+                .is_ok());
+            now += Duration::from_millis(1);
+        }
+        assert!(retries.read(path, || now, fresh).is_ok());
+        assert!(retries.read(path, || now, stale).is_err());
+        now += Duration::from_millis(750);
+        assert!(retries.read(path, || now, fresh).is_ok());
+    }
+
     #[test]
     fn rejects_replaced_handle_even_for_equal_length_assignment_changes() {
         let dir = tempfile::tempdir().unwrap();

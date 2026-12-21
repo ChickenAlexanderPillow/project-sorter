@@ -11,7 +11,7 @@ pub(crate) fn media_kind(path: &Path) -> Option<&'static str> {
         "mp4" | "mov" | "mxf" | "mkv" | "avi" | "webm" | "m4v" | "r3d" | "mpg" | "mpeg" => {
             Some("video")
         }
-        "wav" | "aif" | "aiff" | "mp3" | "flac" | "m4a" | "aac" | "ogg" | "opus" => Some("audio"),
+        "wav" | "wave" | "wma" | "aif" | "aiff" | "mp3" | "flac" | "m4a" | "aac" | "ogg" | "opus" => Some("audio"),
         "jpg" | "jpeg" | "png" | "tif" | "tiff" | "heic" | "heif" | "webp" | "bmp" | "gif" => {
             Some("image")
         }

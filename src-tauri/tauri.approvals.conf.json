@@ -1,1 +1,10 @@
-{"bundle":{"resources":["resources/media-tools/*","resources/approvals/*"]}}
+{
+  "bundle": {
+    "resources": ["resources/media-tools/*", "resources/approvals/*"],
+    "windows": {
+      "nsis": {
+        "compression": "zlib"
+      }
+    }
+  }
+}

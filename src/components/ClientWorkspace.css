@@ -894,3 +894,10 @@
 .cen-people:empty{display:none}
 .cen-people > .cen-person-form{grid-column:1/-1;margin:2px 0}
 .cen-person .cen-edit-person:disabled{opacity:.35;cursor:default}
+
+dialog.cf-move{margin:auto;padding:0;width:min(440px,95vw);color:#ddd;font-size:12px}
+.cf-move::backdrop{background:#0009;backdrop-filter:blur(3px)}
+.cf-move .ig-confirm-content p{margin:14px 0 0;color:#aaa}
+.cf-move-options{display:flex;flex-wrap:wrap;gap:6px}
+.cf-move-options button[aria-pressed=true]{background:#414141;border-color:#ccc}
+.cf-move [role=alert]{overflow-wrap:anywhere;color:#ffb6ad}

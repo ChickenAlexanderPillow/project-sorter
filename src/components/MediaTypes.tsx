@@ -27,7 +27,7 @@ export type SourceMedia = {assignment?:{names:string[];paths:string[]};path:stri
 export function mediaKind(path:string) {
   const ext = path.split('.').pop()?.toLowerCase();
   if (ext && ['mp4','mov','mxf','mkv','avi','webm','m4v','r3d','mpg','mpeg'].includes(ext)) return 'video';
-  if (ext && ['wav','aif','aiff','mp3','flac','m4a','aac','ogg','opus'].includes(ext)) return 'audio';
+  if (ext && ['wav','wave','wma','aif','aiff','mp3','flac','m4a','aac','ogg','opus'].includes(ext)) return 'audio';
   if (ext && ['jpg','jpeg','png','tif','tiff','heic','heif','webp','bmp','gif'].includes(ext)) return 'image';
   return null;
 }

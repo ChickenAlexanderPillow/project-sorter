@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::{Read, Write}, path::{Path, PathBuf}};
 use uuid::Uuid;
 #[path = "recording_metadata.rs"]
-mod recording_metadata;
+pub(crate) mod recording_metadata;
 #[path = "ingest_session.rs"]
 mod session;
 #[path = "ingest_snapshot.rs"]
@@ -724,6 +724,10 @@ fn ingest_lease_status_sync(project_root:String)->LeaseStatus{
 }
 
 fn read_lease_status(project_root:&str)->Result<LeaseStatus,String>{
+    read_lease_with(project_root, |path| retry_network_io(|| fs::read_to_string(path)), true)
+}
+
+fn read_lease_with(project_root:&str,mut read_owner:impl FnMut(&Path)->std::io::Result<String>,retry_missing:bool)->Result<LeaseStatus,String>{
     let root=Path::new(project_root);
     let dir=root.join("_INGEST/state");
     let exists=|name:&str| retry_network_io(||dir.join(name).try_exists()).map_err(|e|e.to_string());
@@ -744,7 +748,14 @@ fn read_lease_status(project_root:&str)->Result<LeaseStatus,String>{
         return Ok(LeaseStatus{writing:false,locked:false,owner:None,stale:false,own:false,collecting:false,stopping:false})
     };
     let path=dir.join(if collecting{"collector.lock"}else{"writer.lock"});
-    let owner=retry_network_io(||fs::read_to_string(&path)).map_err(|e|e.to_string())?;
+    let owner = match read_owner(&path) {
+        Ok(owner) => owner,
+        // A short edit can finish between the heartbeat and owner reads.
+        // Recheck both locks once, since another writer may already be active.
+        Err(e) if retry_missing && e.kind() == std::io::ErrorKind::NotFound =>
+            return read_lease_with(project_root, read_owner, false),
+        Err(e) => return Err(e.to_string()),
+    };
     let machine=std::env::var("COMPUTERNAME").unwrap_or_else(|_|"unknown".into());
     let own=owner.lines().any(|l|l==format!("machine={machine}"))
         && owner.lines().any(|l|l==format!("pid={}",std::process::id()));
@@ -1886,6 +1897,30 @@ mod tests {
         let first=Manifest{schema_version:1,pending_organise:vec![],files:vec![],reviewed_groups:vec![]};write_manifest(&root,&first).unwrap();
         let second=Manifest{schema_version:1,pending_organise:vec![],files:vec![],reviewed_groups:vec!["Interview".into()]};write_manifest(&root,&second).unwrap();
         fs::write(manifest_path(&root),b"not json").unwrap();let recovered=read_manifest(&root).unwrap();assert!(recovered.reviewed_groups.is_empty());
+    }
+
+    #[test]
+    fn lease_refresh_rechecks_both_locks_if_owner_disappears() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("_INGEST/state");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("collector.lock"), "finished").unwrap();
+        let root = temp.path().to_string_lossy();
+        let status = read_lease_with(&root, |path| {
+            if path.ends_with("collector.lock") {
+                fs::remove_file(path)?;
+                fs::write(dir.join("writer.lock"), "new writer")?;
+            }
+            fs::read_to_string(path)
+        }, true).unwrap();
+        assert!(status.locked && status.writing && !status.collecting);
+        assert_eq!(status.owner.as_deref(), Some("new writer"));
+        let mut attempts = 0;
+        assert!(read_lease_with(&root, |_| {
+            attempts += 1;
+            Err(std::io::ErrorKind::NotFound.into())
+        }, true).is_err());
+        assert_eq!(attempts, 2);
     }
 
     #[test]

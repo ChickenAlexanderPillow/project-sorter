@@ -13,6 +13,10 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 use walkdir::WalkDir;
 
+mod audio_preview;
+mod audio;
+mod audio_runtime;
+mod audio_paths;
 mod video_numbers;
 mod frameio;
 mod restream;
@@ -490,6 +494,7 @@ struct SortProgress {
 }
 
 struct WatchState {
+    project: Option<PathBuf>,
     watcher: Option<RecommendedWatcher>,
     stop_tx: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -2797,6 +2802,7 @@ fn set_watch_root_sync(
         let _ = handle.join();
     }
     state.watcher = None;
+    state.project = None;
 
     if project_root.trim().is_empty() {
         return Ok(());
@@ -2814,6 +2820,7 @@ fn set_watch_root_sync(
     let app_handle = window.app_handle().clone();
     let project_root_clone = project_root.clone();
     let root_for_thread = root_canon.clone();
+    state.project = Some(root_path.clone());
 
     let mut watcher = notify::recommended_watcher(move |res| {
         let _ = event_tx.send(res);
@@ -3777,6 +3784,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(audio::Audio::default())
         .manage(frameio::Runtime::default())
         .manage(restream::Runtime::default())
         .setup(|app| {
@@ -3802,6 +3810,7 @@ pub fn run() {
             ingest::ingest_load,
             computer_names::computer_names_load,
             computer_names::computer_name_save,
+            audio::audio_command,
             media_browser::media_valid_client_paths,
             media_browser::media_source_locations,
             media_browser::media_browse_folder,
@@ -3913,14 +3922,16 @@ pub fn run() {
             studio_mail::studio_mail_send_link
         ])
         .manage(Arc::new(Mutex::new(WatchState {
+            project: None,
             watcher: None,
             stop_tx: None,
             thread: None,
         })))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_, event| {
+        .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                audio::shutdown(app);
                 render_pool::shutdown();
             }
         });

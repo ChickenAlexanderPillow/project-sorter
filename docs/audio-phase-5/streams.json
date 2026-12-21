@@ -1,0 +1,26 @@
+[
+  {
+    "index": 0,
+    "codec_name": "pcm_s24le",
+    "codec_type": "audio",
+    "sample_rate": "48000",
+    "channels": 1,
+    "tags": {
+      "handler_name": "Mic 4 Host"
+    },
+    "frames": 390000,
+    "sha256": "ebd1539f2d345e3b521317114c19741bf9e323994d2165ab74902bdb97c5838a"
+  },
+  {
+    "index": 1,
+    "codec_name": "pcm_s24le",
+    "codec_type": "audio",
+    "sample_rate": "48000",
+    "channels": 1,
+    "tags": {
+      "handler_name": "Mic 3 Guest"
+    },
+    "frames": 390000,
+    "sha256": "ebd1539f2d345e3b521317114c19741bf9e323994d2165ab74902bdb97c5838a"
+  }
+]

@@ -1,0 +1,12 @@
+# Pepper Audio Trial | Windows x64
+
+Keep the archive private. Use an idle test PC with NVIDIA drivers, WebView2 and a local NTFS disk. Allow about 20 GB for the ZIP, extraction, two runtime slots and test files. Use a short extraction path. Keep security software enabled. If a scan blocks the app, record the warning and stop.
+
+1. Extract the complete ZIP. Start Pepper.exe next to PepperAudio and Studio. Check the Audio trial label and the project 1 · Audio trial. Use only these synthetic clients. Leave production installations and working projects closed.
+2. In Settings → General, choose Set up beside Audio cleanup & sync. Alternatively select Host.wav in Files → Audio and click Clean audio. Record setup time, startup warnings and the runtime version. A security scan on first use may delay readiness.
+3. In North preview Host.wav, then explicitly start Dialogue V2 cleanup. Confirm a 6 s mono 48 kHz PCM24 CLEAN_Host.wav and adjacent JSON. Scrub and switch Raw/Clean. Repeat to see reuse. Open the waveform button in the title bar for queue and mode controls.
+4. Ctrl-select raw Host and Guest, choose Sync only, put Host first, label roles Host and Guest, name the take Raw and preview. Edit a role and verify a fresh preview is required. Confirm and play both solo streams. Host should be delayed 125 ms. Add Room to a separately named sync and check the warning about silence.
+5. Use Clean and sync on Host and Guest with a new name. Check reuse and the individual WAVs even if the processed signals correlate weakly. Repeat in South. Check Sound/Masters. Verify pause, cancellation, retry, safe close, relaunch and explicit resume on longer disposable WAVs.
+6. On a clean NVIDIA PC record OS, GPU, driver, storage, setup and execution times, peak dedicated and shared GPU memory and any problems. No development checkout, Python, standalone desktop app or model checkpoint should be needed.
+7. With Premiere safely idle, create a disposable project. Reveal the original Raw MOV in Pepper and import it. Check two mono audio streams, no picture, Host first, Guest second, labels, identical alignment at start/middle/end, solo/mute, waveform and track mapping. Compare scrubbing and dropped frames before and during cleanup in both modes. Do not open existing productions. Record results separately.
+8. Test Repair, Roll back and Disable in General after the queue finishes. Check output hashes remain unchanged. Leave trial outputs and any archives intact. Do not run this trial against a network path.

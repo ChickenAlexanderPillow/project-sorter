@@ -1,0 +1,120 @@
+{
+  "Performance": {
+    "job": "1797858122351791800-6cefe270",
+    "hash": "c7c148cbe87cd6a2ab770e9923c21748364085f82084afc5a549994209fe4f35",
+    "frames": 82701984,
+    "diff": 0,
+    "changed": 0,
+    "peak_dbfs": -1.0000008709134622,
+    "total_ms": 46640,
+    "confirm_ms": 45987,
+    "admitted_ms": 45460,
+    "prepare_ms": 127,
+    "yields": 0,
+    "status_ms": [
+      2,
+      3,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      3,
+      1,
+      2,
+      4,
+      2,
+      2,
+      3,
+      2,
+      3,
+      3,
+      6,
+      2,
+      3
+    ],
+    "peaks": {
+      "ws": 4303495168,
+      "Dedicated Usage": 4503650304,
+      "Shared Usage": 73400320
+    },
+    "allocator": [
+      43959296,
+      50331648,
+      3440438272,
+      4339007488
+    ]
+  },
+  "Background": {
+    "job": "1797858168905150800-cd66009c",
+    "hash": "c7c148cbe87cd6a2ab770e9923c21748364085f82084afc5a549994209fe4f35",
+    "frames": 82701984,
+    "diff": 0,
+    "changed": 0,
+    "peak_dbfs": -1.0000008709134622,
+    "total_ms": 58174,
+    "confirm_ms": 57587,
+    "admitted_ms": 57083,
+    "prepare_ms": 0,
+    "yields": 24,
+    "status_ms": [
+      3,
+      2,
+      2,
+      3,
+      2,
+      3,
+      2,
+      19,
+      4,
+      2,
+      3,
+      3,
+      2,
+      3,
+      3,
+      2,
+      4,
+      2,
+      5,
+      2,
+      9,
+      5,
+      2,
+      2,
+      3,
+      6,
+      2
+    ],
+    "peaks": {
+      "ws": 4418838528,
+      "Dedicated Usage": 4516233216,
+      "Shared Usage": 73400320
+    },
+    "allocator": [
+      43959296,
+      50331648,
+      3440438272,
+      4351590400
+    ]
+  },
+  "release": [
+    [
+      30078,
+      {
+        "cuda_bytes": [
+          0,
+          0,
+          3440438272,
+          4351590400
+        ],
+        "event": "engine_released",
+        "reason": "idle",
+        "torch_loaded": true,
+        "v": 2
+      }
+    ]
+  ]
+}

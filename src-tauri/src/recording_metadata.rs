@@ -57,14 +57,14 @@ fn probe_path() -> Result<PathBuf, String> {
     .clone()
 }
 
-fn probe(
+pub(crate) fn probe(
     path: &Path,
     mut heartbeat: impl FnMut() -> Result<(), String>,
 ) -> Result<serde_json::Value, String> {
     let output = tempfile::tempfile().map_err(|e| e.to_string())?;
     let mut command = Command::new(probe_path()?);
     command.args(["-v", "error", "-protocol_whitelist", "file", "-show_entries",
-        "format=duration:format_tags=creation_time:stream=index,codec_type,duration:stream_disposition=attached_pic:stream_tags=creation_time", "-of", "json", "-i"])
+        "format=duration:format_tags=creation_time:stream=index,codec_type,duration,channels,codec_name,sample_rate:stream_disposition=attached_pic:stream_tags=creation_time,handler_name", "-of", "json", "-i"])
         .arg(path).stdin(Stdio::null()).stdout(output.try_clone().map_err(|e|e.to_string())?).stderr(Stdio::null());
     #[cfg(windows)]
     {
