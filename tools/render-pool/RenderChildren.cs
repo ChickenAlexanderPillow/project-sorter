@@ -58,10 +58,11 @@ sealed class RenderChildren : IDisposable
         start.Environment["VIDEO_ENCODER"] = "auto";
         start.Environment["NVENC_PRESET"] = "p4";
         var planner = action is "prepare" or "publication";
-        start.ArgumentList.Add(Path.Combine(scripts, planner ? "approval.mjs" : "renderer.mjs"));
+        start.ArgumentList.Add(Path.Combine(scripts, action == "thumbnail" ? "thumbnail.mjs" :
+            planner ? "approval.mjs" : "renderer.mjs"));
         start.ArgumentList.Add(action);
         foreach (var arg in args) start.ArgumentList.Add(arg);
-        if (!planner)
+        if (!planner && action != "thumbnail")
         {
             start.ArgumentList.Add("--ffmpeg");
             start.ArgumentList.Add(Path.Combine(scripts, "ffmpeg.exe"));

@@ -154,6 +154,7 @@ sealed partial class Worker
         worker.registration = registration;
         using var stop = new CancellationTokenSource();
         var loop = Task.Run(() => worker.Run(stop.Token));
+        var thumbnails = Task.Run(() => worker.RunThumbnails(stop.Token));
         var input = Task.Run(Console.ReadLine);
         string? error = null;
         while (!loop.IsCompleted)
@@ -180,6 +181,7 @@ sealed partial class Worker
         }
         while (!loop.IsCompleted && worker.Hold(true)) await Task.Delay(500);
         stop.Cancel();
+        try { await thumbnails; } catch (OperationCanceledException) {}
         try { await loop; } catch (OperationCanceledException) {}
         return 0;
     }

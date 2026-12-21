@@ -156,7 +156,7 @@ fn check(root: &std::path::Path, data: &std::path::Path) -> Result<String, ()> {
     let manifest: serde_json::Value =
         serde_json::from_str(include_str!("../approval-manifest.json")).map_err(|_| ())?;
     let files = manifest["files"].as_object().ok_or(())?;
-    if files.len() != 9 || !files.contains_key("RenderPool.exe") || manifest["workspace"] != "" {
+    if files.len() != 10 || !files.contains_key("thumbnail.mjs") || !files.contains_key("RenderPool.exe") || manifest["workspace"] != "" {
         return Err(());
     }
     let dir = root.join("approvals");

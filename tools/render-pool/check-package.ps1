@@ -7,8 +7,8 @@ $out = Join-Path $env:TEMP ("PepperInventory-" + [guid]::NewGuid())
 & $SevenZip x $Installer "-o$out" -y | Out-Null
 if ($LASTEXITCODE) { throw 'NSIS extraction failed' }
 $manifest = Get-Content src-tauri/approval-manifest.json -Raw | ConvertFrom-Json
-if ($manifest.workspace -cne '' -or @($manifest.files.PSObject.Properties).Count -ne 9) {
-    throw 'Expected nine unbound approval resources'
+if ($manifest.workspace -cne '' -or @($manifest.files.PSObject.Properties).Count -ne 10 -or !$manifest.files.'thumbnail.mjs') {
+    throw 'Expected ten unbound worker resources including thumbnail preparation'
 }
 # Bundling changes only the Tauri bundle type marker in the installed PE.
 node "$PSScriptRoot/check-app.cjs" "src-tauri/target/release/pepper.exe" "$out/pepper.exe"

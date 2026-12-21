@@ -1486,6 +1486,9 @@ fn promote_latest_export_for_client_with_progress(
         return Err(format!("Unable to publish FINAL version record: {error}"));
     }
     let _ = fs::remove_file(final_dir.join(FINAL_PROMOTION_ATTEMPT));
+    // A missing or unavailable inbox never changes the outcome of Publish.
+    // Recovery discovery also handles clients published by older PCs.
+    let _ = signal_thumbnail(client_path);
     Ok(format!(
         "Promoted {} to {}{}",
         latest.filename,
@@ -1494,6 +1497,25 @@ fn promote_latest_export_for_client_with_progress(
             .map(|path| format!("; previous videos archived in {}", path.display()))
             .unwrap_or_default()
     ))
+}
+
+fn signal_thumbnail(client: &Path) -> std::io::Result<()> {
+    let name = client.file_name().unwrap_or_default().to_string_lossy().to_ascii_uppercase();
+    if !["_EXHIBITOR", "_HUDDLE", "_PRODUCT"].iter().any(|suffix| name.ends_with(suffix)) {
+        return Ok(());
+    }
+    for root in client.ancestors().skip(2) {
+        if !root.ends_with("Production") { continue; }
+        let inbox = root.join(".pepper/render-pool/v1/thumbnail-inbox");
+        if !inbox.is_dir() { break; }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let temp = inbox.join(format!("{id}.tmp"));
+        let key = client.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        fs::write(&temp, key)?;
+        fs::rename(temp, inbox.join(format!("{id}.json")))?;
+        break;
+    }
+    Ok(())
 }
 
 fn unpublish_final_for_client(client_path: &Path) -> Result<String, String> {
@@ -4427,6 +4449,30 @@ mod tests {
         assert_eq!(status.final_version, Some(1));
         assert!(!status.final_current);
         fs::remove_dir_all(client).unwrap();
+    }
+
+    #[test]
+    fn thumbnail_signal_only_follows_successful_eligible_publish() {
+        let temp = test_dir("thumbnail");
+        let root = temp.join("The Huddle/Production");
+        let inbox = root.join(".pepper/render-pool/v1/thumbnail-inbox");
+        fs::create_dir_all(&inbox).unwrap();
+        let client = root.join("1_Remote/Example_HUDDLE");
+        let pending = client.join("03_EXPORTS/APPROVAL/PENDING");
+        fs::create_dir_all(&pending).unwrap();
+        fs::write(pending.join("Example_V1.mp4"), b"source").unwrap();
+        mark_review_ready(&client.join("03_EXPORTS"), "Example_V1.mp4");
+        signal_thumbnail(&root.join("1_Remote/Example_SOCIAL")).unwrap();
+        assert!(promote_latest_export_for_client(&client, Some("old.mp4")).is_err());
+        assert_eq!(fs::read_dir(&inbox).unwrap().count(), 0);
+        promote_latest_export_for_client(&client, Some("Example_V1.mp4")).unwrap();
+        let signals: Vec<_> = fs::read_dir(&inbox).unwrap().collect();
+        assert_eq!(signals.len(), 1);
+        let signal = signals[0].as_ref().unwrap().path();
+        assert_eq!(signal.extension().unwrap(), "json");
+        assert_eq!(fs::read_to_string(signal).unwrap(), "1_Remote/Example_HUDDLE");
+        assert!(client.join("04_FINAL/.pepper-final.json").is_file());
+        fs::remove_dir_all(temp).unwrap();
     }
 
     #[test]
