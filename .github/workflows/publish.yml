@@ -91,9 +91,11 @@ jobs:
           '{"sdk":{"version":"8.0.301","rollForward":"disable"}}' | Set-Content global.json -Encoding ASCII
           $icons = Start-Job -ScriptBlock {
             Set-Location -LiteralPath $env:GITHUB_WORKSPACE -ErrorAction Stop
-            python -m pip install Pillow==11.3.0
+            # Windows PowerShell forwards native stderr as job errors, including
+            # Tauri progress. Log both streams as text and check each exit code.
+            python -m pip install Pillow==11.3.0 2>&1 | ForEach-Object { "$_" }
             if ($LASTEXITCODE) { throw 'Pillow installation failed' }
-            python scripts/generate-app-icons.py
+            python scripts/generate-app-icons.py 2>&1 | ForEach-Object { "$_" }
             if ($LASTEXITCODE) { throw 'Icon generation failed' }
           }
           try {
