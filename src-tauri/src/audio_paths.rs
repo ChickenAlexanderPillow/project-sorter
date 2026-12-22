@@ -305,8 +305,8 @@ impl Routes {
         if r["action"] != "sync" {
             r["profile"] = draft["profile"].clone();
             if let Some(wet) = draft.get("wet_percent") {
-                if draft["profile"] != "dialogue_v2" || !matches!(wet.as_u64(), Some(1..=100)) {
-                    return Err("Choose a Dialogue V2 mix from 1 to 100 percent.".into());
+                if draft["profile"] != "dialogue_v31" || !matches!(wet.as_u64(), Some(1..=100)) {
+                    return Err("Choose a Dialogue V3.1 mix from 1 to 100 percent.".into());
                 }
                 r["wet_percent"] = wet.clone();
             }

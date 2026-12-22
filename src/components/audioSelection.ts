@@ -80,7 +80,7 @@ export function draftAudio(
     clientPath,
     action,
     group: action === 'clean' ? '' : group.trim(),
-    profile: 'dialogue_v2',
+    profile: 'dialogue_v31',
     ...(action !== 'sync' && wet !== 100 ? { wet_percent: wet } : {}),
     replace_sync: replace,
     tracks: files.map((f) => ({

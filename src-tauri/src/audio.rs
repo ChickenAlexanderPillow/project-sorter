@@ -232,7 +232,7 @@ fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value> {
             }
         }
         "background" => cmd["enabled"] = json!(input["enabled"] == true),
-        "install" | "disable" | "enable" | "rollback" | "restore" | "pause" | "status" => {}
+        "install" | "update" | "disable" | "enable" | "rollback" | "restore" | "pause" | "status" => {}
         _ => return Err("Use preview and confirm to submit audio.".into()),
     }
     let state = app.state::<Audio>();
@@ -242,7 +242,7 @@ fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value> {
             *guard = None
         }
     }
-    if matches!(action, "install" | "disable" | "enable" | "rollback") {
+    if matches!(action, "install" | "update" | "disable" | "enable" | "rollback") {
         if let Some(p) = guard.as_ref() {
             if !p.pending.lock().map_err(err)?.is_empty() || busy(&queue)? {
                 return Err("Finish or cancel audio work first.".into());

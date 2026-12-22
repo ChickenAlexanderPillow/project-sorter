@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, X, FolderOpen } from 'lucide-react';
+import { AudioLines, X, FolderOpen, Pause, Play, ChevronDown, ChevronRight } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import { active, control, fail, nameOf, setup, useAudio, type Warning } from './audioQueue';
+import { active, control, fail, nameOf, setup, useAudio, type Job, type Warning } from './audioQueue';
 
 import './AudioTools.css';
 
@@ -62,11 +62,13 @@ export function Warnings({ items }: { items: Warning[] }) {
 }
 export function AudioSetup({ integration = false }: { integration?: boolean }) {
   const { info, busy, setupError, setup: percent } = useAudio();
+  const update = info?.updateAvailable;
   const status = busy
-    ? percent === undefined ? 'Checking…' : (percent < 50 ? 'Installing' : 'Verifying') + ' · ' + percent + '%'
-    : info?.installed
-      ? info.disabled ? 'Disabled' : 'Installed on this PC'
-      : 'Install from NAS · 4.4 GB';
+    ? percent === undefined ? 'Checking\u2026'
+      : (percent < 50 ? update ? 'Updating' : 'Installing' : 'Verifying') + ' \u00b7 ' + percent + '%'
+    : info?.disabled ? 'Disabled'
+    : update ? 'Update required'
+    : info?.installed ? 'Installed on this PC' : 'Install from NAS \u00b7 4.4 GB';
   return (
     <section className={integration ? 'integration-provider au-setup' : 'au-setup'} aria-label="Audio cleanup & sync">
       <div className={integration ? 'integration-heading' : 'settings-row'}>
@@ -76,13 +78,13 @@ export function AudioSetup({ integration = false }: { integration?: boolean }) {
           <small role="status">{status}</small>
         </div>
         <div className="au-buttons">
-          {info?.installed && (
+          {(info?.installed || update) && (
             <button
               className="ghost"
               disabled={busy}
-              onClick={() => void setup(info.disabled ? 'enable' : 'disable')}
+              onClick={() => void setup(info?.disabled ? 'enable' : 'disable')}
             >
-              {info.disabled ? 'Enable' : 'Disable'}
+              {info?.disabled ? 'Enable' : 'Disable'}
             </button>
           )}
           {info?.rollback && (
@@ -90,9 +92,11 @@ export function AudioSetup({ integration = false }: { integration?: boolean }) {
               Roll back
             </button>
           )}
-          <button className="ghost" disabled={busy} onClick={() => void setup('install')}>
-            {info?.installed ? 'Repair' : 'Install'}
-          </button>
+          {!(update && info?.disabled) && (
+            <button className="ghost" disabled={busy} onClick={() => void setup(update ? 'update' : 'install')}>
+              {update ? 'Retry update' : info?.installed ? 'Repair' : 'Install'}
+            </button>
+          )}
         </div>
       </div>
       {busy && <progress aria-label="Audio setup" value={percent} max={100} />}
@@ -105,116 +109,105 @@ export function AudioSetup({ integration = false }: { integration?: boolean }) {
   );
 }
 export function AudioQueue() {
-  const { jobs, info, progress, paused, background, error, checking } = useAudio();
+  const { jobs, info, progress, paused, error, checking } = useAudio();
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    void setup();
-  }, []);
-  const current = jobs.find((j) => j.state === 'running') || jobs.find(active);
   const [history, setHistory] = useState(false);
-  const finished = jobs.filter((j) => j.state === 'complete' && !j.warnings.length);
-  const openJobs = jobs.filter((j) => !finished.includes(j)).sort((a, b) => Number(active(b)) - Number(active(a)));
-  const pct = current ? Math.floor(progress[current.id]?.percent || 0) : 0;
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => { void setup(); }, []);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: Event) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [open]);
   if (!info?.installed || info.disabled) return null;
-  return (
-    <>
-      <button
-        className="au-status"
-        aria-label="Audio queue"
-        title="Audio queue"
-        onClick={() => {
-          setOpen(true);
-        }}
-      >
-        <AudioLines size={15} />
-        {current ? (paused ? 'Paused' : pct + '%') : checking.length ? '…' : error || openJobs.length ? '!' : ''}
-      </button>
-      {open && (
-        <Panel title="Audio queue" close={() => setOpen(false)}>
-          <div className="au-line">
-            <select
-              aria-label="GPU mode"
-              value={background ? 'background' : 'performance'}
-              onChange={(e) => void control('background', { enabled: e.target.value === 'background' })}
-            >
-              <option value="performance">Performance</option>
-              <option value="background">Background</option>
-            </select>
-            <button onClick={() => void control(paused ? 'resume' : 'pause')}>
-              {paused ? 'Resume queue' : 'Pause queue'}
-            </button>
+  const running = jobs.filter(j => j.state === 'running');
+  const queued = jobs.filter(j => j.state === 'queued');
+  const finished = jobs.filter(j => j.state === 'complete' && !j.warnings.length).reverse();
+  const issues = jobs.filter(j => !active(j) && (j.state !== 'complete' || j.warnings.length));
+  const count = running.length + queued.length + checking.length;
+  const status = paused ? 'Paused' : running.length ? Math.floor(progress[running[0].id]?.percent ?? 0) + '%'
+    : checking.length ? 'Checking' : queued.length ? queued.length + ' queued' : error || issues.length ? 'Review' : 'Idle';
+  const pauseLabel = paused ? 'Resume queue' : 'Pause queue';
+  function row(job: Job) {
+    const p = progress[job.id];
+    const command = (command: string, data = {}) => void control(command, { batch_id: job.id, ...data });
+    const retry = ['partial', 'failed'].includes(job.state);
+    const syncFailed = retry && job.plan.group && job.files.every(f => f.state === 'complete');
+    const title = job.plan.group || (job.files.length === 1 ? job.plan.tracks[0].name : job.files.length + ' recordings');
+    const stage = job.state === 'complete' ? job.warnings.length ? 'Check alignment' : 'Verified'
+      : job.state === 'running' ? (p?.label.split(' · ')[0] || 'Preparing') + ' · ' + Math.floor(p?.percent ?? 0) + '%'
+      : syncFailed ? 'Sync failed' : job.state;
+    return <li key={job.id}>
+      <div className="aq-line">
+        <strong title={title}>{title}</strong>
+        <span className="aq-stage">{stage}</span>
+        {active(job) && <button aria-label={'Cancel ' + title} title="Cancel job" onClick={() => command('cancel')}><X size={14}/></button>}
+        {job.state === 'interrupted' && <button onClick={() => command('resume')}>Resume</button>}
+        {syncFailed && <button onClick={() => command('retry', { sync_only: true })}>Retry sync</button>}
+      </div>
+      <div className="aq-client" title={job.plan.client}>{job.plan.client.replace(/_/g, ' ')}</div>
+      {job.state === 'running' && <progress aria-label={title} value={p?.percent ?? 0} max={100}/>}
+      {job.files.map((file, index) => {
+        const name = nameOf(file.output || job.plan.tracks[index].name);
+        const current = p?.file && nameOf(p.file) === job.plan.tracks[index].name;
+        if (name === title && !file.error && !file.output && !retry) return null;
+        return <div key={index}>
+          <div className="aq-line aq-file">
+            <span title={name}>{name}</span>
+            {current && p.filePercent != null && active(job) ? <small>{Math.floor(p.filePercent)}%</small>
+              : job.files.length > 1 && file.state !== 'pending' && <small>{file.state}</small>}
+            {retry && file.state !== 'complete' && <button onClick={() => command('retry', { index })}>Retry</button>}
+            {file.output && <Reveal path={file.output}/>}
           </div>
-          {error && <div className="au-warn">{error}</div>}
-          {checking.map((d, i) => (
-            <small key={i}>
-              Checking {d.tracks.length === 1 ? nameOf(d.tracks[0].path) : d.tracks.length + ' recordings'}…
-            </small>
-          ))}
-          {!jobs.length && !checking.length && <small>No jobs yet</small>}
-          {finished.length > 0 && (
-            <button onClick={() => setHistory(!history)} aria-expanded={history}>
-              {history ? 'Hide history' : 'History'} · {finished.length}
-            </button>
-          )}
-          <div className="au-list">
-            {[...openJobs, ...(history ? finished.reverse() : [])].map((job) => {
-              const p = progress[job.id];
-              const command = (command: string, data = {}) => void control(command, { batch_id: job.id, ...data });
-              const retry = ['partial', 'failed'].includes(job.state);
-              return (
-                <div className="au-track" key={job.id}>
-                  <div className="au-line">
-                    <strong>
-                      {job.plan.client} ·{' '}
-                      {job.plan.group || (job.files.length === 1 ? job.plan.tracks[0].name : 'Cleanup')}
-                    </strong>
-                    <small>
-                      {job.state === 'complete'
-                        ? job.warnings.length
-                          ? 'Check alignment'
-                          : 'Verified'
-                        : job.state === 'running'
-                          ? p?.label || 'Preparing'
-                          : retry && job.plan.group && job.files.every((f) => f.state === 'complete')
-                            ? 'Sync failed'
-                            : job.state}
-                    </small>
-                    {active(job) && <button onClick={() => command('cancel')}>Cancel</button>}
-                    {job.state === 'interrupted' && <button onClick={() => command('resume')}>Resume job</button>}
-                    {retry && job.plan.group && job.files.every((f) => f.state === 'complete') && (
-                      <button onClick={() => command('retry', { sync_only: true })}>Retry sync</button>
-                    )}
-                  </div>
-                  {active(job) && <progress value={p?.percent || 0} max={100} />}
-                  {job.files.map((f, index) => (
-                    <div className="au-line" key={index}>
-                      <span>
-                        {nameOf(f.output || job.plan.tracks[index].name)}
-                        {f.state === 'pending' ? '' : ' · ' + f.state}
-                      </span>
-                      {f.error && <small className="au-warn">{f.error}</small>}
-                      {retry && f.state !== 'complete' && (
-                        <button onClick={() => command('retry', { index })}>Retry</button>
-                      )}
-                      {f.output && <Reveal path={f.output} />}
-                    </div>
-                  ))}
-                  {job.sync_output && (
-                    <div className="au-line">
-                      <span>{nameOf(job.sync_output)}</span>
-                      <Reveal path={job.sync_output} />
-                    </div>
-                  )}
-                  {job.error && <div className="au-warn">{job.error}</div>}
-                  <Warnings items={job.warnings} />
-                </div>
-              );
-            })}
-          </div>
-        </Panel>
-      )}
-    </>
-  );
+          {file.error && <div className="au-warn">{file.error}</div>}
+        </div>;
+      })}
+      {job.sync_output && <div className="aq-line aq-file"><span>{nameOf(job.sync_output)}</span><Reveal path={job.sync_output}/></div>}
+      {job.error && <div className="au-warn">{job.error}</div>}
+      <Warnings items={job.warnings}/>
+    </li>;
+  }
+  return <div className="aq" ref={root}>
+    <button ref={trigger} className="au-status" aria-label="Audio queue" aria-expanded={open}
+      aria-controls="audio-queue" title="Audio queue" onClick={() => setOpen(!open)}>
+      <AudioLines size={15}/> Audio <span>{status}</span><ChevronDown size={12}/>
+    </button>
+    {open && <section id="audio-queue" className="aq-menu" aria-label="Audio queue">
+      <header className="aq-line">
+        <strong>Audio queue</strong>
+        <span>{paused ? 'Paused' : count ? count + ' active' : ''}</span>
+        <button aria-label={pauseLabel} title={pauseLabel} onClick={() => void control(paused ? 'resume' : 'pause')}>
+          {paused ? <Play size={14} fill="currentColor"/> : <Pause size={14} fill="currentColor"/>}
+        </button>
+      </header>
+      <div className="aq-scroll">
+        {error && <div className="au-warn" role="alert">{error}</div>}
+        {checking.map((d, i) => <div className="aq-note" key={i}>Checking {d.tracks.length === 1 ? nameOf(d.tracks[0].path) : d.tracks.length + ' recordings'}…</div>)}
+        {!count && !issues.length && !error && !history && <div className="aq-note">No audio jobs queued</div>}
+        <ul>{running.map(row)}{queued.map(row)}{issues.map(row)}</ul>
+        {finished.length > 0 && <button className="aq-history" aria-expanded={history} onClick={() => setHistory(!history)}>
+          {history ? <ChevronDown size={13}/> : <ChevronRight size={13}/>} Completed · {finished.length}
+        </button>}
+        {history && <ul>{finished.map(row)}</ul>}
+      </div>
+    </section>}
+  </div>;
 }
 export function Reveal({ path }: { path: string }) {
   return (

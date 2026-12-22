@@ -448,30 +448,11 @@
 }
 .au-overview input {
   opacity: 0;
-  cursor: crosshair;
+  cursor: pointer;
   pointer-events: auto;
 }
 .au-overview:has(input:focus-visible) {
   outline: 1px solid #888;
-}
-.au-overview button {
-  position: absolute;
-  right: 0;
-  top: 100%;
-  font: inherit;
-  font-size: 11px;
-  color: #bbb;
-  background: transparent;
-  border: 0;
-  padding: 3px 6px;
-  pointer-events: auto;
-  cursor: pointer;
-}
-.au-overview button[aria-pressed='true'],
-.au-overview button:hover {
-  color: #fff;
-  background: #444;
-  border-radius: 4px;
 }
 .au-batch select {
   color: #ddd;
@@ -494,3 +475,38 @@
   margin-top: 0;
   color: var(--pepper-muted);
 }
+
+.au-row button.au-quick { cursor: pointer; }
+.aq { position: relative; display: flex; align-items: center; }
+.aq .au-status { height: 28px; border-radius: 5px; font-weight: 500; color: var(--pepper-text); }
+.aq .au-status span, .aq-menu { font-variant-numeric: tabular-nums; }
+.aq .au-status span, .aq-menu { color: var(--pepper-muted); }
+.aq .au-status[aria-expanded=true], .aq button:hover:not(:disabled) {
+  background: var(--pepper-hover); color: var(--pepper-text); transform: none; box-shadow: none;
+}
+.aq-menu {
+  position: absolute; z-index: 110; top: calc(100% + 5px); right: 0;
+  display: flex; flex-direction: column; width: min(365px, calc(100vw - 230px));
+  max-height: min(470px, calc(100dvh - 60px)); overflow: hidden;
+  border: 1px solid var(--pepper-line); border-radius: 8px;
+  background: var(--pepper-surface-raised, #252525); box-shadow: 0 12px 30px #0009;
+  font-size: 11px; text-align: left;
+}
+.aq-scroll { overflow: auto; overscroll-behavior: contain; }
+.aq-menu button {
+  display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+  border-radius: 4px; padding: 5px; font: inherit; background: transparent; color: var(--pepper-text);
+}
+.aq-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.aq-line strong { color: var(--pepper-text); font-size: 12px; font-weight: 600; }
+.aq-line strong, .aq-file span { flex: 1; }
+.aq-line strong, .aq-client, .aq-file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.aq-stage, .aq-file small { text-transform: capitalize; font-size: 11px; }
+.aq-menu header { padding: 8px 10px 8px 13px; border-bottom: 1px solid var(--pepper-line); }
+.aq-menu ul { list-style: none; margin: 0; padding: 0; }
+.aq-menu li { padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.aq-menu li + li, .aq-menu .aq-history { border-top: 1px solid var(--pepper-line); }
+.aq-menu .aq-history { width: 100%; padding: 10px 12px; justify-content: flex-start; border-radius: 0; }
+.aq-note, .aq-scroll > .au-warn { padding: 14px 12px; overflow-wrap: anywhere; }
+.aq-menu progress { display: block; width: 100%; height: 5px; accent-color: #ddd; margin-top: 4px; }
+.aq-file { color: #bbb; }

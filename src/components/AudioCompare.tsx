@@ -49,10 +49,8 @@ export function AudioCompare({
   const current = useRef(0);
   const [peaks, setPeaks] = useState<number[]>([]);
   const [fraction, setFraction] = useState(0);
-  const [loop, setLoop] = useState<number | null>(null);
   useEffect(() => {
     setPeaks([]);
-    setLoop(null);
     if (!preview) return;
     let ignore = false;
     const timer = setTimeout(() => {
@@ -119,18 +117,6 @@ export function AudioCompare({
     setStream(i);
     setPreview(original ? (mov ? next.original! : path) : mov ? '' : next.path!);
   };
-  useEffect(() => {
-    const root = wrapper.current;
-    if (!root || loop === null) return;
-    const replay = (event: Event) => {
-      if (event.target instanceof HTMLAudioElement) {
-        event.target.currentTime = loop;
-        void event.target.play().catch(() => {});
-      }
-    };
-    root.addEventListener('ended', replay, true);
-    return () => root.removeEventListener('ended', replay, true);
-  }, [loop]);
   return (
     <div ref={wrapper} className="au-player">
       {item && (
@@ -191,22 +177,10 @@ export function AudioCompare({
             onChange={(e) => {
               const media = wrapper.current?.querySelector('audio');
               if (media && Number.isFinite(media.duration)) {
-                setLoop(null);
                 media.currentTime = media.duration * Number(e.target.value);
               }
             }}
           />
-          <button
-            aria-pressed={loop !== null}
-            title="Loop five seconds from here"
-            onClick={() => {
-              const media = wrapper.current?.querySelector('audio');
-              if (media && Number.isFinite(media.duration))
-                setLoop(loop === null ? Math.min(current.current, Math.max(0, media.duration - 5)) : null);
-            }}
-          >
-            Loop 5s
-          </button>
         </div>
       )}
       {error ? (
@@ -221,9 +195,6 @@ export function AudioCompare({
             if (d > 0) {
               current.current = t;
               setFraction(t / d);
-              const media = wrapper.current?.querySelector('audio');
-              if (loop !== null && media && !media.paused && (t >= Math.min(loop + 5, d - 0.1) || t < loop - 0.05))
-                media.currentTime = loop;
             }
           }}
         />

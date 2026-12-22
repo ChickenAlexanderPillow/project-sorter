@@ -34,7 +34,7 @@ test('highlighted counterpart never contributes to batch actions', () => {
 test('presets preserve the default recipe and sync ignores the wet mix', () => {
   assert.equal(draftAudio('North', [a], 'clean', '').wet_percent, undefined);
   const mixed = draftAudio('North', [a], 'clean', '', 90);
-  assert.equal(mixed.profile, 'dialogue_v2');
+  assert.equal(mixed.profile, 'dialogue_v31');
   assert.equal(mixed.wet_percent, 90);
   assert.equal(draftAudio('North', [c, d], 'sync', 'Interview', 90).wet_percent, undefined);
 });

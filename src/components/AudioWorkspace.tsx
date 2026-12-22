@@ -161,7 +161,7 @@ export function useAudioWorkspace(
   function presets(f: ClientAsset) {
     const again = pairs.has(f.path);
     return [100, 95, 90, 80].map((wet) => ({
-      label: 'Dialogue V2 · ' + wet + '% wet' + (wet === 100 ? ' (default)' : ''),
+      label: 'Dialogue V3.1 · ' + wet + '% wet' + (wet === 100 ? ' (default)' : ''),
       action: () => run('clean', [f], again, wet),
     }));
   }
@@ -267,7 +267,7 @@ export function useAudioWorkspace(
             </label>
             {actions.sync !== 'sync' && (
               <label>
-                Dialogue V2
+                Dialogue V3.1
                 <select value={batchWet} onChange={(e) => setBatchWet(Number(e.target.value))}>
                   {[100, 95, 90, 80].map((w) => (
                     <option key={w} value={w}>
@@ -307,7 +307,7 @@ export function useAudioWorkspace(
       )}
       {review && (
         <Panel title="Check audio" close={() => setReview(undefined)}>
-          {review.draft.action !== 'sync' && <strong>Dialogue V2 · {review.draft.wet_percent ?? 100}% wet</strong>}
+          {review.draft.action !== 'sync' && <strong>Dialogue V3.1 · {review.draft.wet_percent ?? 100}% wet</strong>}
           <Warnings
             items={review.plan.warnings.filter(
               (w) => typeof w !== 'string' || !w.startsWith('Review replacement:'),

@@ -32,7 +32,7 @@ export type Job = {
   warnings: Warning[];
   error?: string;
 };
-type Info = { installed: boolean; version: string; disabled: boolean; rollback: boolean; history: boolean };
+type Info = { installed: boolean; updateAvailable: boolean; version: string; disabled: boolean; rollback: boolean; history: boolean };
 type Msg = {
   event: string;
   request_id: string;
@@ -176,7 +176,11 @@ export async function setup(command = 'info') {
   patch({ busy: true, setupError: undefined, setup: undefined });
   try {
     await (listening ??= listen<Msg>('audio', (e) => receive(e.payload)));
-    const info = await send<Info>(command);
+    let info = await send<Info>(command);
+    if (command === 'info' && info.updateAvailable && !info.disabled) {
+      patch({ info, setup: 0 });
+      info = await send<Info>('update');
+    }
     patch({ info, jobs: info.disabled ? [] : state.jobs });
     if (info.installed && !info.disabled && info.history) await control('restore');
   } catch (e) {

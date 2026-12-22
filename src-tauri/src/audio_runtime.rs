@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tauri::{Emitter, Manager};
-pub const VERSION: &str = "5.0.0-trial.3";
+pub const VERSION: &str = "5.1.0";
 const PIN: &str = include_str!("../audio-runtime.sha256");
 type Result<T> = std::result::Result<T, String>;
 pub fn base(app: &tauri::AppHandle) -> Result<PathBuf> {
@@ -45,6 +45,10 @@ fn staged() -> Result<PathBuf> {
         .join("PepperAudio"))
 }
 fn manifest(root: &Path) -> Result<std::collections::BTreeMap<String, String>> {
+    read_manifest(root).map(|(_, files)| files)
+}
+
+fn read_manifest(root: &Path) -> Result<(Vec<u8>, std::collections::BTreeMap<String, String>)> {
     let bytes = fs::read(root.join("runtime.json")).map_err(|_| {
         "Cannot read the audio package. Check access or repair audio in Settings → Integrations."
     })?;
@@ -55,9 +59,16 @@ fn manifest(root: &Path) -> Result<std::collections::BTreeMap<String, String>> {
     if m["protocol"] != 2 || m["version"] != VERSION {
         return Err("Incompatible audio protocol or version.".into());
     }
-    serde_json::from_value(m["files"].clone()).map_err(err)
+    Ok((
+        bytes,
+        serde_json::from_value(m["files"].clone()).map_err(err)?,
+    ))
 }
 pub fn verify(app: &tauri::AppHandle, root: &Path, install: bool) -> Result<bool> {
+    verify_files(root, install, |n| progress(app, n))
+}
+
+fn verify_files(root: &Path, install: bool, mut report: impl FnMut(usize)) -> Result<bool> {
     let files = manifest(root)?;
     let mut weights = true;
     for entry in walkdir::WalkDir::new(root) {
@@ -77,10 +88,7 @@ pub fn verify(app: &tauri::AppHandle, root: &Path, install: bool) -> Result<bool
     }
     for (i, (name, digest)) in files.iter().enumerate() {
         if i % 40 == 0 {
-            let _ = app.emit(
-                "audio",
-                json!({"event":"setup","percent":(if install {50}else{0})+50*i/files.len()}),
-            );
+            report((if install { 50 } else { 0 }) + 50 * i / files.len());
         }
         if hash(&root.join(name)).as_ref() != Ok(digest) {
             if !install && name.starts_with("artifact/") && !root.join(name).exists() {
@@ -114,56 +122,143 @@ pub fn active(app: &tauri::AppHandle) -> Result<PathBuf> {
     }
     slot(&dir, &cfg["active"])
 }
+// A pin change means an update only for a PC that already opted in.
+fn update_needed(dir: &Path, cfg: &Value) -> bool {
+    slot(dir, &cfg["active"]).is_ok_and(|root| manifest(&root).is_err())
+}
+
+fn progress(app: &tauri::AppHandle, percent: usize) {
+    let _ = app.emit("audio", json!({"event":"setup","percent":percent}));
+}
+
+#[derive(Default)]
+struct Transfer {
+    reused: usize,
+    fetched: usize,
+    bytes: u64,
+}
+
+// The target manifest is the only authority. Never take file names or
+// expected hashes from an older (or damaged) local package.
+fn populate(
+    source: &Path,
+    local: Option<&Path>,
+    target: &Path,
+    files: &std::collections::BTreeMap<String, String>,
+    mut report: impl FnMut(usize),
+) -> Result<Transfer> {
+    let mut transfer = Transfer::default();
+    for (i, (name, digest)) in files.iter().enumerate() {
+        let file = target.join(name);
+        fs::create_dir_all(file.parent().unwrap()).map_err(err)?;
+        // Independent copies keep a later repair or corruption in one slot
+        // from changing the previous version. No network stat on a hit.
+        let cached = local.map(|root| root.join(name));
+        if let Some(path) = cached.filter(|p| hash(p).as_ref() == Ok(digest)) {
+            fs::copy(path, &file)
+                .map_err(|e| format!("Cannot stage {name} locally. Check free disk space. {e}"))?;
+            transfer.reused += 1;
+        } else {
+            transfer.bytes += fs::copy(source.join(name), &file).map_err(|e| {
+                format!("Cannot install {name}. Check the connection and free disk space. {e}")
+            })?;
+            transfer.fetched += 1;
+        }
+        if i % 40 == 0 {
+            report(50 * i / files.len());
+        }
+    }
+
+    Ok(transfer)
+}
+
+fn install(
+    dir: &Path,
+    cfg: &Value,
+    source: &Path,
+    mut report: impl FnMut(usize),
+) -> Result<(Value, Transfer)> {
+    let (bytes, files) = read_manifest(source)?;
+    fs::create_dir_all(dir).map_err(err)?;
+    let local = slot(dir, &cfg["active"]).ok();
+    let tmp = tempfile::tempdir_in(dir).map_err(err)?;
+    let transfer = populate(source, local.as_deref(), tmp.path(), &files, &mut report)?;
+    fs::write(tmp.path().join("runtime.json"), bytes).map_err(err)?;
+    verify_files(tmp.path(), true, &mut report)?;
+    let id = json!(uuid::Uuid::new_v4().to_string());
+    fs::rename(tmp.path(), slot(dir, &id)?).map_err(err)?;
+    Ok((
+        json!({"active":id,"previous":cfg["active"],"disabled":cfg["disabled"]==true}),
+        transfer,
+    ))
+}
+
+fn save(dir: &Path, cfg: &Value) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(err)?;
+    tmp.write_all(cfg.to_string().as_bytes()).map_err(err)?;
+    tmp.as_file().sync_all().map_err(err)?;
+    tmp.persist(dir.join("component.json")).map_err(err)?;
+    Ok(())
+}
+
 pub fn manage(app: &tauri::AppHandle, action: &str) -> Result<Value> {
-    let dir = base(app)?;
-    let mut cfg = config(&dir)?;
+    manage_at(&base(app)?, action, install_source, |n| progress(app, n))
+}
+
+fn manage_at(
+    dir: &Path,
+    action: &str,
+    source: impl FnOnce() -> Result<PathBuf>,
+    mut report: impl FnMut(usize),
+) -> Result<Value> {
+    let mut cfg = config(dir)?;
+    let mut transfer = None;
+    let needs_update = update_needed(dir, &cfg);
+    let enabled = cfg["disabled"] != true;
+    let mut changed = true;
     match action {
-        "info" => {}
-        "install" => {
-            let source = install_source()?;
-            let files = manifest(&source)?;
-            fs::create_dir_all(&dir).map_err(err)?;
-            let id = json!(uuid::Uuid::new_v4().to_string());
-            let target = slot(&dir, &id)?;
-            let tmp = tempfile::tempdir_in(&dir).map_err(err)?;
-            for (i, name) in files
-                .keys()
-                .chain(std::iter::once(&"runtime.json".to_string()))
-                .enumerate()
+        "info" => changed = false,
+        "update" if !needs_update || !enabled => changed = false,
+        "install" | "update" | "enable" if action != "enable" || needs_update => {
+            // If Pepper itself was rolled back, restore the matching verified
+            // slot offline. Never run a worker pinned to a different build.
+            let previous = slot(dir, &cfg["previous"]).ok();
+            if needs_update && previous.is_some_and(|p| verify_files(&p, true, &mut report).is_ok())
             {
-                let file = tmp.path().join(name);
-                fs::create_dir_all(file.parent().unwrap()).map_err(err)?;
-                fs::copy(source.join(name), file).map_err(|e| {
-                    format!("Cannot install {name}. Check the connection and free disk space. {e}")
-                })?;
-                if i % 40 == 0 {
-                    let _ = app.emit("audio", json!({"event":"setup","percent":50*i/files.len()}));
-                }
+                cfg =
+                    json!({"active":cfg["previous"],"previous":cfg["active"],"disabled":!enabled});
+            } else {
+                let (next, stats) = install(dir, &cfg, &source()?, &mut report)?;
+                cfg = next;
+                transfer = Some(
+                    json!({"reused":stats.reused,"fetched":stats.fetched,"bytes":stats.bytes}),
+                );
             }
-            verify(app, tmp.path(), true)?;
-            fs::rename(tmp.path(), target).map_err(err)?;
-            cfg = json!({"active":id,"previous":cfg["active"]});
+            if action == "enable" {
+                cfg["disabled"] = json!(false);
+            }
         }
         "disable" => cfg["disabled"] = json!(true),
         "enable" | "rollback" => {
             if action == "rollback" {
                 cfg = json!({"active":cfg["previous"],"previous":cfg["active"]})
             }
-            verify(app, &slot(&dir, &cfg["active"])?, true)?;
+            verify_files(&slot(dir, &cfg["active"])?, true, &mut report)?;
             cfg["disabled"] = json!(false);
         }
         _ => return Err("Unknown audio component action".into()),
     }
-    if action != "info" {
-        let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(err)?;
-        tmp.write_all(cfg.to_string().as_bytes()).map_err(err)?;
-        tmp.as_file().sync_all().map_err(err)?;
-        tmp.persist(dir.join("component.json")).map_err(err)?;
+    if changed {
+        save(dir, &cfg)?;
+        report(100);
     }
-    let compatible = |id: &Value| slot(&dir, id).and_then(|p| manifest(&p)).is_ok();
-    Ok(
-        json!({"installed":compatible(&cfg["active"]),"disabled":cfg["disabled"]==true,"rollback":compatible(&cfg["previous"]),"version":VERSION,"history":dir.join("queue").is_dir()}),
-    )
+    let compatible = |id: &Value| slot(dir, id).and_then(|p| manifest(&p)).is_ok();
+    let installed = compatible(&cfg["active"]);
+    Ok(json!({
+        "installed":installed, "updateAvailable":!installed && slot(dir,&cfg["active"]).is_ok(),
+        "disabled":cfg["disabled"]==true,"rollback":compatible(&cfg["previous"]),
+        "version":VERSION,"history":dir.join("queue").is_dir(),"transfer":transfer
+    }))
 }
 pub fn ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf> {
     let root = active(app)?;
@@ -173,3 +268,7 @@ pub fn ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf> {
     }
     Ok(root.join(name))
 }
+
+#[cfg(test)]
+#[path = "audio_runtime_tests.rs"]
+mod tests;
