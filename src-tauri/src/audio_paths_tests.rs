@@ -1,6 +1,12 @@
 use super::*;
 use std::path::Path;
 
+// Windows runners can expose TEMP through a short name or junction.
+// Use direct paths so route checks exercise the client layout itself.
+fn direct_tempdir() -> tempfile::TempDir {
+    tempfile::tempdir_in(canonical(&std::env::temp_dir()).unwrap()).unwrap()
+}
+
 fn make(root: &Path, meta: Value) -> PathBuf {
     let client = root.join("Client");
     for dir in [
@@ -24,7 +30,7 @@ fn custom(root: &Path) -> PathBuf {
 }
 #[test]
 fn routes_and_membership() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = direct_tempdir();
     let root = tmp.path();
     let client = custom(root);
     let dirs = Routes::resolve(root, &client).unwrap();
@@ -48,7 +54,7 @@ fn routes_and_membership() {
         fs::write(&other, b"audio").unwrap();
         assert!(dirs.source(&other).is_err(), "{sub}");
     }
-    let outside = tempfile::tempdir().unwrap();
+    let outside = direct_tempdir();
     let other = custom(outside.path());
     assert!(Routes::resolve(root, &other).is_err());
     assert!(dirs.source(&other.join("Sound/Mics/host.wav")).is_err());
@@ -59,7 +65,7 @@ fn routes_and_membership() {
 }
 #[test]
 fn unsupported_layouts_never_fall_back() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = direct_tempdir();
     let root = tmp.path();
     for clean in ["", "Other/Done", "Sound/Mics", "../Other", "Sound/.pepper"] {
         let client = make(
@@ -81,7 +87,7 @@ fn unsupported_layouts_never_fall_back() {
 }
 #[test]
 fn unfinished_or_music_is_not_a_microphone() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = direct_tempdir();
     let root = tmp.path();
     let client = custom(root);
     let routes = Routes::resolve(root, &client).unwrap();
