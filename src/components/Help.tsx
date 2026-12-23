@@ -52,8 +52,8 @@ const icons = {
 type Topic = keyof typeof icons;
 const groups: [string, Topic[]][] = [
   ["Getting started", ["overview", "production", "projects"]],
-  ["Production", ["import", "organise", "files", "studio", "drive"]],
-  ["Review & delivery", ["review", "frameio", "publish", "thumbnail"]],
+  ["Production", ["import", "organise", "studio", "files", "drive"]],
+  ["Approval & delivery", ["review", "frameio", "publish", "thumbnail"]],
   ["Reference", ["status", "settings", "faq"]],
 ];
 const illustrations = import.meta.glob<string>(

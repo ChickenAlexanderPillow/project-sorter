@@ -7,14 +7,19 @@ type Row = {
     cpu: number | null; encoder: number | null; freeMiB: number | null;
   }};
 };
-type Pool = {
+export type RenderJob = {
+  workerId?: string; client?: string; stage?: string; name: string;
+  id: string; state: string; progress: number; output?: string;
+};
+export type Pool = {
   mode: "disabled" | "active" | "draining" | null;
   ready: boolean;
   gpu?: number | null;
   revision: string;
   workerId: string;
   workers: Row[];
-  jobs: { workerId?: string; client?: string; stage?: string; name: string; id: string; state: string; progress: number }[];
+  jobs: RenderJob[];
+  completed?: RenderJob[];
   error?: string;
 };
 
@@ -40,7 +45,6 @@ export function useApprovalPool(root: string) {
 const percent = (n: number | null | undefined) => n == null ? "—" : Math.round(n) + "%";
 
 export function ApprovalWorker({ pool, root }: { pool?: Pool; root: string }) {
-  const [jobId, selectJob] = useState<string>();
   const [action, choose] = useState("");
   const [password, enter] = useState("");
   const [message, report] = useState("");
@@ -51,7 +55,7 @@ export function ApprovalWorker({ pool, root }: { pool?: Pool; root: string }) {
   const attention = pool?.jobs.filter(j => ["failed", "needs-review"].includes(j.state)) ?? [];
   const connected = online.filter(w => w.availability !== "unavailable").length;
   const button = (name: string, label: string, disabled = false) =>
-    <button type="button" className="ghost" disabled={disabled || !!action} onClick={() => { selectJob(undefined); choose(name); report(""); }}>{label}</button>;
+    <button type="button" className="ghost" disabled={disabled || !!action} onClick={() => { choose(name); report(""); }}>{label}</button>;
   return <section className="settings-group">
     <h4>Render pool</h4>
     <div className="settings-row">
@@ -78,25 +82,11 @@ export function ApprovalWorker({ pool, root }: { pool?: Pool; root: string }) {
           availability === "busy" ? button("drain","Drain") : button("pause","Pause"))}
       </div>;
     })}
-    {pool?.mode && pool.mode !== "disabled" && pool.jobs.map(job => {
-      const owner = pool.workers.find(w => w.status.workerId === job.workerId)?.status.name;
-      const phase = job.stage === "publishing" ? "Saving review" : job.stage === "validating" ? "Checking review" : "Rendering";
-      const label = job.state === "claimed" ? `${owner ?? "Worker"} · ${phase} ${job.progress}%` :
-        job.state === "interrupted" ? "Interrupted · Waiting for safe recovery" :
-        job.state === "needs-review" ? "Check the source and existing approvals before continuing" :
-        job.state === "waiting-for-stable-input" ? "Waiting for export to finish" :
-        job.state === "failed" ? "Render failed" : "Queued";
-      return <div key={job.id} className="settings-row">
-        <div><strong>{job.name}</strong><small>{label}</small></div>
-        {job.state === "failed" && pool.mode === "active" && <button type="button" className="ghost" disabled={!!action}
-          onClick={() => { selectJob(job.id); choose("retry"); report(""); }}>Retry</button>}
-      </div>;
-    })}
     {action === "deactivate" && <small>Finish current jobs, then choose Finish disabling before restarting the Docker watcher.</small>}
     {action === "activate" && <small>Keep the Docker watcher stopped while Pepper handles approvals.</small>}
     {action && pool && <form className="advanced-password-form" onSubmit={async event => {
       event.preventDefault();
-      const request = {action, jobId, revision: pool.revision, password};
+      const request = {action, revision: pool.revision, password};
       enter(""); choose("");
       try { await invoke("approval_pool", {root, request}); }
       catch { report("Worker unavailable."); }

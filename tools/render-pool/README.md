@@ -8,6 +8,15 @@ private resources before launch. Closing Pepper closes the command pipe and
 waits for active work. No service, port, extra launcher or Startup entry is
 required. Keep Pepper running on each participating PC.
 
+### Desktop development uses this PC's live worker
+
+Close installed Pepper and wait for its worker to finish. Run `npm run tauri dev` (also available as `npm run dev:pool`)
+from the repository root. This builds and checks the worker, then opens dev
+with the production identity, settings and **live NAS queue**. Real jobs can be
+claimed and published. The existing thumbnail opt-in also applies. Frontend
+hot reload stays enabled. Restart for Rust or worker edits. Close dev and
+wait for the worker to finish before reopening installed Pepper.
+
 ## What the update does
 
 The worker stores a random ID under the app's local data directory and holds
@@ -17,8 +26,13 @@ journalled. Five-second samples replace per-worker files. Pepper opens replaceab
 records exclusively to avoid reusing stale SMB handles. Each computer shows
 its own GPU load and the encoder load of all connected computers. A new session must
 observe a changing peer heartbeat. Offline workers lose eligibility after three
-missed beats. Adobe encoding or uncertain Adobe activity, incomplete metrics
-and low memory exclude a worker. NVIDIA encoder readings require a functioning
+missed beats. Active, unpaused workers can discover and queue stable exports
+even while Adobe is busy. Adobe encoding or uncertain Adobe activity, incomplete
+metrics and low memory block new renders on that PC. With Premiere or Media
+Encoder open, Pepper infers idle after ten consecutive seconds of zero sampled
+GPU encoder use, low Adobe CPU use and minimal Adobe writes. This is a heuristic.
+Pause the worker for guaranteed exclusion during edits or exports.
+NVIDIA encoder readings require a functioning
 driver and nvidia-smi. No additional user-installed runtime is needed.
 
 Advanced > Render pool shows availability, activity and controls. Confirm changes

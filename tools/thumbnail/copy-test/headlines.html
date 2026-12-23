@@ -1,0 +1,65 @@
+﻿<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pepper · Exhibitor headlines</title>
+<style>
+body{background:#f4f3ee;color:#202724;font:16px/1.45 "Segoe UI",sans-serif;margin:0}
+main{max-width:1220px;padding:4vw;margin:auto}
+h1{font-size:clamp(28px,4vw,42px);letter-spacing:-.04em;margin:15px 0 0}
+small,b{color:#216149;font-weight:650;letter-spacing:.07em}
+p{margin:8px 0 20px}
+section{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));margin:20px 0}
+button,textarea{border:1px solid #c7cec8;background:white;color:inherit;border-radius:10px;padding:14px;font:inherit;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#e0f2ea;border-color:#216149}
+button[aria-pressed=true]{box-shadow:inset 0 0 0 1px #216149}
+section button{text-align:left;display:flex;flex-direction:column;gap:10px}
+strong{font:600 23px/1.14 Georgia,serif;text-wrap:balance}
+span{color:#476357;margin-top:auto}
+textarea{box-sizing:border-box;width:100%;cursor:text}
+footer{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+summary{cursor:pointer}details p{max-height:250px;overflow:auto;max-width:95ch}
+</style>
+<main>
+<small>PEPPER &nbsp; / &nbsp; EXHIBITOR &nbsp; / &nbsp; GPT-5.4 MINI</small>
+<h1></h1>
+<p>Which headline would make you stop at the stand? Pick the one that gives an operator the strongest reason to meet this exhibitor.</p>
+<details><summary>Read transcript</summary><p id="text"></p></details>
+<section id="sets"></section>
+<textarea id="notes" rows="2" aria-label="Notes" placeholder="Which angles work? What would you change?"></textarea>
+<footer><button id="reject">Reject all</button><span id="choice"></span></footer>
+</main>
+<script>
+const {review}=/*DATA*/;
+const {source,subtitle,entries}=review[0];
+const $=id=>document.getElementById(id);
+$("text").textContent=source.transcript;
+document.querySelector("h1").textContent=subtitle;
+const key="pepper.headlines."+entries.map(e=>e.headlines.join("|")).sort().join("/");
+let vote={};
+try{vote=JSON.parse(localStorage.getItem(key))||{}}catch{}
+function save(){try{localStorage.setItem(key,JSON.stringify(vote))}catch{}}
+$("notes").value=vote.notes||"";
+$("notes").oninput=e=>{vote.notes=e.target.value;save()};
+function pick(value){vote.pick=value;save();render()}
+function render(){
+ $("sets").replaceChildren();
+ $("choice").textContent=vote.pick==="reject"?"All rejected":"";
+ $("reject").setAttribute("aria-pressed",vote.pick==="reject");
+ const [entry]=entries;
+  entry.headlines.forEach((title,j)=>{
+   const code=String.fromCharCode(65+j),id=entry.model+"|"+title;
+   const button=document.createElement("button");
+   for(const [tag,value] of [["small",code],["strong",title],["span",subtitle]]){
+    const el=document.createElement(tag);el.textContent=value;button.append(el);
+   }
+   if(vote.pick===id)$("choice").textContent="Selected "+code;
+   button.setAttribute("aria-pressed",vote.pick===id);
+   button.onclick=()=>pick(id);$("sets").append(button);
+  });
+
+}
+$("reject").onclick=()=>pick("reject");
+render();
+</script>
+</html>

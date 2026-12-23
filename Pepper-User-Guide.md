@@ -28,6 +28,10 @@ Use **Current project** to check the production before adding footage. The examp
 4. **Status** shows which files are ready. Click the client name to open its workspace.
 5. **Open FINAL folder** takes you to a published delivery. Check the file before you share it.
 
+Open **Jobs** in the top bar to see renders across the workspace and audio jobs started on this PC. Both queues are visible with Advanced mode off. The number counts running and waiting jobs. Expand **Completed** to find recent outputs.
+
+Expand an audio job to see its recordings and controls. Render retries require Advanced mode.
+
 > **Tip** Press **F1** from the screen you need help with. Click an image or its top-right icon to enlarge it. Press **Esc** to go back.
 
 ## Projects & clients
@@ -92,14 +96,24 @@ In **Import media**, the left column holds unassigned recordings. The right colu
 
 1. Check the destination and total. Use **Back to import** to fix a mistake.
 2. Match filenames to the correct groups. If a name already exists, review the conflict. Accepting an available name keeps both copies. Resolve any other warnings first.
-3. Select **Confirm & organise** when the count is right. Wait for **Media organised**, then check **Files** in the client workspace.
+3. Select **Confirm & organise** when the count is right. Wait for **Media organised**, then check **Editing → Media** in the client workspace.
 
 > **Check before moving or removing media** Changing the type after organising moves the client copy and may require relinking in your editor. **Remove** in Import media removes the inbox copy. Your original source stays in place.
 
-## Files & edit notes
+## Editing
 <!-- files -->
 
-Expand the client and choose **Files**. Available categories depend on the media in its folders.
+Expand the client and choose **Editing**. Pepper remembers whether you last used **People & Notes** or **Media** for that client on this computer.
+
+### Open a project
+
+Click the filename beside the tabs to open the most recently modified Premiere project. If there is no Premiere file, Pepper shows the most recent editing project. When there are several projects, use the arrow beside the filename to open another one. The list is sorted by modification time. Select the health icon beside a Premiere project to check its linked media.
+
+If there are no projects and the client type supports Premiere, choose **Create project** to copy the configured template into the edit folder. Click the new filename to open it.
+
+### Browse media
+
+Choose **Media**. The Stills and Stock filters appear when those folders contain supported media.
 
 ![Video files and the selected recording](docs/screenshots/files.jpg "15,16 19,34 73,78")
 
@@ -109,9 +123,9 @@ Expand the client and choose **Files**. Available categories depend on the media
 
 ### Keep edit instructions with the client
 
-![People and shared notes in Files → Edit](docs/screenshots/notes.jpg)
+![People and shared notes in Editing → People & Notes](docs/screenshots/notes.jpg)
 
-Open **Edit** to check the people listed for the video and the client's editing projects. Double-click a project file to open it. Use **Add a note** for a specific instruction, such as “Trim the opening pause”. Review any linked timestamps and tick the task when complete. Expand **Completed** to revisit finished notes.
+Open **People & Notes** to check the people listed for the video and review shared editing instructions. Use **Add a note** for a specific instruction, such as “Trim the opening pause”. Review any linked timestamps and tick the task when complete. Expand **Completed** to revisit finished notes.
 
 > **Tip** Other editors can see shared client notes. Keep media in its assigned folders so their projects can still find it.
 
@@ -133,7 +147,7 @@ When recordings are available, open the recordings control, choose **Download** 
 ## Drive transfers
 <!-- drive -->
 
-Use **Drive** in Advanced mode to take an entire client home or bring edits back to the project.
+In Advanced mode, right-click the client and choose **Drive transfers** to take an entire client home or bring edits back to the project.
 
 ![Choose the portable drive on the right and check the transfer direction](docs/screenshots/drive.jpg)
 
@@ -151,15 +165,15 @@ Use **Drive** in Advanced mode to take an entire client home or bring edits back
 
 > **Check before updating the drive** Bring your home edits back first if Pepper asks you to. Confirm the client and destination before you start either transfer.
 
-## Review versions
+## Approval versions
 <!-- review -->
 
 Export the clean video to the client's **03_EXPORTS** folder. Wait for the review copy to appear in Pepper. It includes a watermark and timecode so the client can point to a specific moment.
 
-![Review with the latest approval selected](docs/screenshots/review.jpg "18,12 93,25 17,92")
+![Approval with the latest version selected](docs/screenshots/review.jpg "18,12 93,25 17,92")
 
-1. Expand the client and choose **Review → Main video**. Choose **Clips** to inspect available short edits.
-2. Check **Latest** and the version number. Select an older version to compare edits. When no approvals exist, Review may display a published final instead.
+1. Expand the client and choose **Approval → Main video**. Choose **Clips** to inspect available short edits.
+2. Check **Latest** and the version number. Select an older version to compare edits. When no approvals exist, Approval may display a published final instead.
 3. Play the entire approval. Check the opening, ending, sound and review markings. Right-click the player to **Copy timecode** for a change request.
 
 > **Check before sharing** An approval copy being ready means it can be reviewed. Confirm the client's decision separately before publishing.
@@ -167,7 +181,7 @@ Export the clean video to the client's **03_EXPORTS** folder. Wait for the revie
 ## Frame.io links
 <!-- frameio -->
 
-Go to **Review → Main video**. Check the client and play the latest version before sharing it. If Pepper asks you to connect Frame.io, open **Settings → Integrations** and check the account and project.
+Go to **Approval → Main video**. Check the client and play the latest version before sharing it. If Pepper asks you to connect Frame.io, open **Settings → Integrations** and check the account and project.
 
 ### Send for review
 
@@ -188,31 +202,32 @@ Choose **Send for review**. If Pepper asks you to create a new link, check the c
 
 > **Tip** A new version can use the same link. If an older version has no link buttons, look beside **Latest**.
 
-![The shared version in the Review workspace](docs/screenshots/shared.jpg)
+![The shared version in the Approval workspace](docs/screenshots/shared.jpg)
 
 > **Check before removing an upload** This deletes the video from Frame.io. Your local review copy stays in Pepper.
 
 ## Publish the final
 <!-- publish -->
 
-Confirm the client approved the **latest clean export**. If an edit changed after sign-off, resolve the version difference before delivery. Choose **Publish** beside the client in Production.
+Confirm the client approved the **latest clean export**. If an edit changed after sign-off, resolve the version difference before delivery. In **Approval**, select the latest review copy and choose **Approve** for that version. **Publish** appears beside the client once approval is saved. A newer cut needs its own approval. On projects without shared Delivery, this decision is saved on this computer.
 
-![Check the main video in Publish final](docs/screenshots/publish.jpg "26,17 48,69")
+1. Check the client, version and final filename. Play the video to confirm the approved edit is clean, with no review watermark or timecode.
+2. If you see **Thumbnails** or **Thumbnail**, select each image to enlarge it. Read the title and description in **INFO.txt**. Select a chapter to check its timing. Choose **Edit** beside the artwork or text to make corrections, then reopen **Publish**.
+3. If you see **Clips**, select a clip to preview it. Untick any clips to leave out. The final video stays included. Check the count at the bottom.
+4. Check the destination and choose **Publish final** once. Keep Pepper open until publishing finishes. Clips can finish after the main video.
 
-1. Confirm the client and **Main video**. The main video is included in the publish.
-2. Play the preview. Check the approved edit is clean, with no review watermark or timecode.
+> **Done when** The client shows **Published** and **Open FINAL folder** contains the expected files in **04_FINAL**. Open the final video to verify it.
 
-![Review selected clips and the publish count](docs/screenshots/clips.jpg "92,33 76,95")
-
-1. If **Clips** appears, preview the clips and untick anything that should stay out. Check the selection count and the summary at the bottom.
-2. Choose **Publish final** once. You can continue working in Pepper. Keep it open while publishing runs in the background.
-
-Clips can finish after the main video. If you publish a new version, Pepper keeps the previous final in the client's archive.
-
-> **Done when** The client shows **Published**, **Open FINAL folder** contains the expected clean video in **04_FINAL**, and every selected clip has finished. Open the delivery file to verify it. If the video needs artwork, continue to **Thumbnail Generator**.
-
-## Thumbnail Generator
+## Delivery
 <!-- thumbnail -->
+
+If the client has a **Delivery** tab, check the latest version in **Approval**. Once the client approves it, choose **Approve V1** (or the current version number). Pepper opens **Delivery** and prepares missing copy. Each new cut needs approval. Advanced mode can open Delivery early without marking the cut approved. When the transcript is empty and you have editing control, Pepper starts paid OpenAI transcription automatically. The **Transcript** icon shows progress. Select a timestamp to jump to the passage or use the search icon beside Copy.
+
+In **Description**, type around linked names, titles and companies. Select a chip and click **×** to remove that occurrence. The source value stays intact. In Advanced mode, open the braces menu beside Description to update source values or insert a field at the cursor. Use **Add chapter** to add a title and time. Select the clock to edit minutes and seconds. The headline and subtitle form the exported title.
+
+For Product Spotlight, choose **Use frame** in Artwork. Pick a sample from the video or pause the player and capture the current frame.
+
+### Standalone Thumbnail Generator
 
 Once the video is published, open **AI Thumbnail Generator**. Huddle, Exhibitor and Product videos usually appear automatically. Give the generator a few minutes to prepare the transcript.
 
@@ -256,7 +271,7 @@ If **Link Folder** appears, choose the client's **04_FINAL** folder. Check both 
 ## Status & actions
 <!-- status -->
 
-Hover a status icon in Production for its meaning. The number beside it identifies the version. Open **Review → Main video** for a closer look at an export.
+Hover a status icon in Production for its meaning. The number beside it identifies the version. Open **Approval → Main video** for a closer look at an export.
 
 ### While the video exports
 
@@ -276,14 +291,14 @@ Hover a status icon in Production for its meaning. The number beside it identifi
 
 ![Production status icons and their available actions](docs/screenshots/status.jpg "7,19 7,33 7,47 7,89")
 
-1. **Play icon · Approval ready** — open Review and check the version.
+1. **Play icon · Approval ready** — open Approval and check the version.
 2. **Link · Shared** — open the Frame.io link and verify the cut.
 3. **Clapperboard · Awaiting export** — finish the edit and export to the client folder.
 4. **Tick · Published** — choose the folder icon to check the current delivery.
 
 ### Uploading and publishing
 
-![Frame.io upload in Review](docs/screenshots/uploading.jpg)
+![Frame.io upload in Approval](docs/screenshots/uploading.jpg)
 ![Publishing in Production](docs/screenshots/publishing.jpg)
 
 During a Frame.io upload, wait for **Shared** before copying the link. When publishing, the progress bar replaces the status icon and **Publish** is disabled. Keep Pepper open until the transfer finishes.
@@ -351,8 +366,8 @@ Another file at the destination has the same name. Compare the files. If you nee
 
 ### Editing and Studio
 
-### Why is a video missing from Files?
-Check whether it is still in the inbox. Expand the assigned client in **Import media**, finish **Review and organise**, then look under **Files → Video** or **All**. Clear any search filter.
+### Why is a video missing from Media?
+Check whether it is still in the inbox. Expand the assigned client in **Import media**, finish **Review and organise**, then look under **Editing → Media → Video** or **All**. Clear any search filter.
 
 ### Who can see my edit notes?
 Notes are shared with other editors working on the same client. Add a timestamp to make the moment easy to find. Tick the note when done and look under **Completed** to find it again.
@@ -366,7 +381,7 @@ Notes are shared with other editors working on the same client. Add a timestamp 
 ### Where are my Studio recordings?
 Open the correct numbered session in **Studio** and check its recordings. Choose **Download** and a save location. Use **Import media** to add the saved file to the client.
 
-### Review and Frame.io
+### Approval and Frame.io
 
 ### Does Approval ready mean the client approved it?
 It means the review copy is ready to watch. Get the client’s approval for that version before publishing.
@@ -381,7 +396,7 @@ The next version may still be **Exporting** or **Rendering**. The previous versi
 Confirm the active project and connection. Wait until upload activity ends. If the upload finished but the link failed, choose **Send for review** again on the same version. Check the latest version for a reused link.
 
 ### How do I copy a review link that already exists?
-Open **Review → Main video** and find **Shared**. The chain opens the review. The two squares copy the link. A tick confirms you can paste it into a message.
+Open **Approval → Main video** and find **Shared**. The chain opens the review. The two squares copy the link. A tick confirms you can paste it into a message.
 
 ### Why do two versions have the same link?
 Frame.io can keep revisions together. Pepper shows the shared link controls beside **Latest**. Open the link to confirm the intended version is visible before sending it.
@@ -401,7 +416,7 @@ Check that the latest clean export is complete and the shared location is availa
 Yes. Leave Pepper open and check progress in **Notifications**. Wait for the main video and any selected clips to finish before sharing the delivery.
 
 ### Why is the main video published but a clip is missing?
-Clips can finish later. Check **Review → Clips** for progress and confirm the clip was selected. If it was left out, use the clip’s publish action when available.
+Clips can finish later. Check **Approval → Clips** for progress and confirm the clip was selected. If it was left out, use the clip’s publish action when available.
 
 ### What happens to the previous final if I publish again?
 Pepper keeps the previous final in the client’s archive. Check the new delivery with **Open FINAL folder** before sending it to anyone.

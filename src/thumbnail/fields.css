@@ -1,0 +1,161 @@
+.nt .nt-description-input {
+  background: #1b1b1b;
+  color: #ddd;
+  border: 1px solid #424242;
+  border-radius: var(--pepper-radius-control);
+  font: 500 13px/2 Manrope, sans-serif;
+  letter-spacing: 0.01em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px 11px;
+  height: clamp(130px, 26vh, 265px);
+  min-height: 100px;
+  overflow: auto;
+  scrollbar-width: thin;
+  resize: vertical;
+  cursor: text;
+  user-select: text;
+}
+.nt .nt-description-input:focus-within {
+  outline: none;
+  border-color: #666;
+}
+.nt .nt-field-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  vertical-align: baseline;
+  padding: 2px 5px;
+  background: transparent;
+  border: 1px solid #4a4a4a;
+  border-radius: var(--pepper-radius-control);
+  color: #c9c9c9;
+  font: 700 10px/1.35 Manrope, sans-serif;
+}
+.nt .nt-field-chip + .nt-field-chip { margin-left: 3px; }
+.nt .nt-field-chip button,
+.nt .nt-field-chip button:hover:enabled {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  border: none;
+  outline: none;
+  background: transparent;
+  white-space: normal;
+  text-align: left;
+  opacity: 1;
+}
+.nt .nt-field-chip:hover,
+.nt .nt-field-chip:focus-within {
+  background: #383838;
+  border-color: #777;
+  color: #eee;
+}
+.nt .nt-field-chip .nt-remove-field {
+  display: none;
+  flex: none;
+  width: 15px;
+  margin-left: 3px;
+  border-left: 1px solid #646464;
+  border-radius: 0;
+}
+.nt .nt-field-chip:focus-within .nt-remove-field { display: inline-flex; }
+.nt .nt-field-chip .nt-remove-field::after { content: "\00d7"; font-size: 13px; line-height: 1; }
+.nt
+  .nt-description
+  .bar
+  button:is([aria-expanded="true"], [aria-pressed="true"]) {
+  color: #fff;
+  background: #414141;
+}
+.nt .nt-field-menu {
+  padding: 10px;
+  margin-bottom: 8px;
+  max-height: min(34vh, 320px);
+  overflow-y: auto;
+  background: #292929;
+  border: 1px solid #444;
+  border-radius: var(--pepper-radius-control);
+  font-size: 12px;
+}
+.nt .nt-field-menu b {
+  display: block;
+  margin-bottom: 6px;
+}
+.nt .nt-field-row,
+.nt .nt-field-menu label,
+.nt .nt-chapter label,
+.nt .nt-chapter-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.nt .nt-field-menu label {
+  min-width: 0;
+  flex: 1;
+  color: #bcbcbc;
+  margin-block: 2px;
+}
+.nt .nt-field-menu label span {
+  flex: 0 0 62px;
+}
+.nt .nt-field-menu label :is(input, select) {
+  padding: 5px 7px;
+  color: #eee;
+}
+.nt .nt-guest-fields {
+  padding-block: 6px;
+  margin-block: 6px;
+  border-block: 1px solid #404040;
+}
+.nt .nt-description .nt-chapter > button:first-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  background: #333;
+  color: #ddd;
+  padding: 3px 7px;
+}
+.nt .nt-description .nt-chapter > textarea {
+  flex: 1;
+  field-sizing: content;
+  resize: none;
+  padding: 4px 6px;
+  border: none;
+  font-size: 12px;
+  background: transparent;
+  color: #eee;
+}
+.nt .nt-description .nt-chapter > textarea:is(:hover, :focus) {
+  background: #303030;
+}
+.nt .nt-description .nt-chapter label {
+  flex: none;
+  font-size: 11px;
+  color: #aaa;
+}
+.nt .nt-description .nt-chapter .nt-time-fields { gap: 2px; }
+.nt .nt-description .nt-chapter input[type="number"] {
+  width: 36px;
+  text-align: center;
+  padding-inline: 4px;
+  background: #181818;
+  appearance: textfield;
+}
+.nt .nt-chapter input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.nt .nt-description .nt-chapter-item small {
+  color: #e0ba75;
+  margin: 0 0 4px;
+}
+.nt .nt-chapter-actions {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.nt .nt-chapter-actions button {
+  padding: 4px 6px;
+}
+
+.nt .bar .nt-spin { flex: none; color: #bbb; }
+.nt [role="alert"] { color: #ebbe86; font-size: 12px; }
+.nt .nt-description-input[aria-readonly="true"] { cursor: default; }

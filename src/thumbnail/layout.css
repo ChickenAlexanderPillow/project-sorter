@@ -1,0 +1,430 @@
+@font-face {
+  font-family: Manrope;
+  src: url("/fonts/manrope/Manrope-Variable.ttf");
+  font-weight: 200 800;
+}
+.nt {
+  container-type: inline-size;
+  min-width: 0;
+  display: block;
+  font:
+    13px/1.5 Manrope,
+    sans-serif;
+  color: #e3e3e3;
+  letter-spacing: 0.025em;
+  color-scheme: dark;
+  text-align: left;
+}
+.nt * {
+  box-sizing: border-box;
+}
+.nt :is(input, textarea, select, button) {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  box-shadow: none;
+}
+.nt :is(input:not([type="checkbox"], [type="range"]), textarea, select) {
+  width: 100%;
+  background: #1c1c1c;
+  border: 1px solid #444;
+  border-radius: var(--pepper-radius-control);
+  padding: 9px 11px;
+}
+.nt button,
+.nt .nt-heading,
+.nt .nt-note,
+.nt .bar,
+.nt .nt-chapter,
+.nt .nt-lower {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nt button {
+  cursor: pointer;
+  border: 1px solid transparent;
+  padding: 6px 10px;
+  border-radius: var(--pepper-radius-control);
+  background: transparent;
+  color: #bbb;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  justify-content: center;
+  line-height: 1.5;
+}
+.nt button:hover:enabled {
+  color: white;
+  background-color: #303030;
+}
+.nt button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.nt svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke-width: 1.65;
+}
+.nt .grow {
+  flex: 1;
+}
+.nt small,
+.nt .nt-note {
+  color: #aaa;
+  font-weight: 500;
+  font-size: 12px;
+}
+.nt .nt-heading {
+  gap: 6px;
+  margin-left: 5px;
+}
+.nt .nt-heading > button,
+.nt .nt-heading > .nt-anchor > button {
+  padding: 3px 8px;
+  font-size: 11px;
+  gap: 4px;
+}
+.nt .nt-heading .nt-menu {
+  right: 0;
+  top: 29px;
+}
+.nt .nt-anchor {
+  position: relative;
+}
+.nt .nt-border {
+  border: 1px solid #444;
+  background: #262626;
+  color: #ddd;
+}
+.nt .nt-menu {
+  position: absolute;
+  z-index: 5;
+  background: #282828;
+  border: 1px solid #444;
+  padding: 5px;
+  border-radius: var(--pepper-radius-control);
+  top: 36px;
+  box-shadow: 0 8px 22px #0006;
+  min-width: max-content;
+}
+.nt .nt-menu label {
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  gap: 6px;
+}
+.nt .nt-menu.right {
+  right: 0;
+}
+.nt .nt-publish {
+  background: #e5e5e5;
+  color: #191919;
+  font-weight: 750;
+  padding: 8px 16px;
+}
+.nt .nt-publish:hover:enabled {
+  background: white;
+  color: #191919;
+}
+.nt nav svg {
+  width: 14px;
+  height: 14px;
+}
+.nt .nt-warning { color: #e0ba75; }
+.nt .nt-spin { animation: nt-spin 1s linear infinite; }
+@keyframes nt-spin { to { transform: rotate(360deg); } }
+.nt nav i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #e0ba75;
+}
+.nt .nt-icon {
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+}
+.cw-panels .nt {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.cw-panels .nt > nav {
+  flex: none;
+}
+@container (width > 700px) {
+  .cw-panels .nt-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: 100%;
+  }
+  .cw-panels .nt-grid > aside {
+    max-height: min(100%, max(220px, var(--nt-available, 65dvh)));
+  }
+}
+.nt-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 32cqw, 410px);
+  gap: 26px;
+  align-items: start;
+}
+.nt-wide .nt-grid {
+  grid-template-columns: 1fr;
+}
+.nt-wide aside {
+  display: none;
+}
+.nt-preview {
+  position: sticky;
+  top: 14px;
+  min-width: 0;
+}
+.nt :where(video, canvas, .nt-grid > div > img) {
+  display: block;
+  width: 100%;
+  border-radius: var(--pepper-radius-control);
+  background: #111;
+}
+.nt :is(canvas, video) {
+  aspect-ratio: 16/9;
+  touch-action: none;
+}
+.nt aside {
+  max-height: max(220px, var(--nt-available, 65dvh));
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #555 transparent;
+  padding: 18px 20px;
+  background: #222;
+  border-radius: var(--pepper-radius-control);
+  border: 1px solid #393939;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nt aside.artwork {
+  padding: 0;
+}
+.nt fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.nt fieldset[disabled] {
+  opacity: 1;
+}
+.nt .nt-note {
+  margin-top: 10px;
+  min-height: 34px;
+}
+.nt .nt-note + .nt-note,
+.nt details {
+  margin-top: 14px;
+  border-top: 1px solid #393939;
+  padding-top: 10px;
+}
+.nt summary {
+  cursor: pointer;
+  color: #aaa;
+  font-size: 12px;
+}
+.nt .nt-lower {
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 11px;
+}
+.nt .nt-lower label {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.nt .nt-lower input {
+  width: auto;
+  accent-color: #aaa;
+}
+.nt .nt-proposal {
+  padding: 10px;
+  background: #191919;
+  border-radius: var(--pepper-radius-control);
+  white-space: pre-wrap;
+}
+.nt .nt-description .writing {
+  border-bottom: 1px solid #383838;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+}
+.nt .nt-description small {
+  display: block;
+  font-size: 11px;
+  margin-top: 6px;
+}
+.nt .nt-description .bar b,
+.nt .nt-transcript .bar b {
+  color: #eee;
+  font-size: 13px;
+}
+.nt .nt-chapter {
+  gap: 6px;
+  min-height: 36px;
+}
+.nt .nt-chapter button,
+.nt .nt-chapter input:not([type="checkbox"], [type="range"]) {
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  font-size: 12px;
+  color: #eee;
+}
+.nt .nt-chapter button:first-child {
+  color: #aaa;
+  padding-left: 0;
+}
+.nt .nt-chapter input:hover {
+  background: #303030 !important;
+}
+.nt .nt-description .nt-border {
+  margin-top: 12px;
+}
+.nt .nt-transcript input[type="search"] {
+  padding: 9px 11px;
+  margin-bottom: 10px;
+}
+.nt .nt-passages {
+  max-height: min(56vh, 580px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.nt .nt-segment {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  margin: 13px 0 17px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.nt .nt-segment :is(span, textarea) {
+  flex: 1;
+  overflow-wrap: anywhere;
+  user-select: text;
+  min-width: 0;
+}
+.nt .nt-segment button { padding: 2px; }
+.nt .nt-segment .nt-stamp {
+  flex: none;
+  background: #303030;
+  padding: 2px 5px;
+  color: #ddd;
+  font-variant-numeric: tabular-nums;
+}
+.nt .nt-segment .nt-stamp:hover:enabled { background: #444; }
+.nt pre {
+  font: inherit;
+  white-space: pre-wrap;
+}
+.nt .nt-grid > div > img {
+  margin-top: 14px;
+}
+.nt .nt-grid > div > img:nth-of-type(2) {
+  max-height: 520px;
+  object-fit: contain;
+}
+.nt .nt-stage .nt-hit {
+  padding: 0;
+  cursor: text;
+}
+.nt .nt-stage button.nt-hit:hover:enabled {
+  background: #ffffff10;
+}
+.nt .nt-stage .nt-hit:is(.logo, .credits) {
+  cursor: default;
+}
+.nt .nt-stage .nt-hit:focus-visible {
+  border-color: white;
+}
+.nt .nt-stage .nt-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.nt .nt-tools input {
+  accent-color: #ddd;
+}
+.nt .nt-tools button {
+  padding: 6px;
+}
+.nt .artwork .person .portrait > svg:first-child {
+  opacity: 1;
+}
+.nt .artwork .person .portrait:hover > svg:first-child {
+  opacity: 0;
+}
+.nt .artwork .identityText textarea {
+  field-sizing: content;
+  min-height: 22px;
+}
+.nt .nt-library {
+  max-height: 360px;
+  overflow: auto;
+}
+.nt .nt-library img {
+  width: 50px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: var(--pepper-radius-control);
+}
+.nt .nt-library button {
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+  width: 100%;
+}
+@container (max-width:700px) {
+  .nt-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .nt-grid > aside {
+    max-height: 56dvh;
+  }
+  .nt-preview {
+    position: static;
+  }
+}
+@container (max-width:500px) {
+  .nt nav button[aria-pressed] svg {
+    display: none;
+  }
+  .nt .nt-heading {
+    gap: 6px;
+  }
+
+}
+
+.nt-no-video {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  aspect-ratio: 16/9;
+  background: #181818;
+  color: #999;
+  border-radius: var(--pepper-radius-control);
+}
+.nt-add input,
+.nt-add select {
+  margin-bottom: 7px;
+}
+.nt .nt-add > button {
+  width: 100%;
+}
+.nt .nt-library {
+  padding: 14px;
+}

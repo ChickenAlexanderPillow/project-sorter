@@ -1,7 +1,7 @@
 import type { ClientIdentity } from './clientIdentity';
-import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { Fragment, useId, useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ArrowUpRight, ChartNoAxesGantt, Files, CircleAlert, FileVideo, FolderOpen, Headphones, Image, LoaderCircle, Package, RefreshCw, Search, SquarePen, X, PanelsTopLeft } from 'lucide-react';
+import { ArrowUpRight, NotebookPen, ChartNoAxesGantt, Files, CircleAlert, FileVideo, FolderOpen, Headphones, Image, LoaderCircle, Package, RefreshCw, Search, SquarePen, X, PanelsTopLeft } from 'lucide-react';
 import { selectFilePaths } from './fileSelection';
 import { startNativeFileDrag } from './nativeFileDrag';
 import { AudioCompare } from './AudioCompare';
@@ -15,7 +15,9 @@ import { SourceMediaPreview } from './SourceMediaPreview';
 import { previewPreparation } from './previewPreparation';
 import { videoPosters } from './videoPosters';
 import { useVisibleVideoPaths } from './useVisibleVideoPaths';
-import { ProjectHealthIndicator, PremiereProjectHealth } from './PremiereProjectHealth';
+import { ProjectPicker } from './ProjectPicker';
+import { RetainedView } from './RetainedView';
+import { PremiereProjectHealth } from './PremiereProjectHealth';
 import { activeNoteRangeIds, scrubMarker } from './activeNoteRanges';
 import { formatNoteTime as timestamp, parseNoteTime as timestampSeconds } from './noteTiming';
 import { markerMenu } from './NoteIssues';
@@ -28,7 +30,7 @@ import { gangPreviewFiles } from './gangPreview';
 import { GangVideoPreview } from './GangVideoPreview';
 type Folder={label:string;path:string;available:boolean};
 type Listing={files:Asset[];folders:Folder[];truncated:boolean};
-const SECTIONS=[{id:'edit',name:'Edit',Icon:SquarePen},{id:'video',name:'Video',Icon:FileVideo},{id:'audio',name:'Audio',Icon:Headphones},{id:'stills',name:'Stills',Icon:Image},{id:'stock',name:'Stock',Icon:Package},{id:'all',name:'All',Icon:Files}] as const;
+const SECTIONS=[{id:'video',name:'Video',Icon:FileVideo},{id:'audio',name:'Audio',Icon:Headphones},{id:'stills',name:'Stills',Icon:Image},{id:'stock',name:'Stock',Icon:Package},{id:'all',name:'All',Icon:Files}] as const;
 export type FileContextMenu=(event:MouseEvent,title:string,items:{icon?:import('lucide-react').LucideIcon;label:string;action:()=>void;disabled?:boolean;separatorBefore?:boolean}[])=>void;
 type Section=typeof SECTIONS[number]['id'];
 const bytes=(size:number)=>size>=1024**3?`${(size/1024**3).toFixed(1)} GB`:size>=1024**2?`${(size/1024**2).toFixed(1)} MB`:`${Math.max(1,Math.round(size/1024))} KB`;
@@ -38,10 +40,161 @@ const PROJECT_APPS:Record<string,string>={prproj:'Premiere Pro',aep:'After Effec
 const projectApp=(name:string)=>PROJECT_APPS[name.split('.').pop()?.toLowerCase()||'']||'Editing project';
 
 
-export function ClientFiles({onIdentitySaved,identity, projectRoot,clientPath,onContextMenu,gangPreviewEnabled=false}:{projectRoot:string;clientPath:string;identity?:ClientIdentity|null; onIdentitySaved:(path:string,identity:ClientIdentity)=>void;onContextMenu:FileContextMenu;gangPreviewEnabled?:boolean}){
+type EditingProps = {
+  projectRoot: string;
+  clientPath: string;
+  active: boolean;
+  projectTemplates?: Record<string,string>;
+  identity?: ClientIdentity | null;
+  onIdentitySaved: (path:string,identity:ClientIdentity)=>void;
+  onContextMenu: FileContextMenu;
+  gangPreviewEnabled?: boolean;
+};
+
+export function ClientFiles(props: EditingProps) {
+  const { clientPath, projectRoot, projectTemplates, active, onContextMenu } = props;
+  const id = useId();
+  const key = 'pepper.editing.view:' + mediaPathKey(clientPath);
+  const [view, setView] = useState(() => {
+    try { return localStorage.getItem(key) === 'notes' ? 'notes' : 'media'; }
+    catch { return 'media'; }
+  });
+  const [healthPath, setHealthPath] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
+  function select(next: string) {
+    setHealthPath(null);
+    setView(next);
+    try { localStorage.setItem(key, next); } catch { /* Session-only selection. */ }
+  }
+  function refreshProjects() { setRevision(value => value + 1); }
+  async function createProject() {
+    if (!projectTemplates || creating) return;
+    setCreating(true);
+    setError('');
+    try {
+      await invoke<string>('create_client_edit_project', { projectRoot, clientPath, resourceMappings: projectTemplates });
+      refreshProjects();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setCreating(false);
+    }
+  }
+  return <section className="editing-workspace" aria-label="Editing">
+    <header className="editing-header">
+      <nav className="cw-tabs cw-child-tabs" role="tablist" aria-label="Editing views">
+        <button type="button" role="tab" id={id+'-notes'} aria-selected={view==='notes'} aria-controls={id+'-notes-panel'} onClick={()=>select('notes')}><NotebookPen size={14}/>People &amp; Notes</button>
+        <button type="button" role="tab" id={id+'-media'} aria-selected={view==='media'} aria-controls={id+'-media-panel'} onClick={()=>select('media')}><Files size={14}/>Media</button>
+      </nav>
+      <div className="editing-project-actions">
+        {creating ? <span className="editing-creating" role="status"><LoaderCircle size={14} className="cf-spin"/>Creating project</span> :
+          <ProjectPicker active={active} projectRoot={projectRoot} clientPath={clientPath} revision={revision} onHealth={setHealthPath} onContextMenu={onContextMenu} onCreate={projectTemplates ? createProject : undefined}/>}
+      </div>
+    </header>
+    {error && <div className="cf-error" role="alert">{error}<button aria-label="Dismiss" onClick={()=>setError('')}><X size={14}/></button></div>}
+    {healthPath && <div className="editing-health">
+      <PremiereProjectHealth key={healthPath} projectRoot={projectRoot} clientPath={clientPath} projectPath={healthPath} onClose={()=>setHealthPath(null)}/>
+    </div>}
+    <RetainedView active={!healthPath&&view==='media'} id={id+'-media-panel'} labelledBy={id+'-media'}>
+      <ClientMedia {...props} onHealth={setHealthPath} refreshProjects={refreshProjects}/>
+    </RetainedView>
+    <RetainedView active={!healthPath&&view==='notes'} id={id+'-notes-panel'} labelledBy={id+'-notes'}>
+      <EditingNotes {...props}/>
+    </RetainedView>
+  </section>;
+}
+
+function EditingNotes({clientPath,identity,onIdentitySaved,onContextMenu}:EditingProps) {
+  const [notePreview,setNotePreview]=useState<ClientNotePreview|null>(null);
+  const [previewExpanded,setPreviewExpanded]=useState(false);
+  useEffect(()=>{if(!notePreview)setPreviewExpanded(false);},[notePreview]);
+  const [playback,setPlayback]=useState({currentTime:0,duration:0});
+  const [contextKey,setContextKey]=useState<string|null>(null);
+  const [markerFocusRequest,setMarkerFocusRequest]=useState(0);
+  const [previewSeek,setPreviewSeek]=useState<number|undefined>(undefined);
+  const previewPane=useRef<HTMLElement>(null);
+  const autoSeekKey=useRef<string|null>(null);
+  useEffect(()=>{setNotePreview(null);},[clientPath]);
+  const activePreviewKey=notePreview?`${notePreview.taskId}:${notePreview.referenceId}:${notePreview.path}`:null;
+  useEffect(()=>{setPlayback({currentTime:0,duration:0});setPreviewSeek(undefined);autoSeekKey.current=null;},[notePreview?.path]);
+  const reportPreviewTime=useCallback((currentTime:number,duration:number)=>{
+    setPlayback({currentTime,duration});
+    if(!notePreview||!notePreview.referenceId||duration<=0||autoSeekKey.current===activePreviewKey)return;
+    autoSeekKey.current=activePreviewKey;
+    const selectedTime=timestampSeconds(notePreview.timecode);
+    const first=selectedTime!==null&&selectedTime<=duration?selectedTime:notePreview.markers.filter(marker=>marker.taskId===notePreview.taskId).map(marker=>timestampSeconds(marker.timecode)).filter((value):value is number=>value!==null&&value<=duration).sort((a,b)=>a-b)[0];
+    if(first!==undefined){setPreviewSeek(first);setPlayback({currentTime:first,duration});}
+  },[activePreviewKey,notePreview]);
+  const syncNoteMarkers=useCallback((markers:ClientNoteMarker[])=>setNotePreview(current=>current?{...current,markers}:null),[]);
+  const selectNotePreview=(preview:ClientNotePreview|null)=>{setContextKey(preview?.timecode?preview.taskId+':'+preview.referenceId:null);
+    if(preview?.timecode)setMarkerFocusRequest(value=>value+1);setNotePreview(preview);if(preview?.path!==notePreview?.path){setPlayback({currentTime:0,duration:0});setPreviewSeek(undefined);}else if(preview){const seconds=timestampSeconds(preview.timecode);if(seconds!==null){setPreviewSeek(seconds);setPlayback(current=>({...current,currentTime:seconds}));}}};
+  const noteMarkers=notePreview?notePreview.markers.map(marker=>({ ...marker, timecode:timestamp(timestampSeconds(marker.timecode)??0),end_timecode:marker.end_timecode?timestamp(timestampSeconds(marker.end_timecode)??0):'',seconds:timestampSeconds(marker.timecode) })).filter((marker):marker is typeof marker & {seconds:number}=>marker.seconds!==null&&(!playback.duration||marker.seconds<=playback.duration)).sort((a,b)=>a.seconds-b.seconds):[];
+  const previewTimelineMarkers=noteMarkers.map(marker=>({
+    ...marker, activeNote:marker.taskId===notePreview?.taskId, contextRequest:contextKey===marker.taskId+':'+marker.referenceId?markerFocusRequest:undefined,
+    onContextMenu:marker.readOnly?undefined:(event:MouseEvent)=>{
+      event.preventDefault();
+      event.stopPropagation();
+      onContextMenu(event,marker.timecode,markerMenu(marker,marker.parent,
+        issue=>notePreview?.patch(marker.taskId,marker.referenceId,{issue}),
+        ()=>notePreview?.editTimestamp(marker.taskId,marker.referenceId,'')));
+    },
+    onPatch:marker.readOnly?undefined:(changes:Partial<import('./clientNotesSync').NoteReference>)=>notePreview?.patch(marker.taskId,marker.referenceId,changes),
+    seconds:marker.seconds,endSeconds:marker.end_timecode?timestampSeconds(marker.end_timecode)??undefined:undefined,endTimecode:marker.end_timecode,timecode:marker.timecode,text:marker.text,key:`${marker.taskId}:${marker.referenceId}`,selected:notePreview?.taskId===marker.taskId&&notePreview?.referenceId===marker.referenceId,onEdit:marker.readOnly?undefined:(value:string,end='')=>{notePreview?.editTimestamp(marker.taskId,marker.referenceId,value,end);setNotePreview(current=>current?{...current,markers:value?current.markers.map(item=>item.taskId===marker.taskId&&item.referenceId===marker.referenceId?{...item,timecode:value,end_timecode:end}:item):current.markers.filter(item=>item.taskId!==marker.taskId||item.referenceId!==marker.referenceId)}:null);},onSelect:(seconds=marker.seconds)=>{setContextKey(null);autoSeekKey.current=`${marker.taskId}:${marker.referenceId}:${notePreview?.path}`;notePreview?.revealMarker(marker.taskId,marker.referenceId);setNotePreview(current=>current?{...current,taskId:marker.taskId,referenceId:marker.referenceId,timecode:marker.timecode}:null);setPreviewSeek(seconds);setPlayback(current=>({...current,currentTime:seconds}));}}));
+  // A scrub changes the selected reference without replaying the marker click
+  // (which intentionally seeks to In and focuses the notes panel).
+  const followScrub=(time:number)=>{
+    if(!notePreview)return;
+    const hit=scrubMarker(previewTimelineMarkers,time);
+    const taskId=hit?.taskId??notePreview.taskId;
+    const referenceId=hit?.referenceId??'';
+    autoSeekKey.current=taskId+':'+referenceId+':'+notePreview.path;
+    setContextKey(null);
+    setPreviewSeek(undefined);
+    setPlayback(current=>({...current,currentTime:time}));
+    setNotePreview(current=>!current||current.path!==notePreview.path||
+      (current.taskId===taskId&&current.referenceId===referenceId)?current:
+      {...current,taskId,referenceId,timecode:hit?.timecode??''});
+  };
+  const selectedMarker=previewTimelineMarkers.find(marker=>marker.selected);
+  useEffect(()=>{
+    if(!selectedMarker)return;
+    const clickAway=(event:globalThis.MouseEvent)=>{
+      const target=event.target;
+      if(!(target instanceof Element)||target.closest(
+        '.cen-marker-row,.marker-inspector,.note-marker-lane,.note-timeline-seek,.note-playback-bar,.frame-markup,.issue-in,.issue-navigation,.cen-ref-label,.note-preview-menu'
+      ))return;
+      setContextKey(null);
+      setNotePreview(current=>current&&current.referenceId?{...current,referenceId:'',timecode:''}:current);
+    };
+    document.addEventListener('click',clickAway,true);
+    return()=>document.removeEventListener('click',clickAway,true);
+  },[selectedMarker?.key]);
+  const notePreviewPane=notePreview&&<aside ref={previewPane} className="cf-preview cf-note-preview" aria-label="Media preview">
+    <header className="cf-preview-heading"><strong title={notePreview.path}>{notePreview.name}</strong><button type="button" aria-label="Close media preview" onClick={()=>setNotePreview(null)}><X size={13}/></button></header>
+    <div className="cf-preview-content">{['audio','image','video'].includes(notePreview.kind)?<SourceMediaPreview path={notePreview.path} name={notePreview.name} showHeading={false} markerFocusRequest={markerFocusRequest} expanded={previewExpanded} onToggleExpanded={()=>setPreviewExpanded(value=>!value)} seekTo={previewSeek} onPlaybackTimeChange={reportPreviewTime} onScrub={followScrub} timelineMarkers={previewTimelineMarkers} onAddTimestamp={(seconds,endSeconds,stroke,issue)=>{if(notePreview.markers.find(m=>m.taskId===notePreview.taskId)?.readOnly??notePreview.readOnly)return;const value=timestamp(seconds),end=endSeconds===undefined?'':timestamp(endSeconds);setContextKey(null);const existing=notePreview.markers.find(marker=>marker.taskId===notePreview.taskId&&(!issue||(marker.issue||marker.parent||'note')===issue)&&timestamp(timestampSeconds(marker.timecode)??0)===value&&(marker.end_timecode?timestamp(timestampSeconds(marker.end_timecode)??0):'')===end);const marker=existing??notePreview.addTimestamp(value,end,notePreview.taskId,issue);
+      if(stroke)notePreview.patch(marker.taskId,marker.referenceId,{drawings:[...marker.drawings,stroke]});
+      autoSeekKey.current=`${marker.taskId}:${marker.referenceId}:${notePreview.path}`;setNotePreview(current=>current?{...current,taskId:marker.taskId,referenceId:marker.referenceId,timecode:value,markers:existing?current.markers:[...current.markers,marker]}:null);return `${marker.taskId}:${marker.referenceId}`;}}/>:<div className="cf-empty"><FileVideo size={24}/><span>Preview unavailable for this file type</span></div>}</div>
+
+  </aside>;
+  return <div className="client-files cf-edit">
+    <div className={`cf-body ${notePreview?'has-details has-note-preview':''} ${previewExpanded?'preview-expanded':''}`}>
+    <div className="cen-top-wrap"><ClientEditNotes onIdentitySaved={onIdentitySaved} playback={playback} seek={seconds=>{
+      const media=previewPane.current?.querySelector<HTMLMediaElement>('.controls-current video,.controls-current audio');
+      if(media){media.pause();media.currentTime=seconds;}
+      setPreviewSeek(seconds);
+    }} onContextMenu={onContextMenu} identity={identity} key={clientPath} clientPath={clientPath} activePreviewId={notePreview?`${notePreview.taskId}:${notePreview.referenceId}`:null} activePreviewPath={notePreview?.path ?? null} playbackActiveIds={notePreview?activeNoteRangeIds(notePreview.markers,playback.currentTime):[]} onPreviewChange={selectNotePreview} onMarkersChange={syncNoteMarkers}/>
+      {notePreview&&<aside className="cf-edit-sidepane" aria-label="Note details">{notePreviewPane}</aside>}
+    </div>
+    </div>
+  </div>;
+}
+
+function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=false,onHealth,refreshProjects}:EditingProps & {onHealth:(path:string)=>void;refreshProjects:()=>void}) {
   const [audioRevision,setAudioRevision]=useState(0);
   const [moving,setMoving]=useState<Asset|null>(null);
-  const [section,setSection]=useState<Section>('edit');
+  const [section,setSection]=useState<Section>('video');
   const [overlap,setOverlap]=useState(false);
   const [gangPreview,setGangPreview]=useState(true);
   const [gangMetadata,setGangMetadata]=useState<{key:string;data:Record<string,RecordingMetadata|null>}|null>(null);
@@ -59,37 +212,12 @@ export function ClientFiles({onIdentitySaved,identity, projectRoot,clientPath,on
   const selections=useRef(new Map<Section,string[]>());
   const pointer=useRef<{id:number;x:number;y:number;paths:string[];category?:'video'|'audio'|'all'}|null>(null);
   const dragged=useRef(false),nativeBusy=useRef(false);
-  const [displaySection,setDisplaySection]=useState<Section>('edit');
+  const [displaySection,setDisplaySection]=useState<Section>('video');
   const [hasStills,setHasStills]=useState(false);
   const [hasStock,setHasStock]=useState(false);
-  const [notePreview,setNotePreview]=useState<ClientNotePreview|null>(null);
-  const [previewExpanded,setPreviewExpanded]=useState(false);
-  useEffect(()=>{if(!notePreview)setPreviewExpanded(false);},[notePreview]);
-  const [healthPath,setHealthPath]=useState<string|null>(null);
-  const [playback,setPlayback]=useState({currentTime:0,duration:0});
-  const [contextKey,setContextKey]=useState<string|null>(null);
-  const [markerFocusRequest,setMarkerFocusRequest]=useState(0);
-  const [previewSeek,setPreviewSeek]=useState<number|undefined>(undefined);
-  const previewPane=useRef<HTMLElement>(null);
-  const autoSeekKey=useRef<string|null>(null);
-  useEffect(()=>{setNotePreview(null);setHealthPath(null);},[clientPath]);
-  useEffect(()=>{if(displaySection!=='edit'){setNotePreview(null);setHealthPath(null);}},[displaySection]);
-  const activePreviewKey=notePreview?`${notePreview.taskId}:${notePreview.referenceId}:${notePreview.path}`:null;
-  useEffect(()=>{setPlayback({currentTime:0,duration:0});setPreviewSeek(undefined);autoSeekKey.current=null;},[notePreview?.path]);
-  const reportPreviewTime=useCallback((currentTime:number,duration:number)=>{
-    setPlayback({currentTime,duration});
-    if(!notePreview||!notePreview.referenceId||duration<=0||autoSeekKey.current===activePreviewKey)return;
-    autoSeekKey.current=activePreviewKey;
-    const selectedTime=timestampSeconds(notePreview.timecode);
-    const first=selectedTime!==null&&selectedTime<=duration?selectedTime:notePreview.markers.filter(marker=>marker.taskId===notePreview.taskId).map(marker=>timestampSeconds(marker.timecode)).filter((value):value is number=>value!==null&&value<=duration).sort((a,b)=>a-b)[0];
-    if(first!==undefined){setPreviewSeek(first);setPlayback({currentTime:first,duration});}
-  },[activePreviewKey,notePreview]);
-  const syncNoteMarkers=useCallback((markers:ClientNoteMarker[])=>setNotePreview(current=>current?{...current,markers}:null),[]);
-  const selectNotePreview=(preview:ClientNotePreview|null)=>{setContextKey(preview?.timecode?preview.taskId+':'+preview.referenceId:null);
-    if(preview?.timecode)setMarkerFocusRequest(value=>value+1);setHealthPath(null);setNotePreview(preview);if(preview?.path!==notePreview?.path){setPlayback({currentTime:0,duration:0});setPreviewSeek(undefined);}else if(preview){const seconds=timestampSeconds(preview.timecode);if(seconds!==null){setPreviewSeek(seconds);setPlayback(current=>({...current,currentTime:seconds}));}}};
   useEffect(()=>{
     let active=true;
-    void Promise.all(['stills','stock'].map(category=>invoke<Listing>('client_files_list',{clientPath,category}))).then(([stills,stock])=>{if(active){setHasStills(stills.files.length>0);setHasStock(stock.files.length>0);if(!stills.files.length||!stock.files.length)setSection(current=>current==='stills'&&!stills.files.length||current==='stock'&&!stock.files.length?'edit':current);}}).catch(()=>{});
+    void Promise.all(['stills','stock'].map(category=>invoke<Listing>('client_files_list',{clientPath,category}))).then(([stills,stock])=>{if(active){setHasStills(stills.files.length>0);setHasStock(stock.files.length>0);if(!stills.files.length||!stock.files.length)setSection(current=>current==='stills'&&!stills.files.length||current==='stock'&&!stock.files.length?'video':current);}}).catch(()=>{});
     return()=>{active=false;};
   },[clientPath,revision]);
   useEffect(()=>{
@@ -99,7 +227,7 @@ export function ClientFiles({onIdentitySaved,identity, projectRoot,clientPath,on
       setListing(next);setDisplaySection(section);
       const previous=selection.current.get(section);
       const restored=previous && next.files.find(file=>mediaPathKey(file.path)===mediaPathKey(previous));
-      const first=(section==='audio'?next.files.find(file=>file.variant==='Clean'):section==='edit'?next.files.find(file=>file.name.toLowerCase().endsWith('.prproj')):null)||next.files[0];
+      const first=(section==='audio'?next.files.find(file=>file.variant==='Clean'):null)||next.files[0];
       const saved=(selections.current.get(section)||[]).filter(path=>next.files.some(file=>file.path===path));
       setSelectedPaths(saved.length?saved:restored?[restored.path]:first?[first.path]:[]);
       anchor.current=null;
@@ -151,9 +279,9 @@ export function ClientFiles({onIdentitySaved,identity, projectRoot,clientPath,on
   const gangFiles=gangPreviewEnabled&&displaySection==='video'&&gangMetadata?.key===intervalKey
     ?gangPreviewFiles(listing?.files||[],selected?.path||null,gangMetadata.data):[];
   const gangLoading=gangPreviewEnabled&&gangPreview&&displaySection==='video'&&selected?.kind==='video'&&selected.variant==='Raw'&&gangMetadata?.key!==intervalKey&&(listing?.files.filter(file=>file.kind==='video'&&file.variant==='Raw').length??0)>1;
-  const variantOrder=displaySection==='all'?['Projects','Video','Audio','Stills','Other']:displaySection==='video'?['Raw','Proxy']:displaySection==='audio'?['Synced','Clean','Raw','Music']:displaySection==='stills'?['Stills','Graphics']:displaySection==='stock'?['Stock']:['Premiere Pro','After Effects','Audition','Blender','DaVinci Resolve','Editing project'];
+  const variantOrder=displaySection==='all'?['Projects','Video','Audio','Stills','Other']:displaySection==='video'?['Raw','Proxy']:displaySection==='audio'?['Synced','Clean','Raw','Music']:displaySection==='stills'?['Stills','Graphics']:['Stock'];
   const showIntervals=displaySection==='all'&&overlap&&intervals?.key===intervalKey;
-  const groups=showIntervals?clientOverlapGroups(visible):variantOrder.map(variant=>({variant,timeline:false,files:visible.filter(file=>(displaySection==='all'?clientAssetCategory(file):displaySection==='edit'?projectApp(file.name):displaySection==='audio'&&synced(file)?'Synced':file.variant)===variant)})).filter(group=>group.files.length>0);
+  const groups=showIntervals?clientOverlapGroups(visible):variantOrder.map(variant=>({variant,timeline:false,files:visible.filter(file=>(displaySection==='all'?clientAssetCategory(file):displaySection==='audio'&&synced(file)?'Synced':file.variant)===variant)})).filter(group=>group.files.length>0);
   const ordered=groups.flatMap(group=>group.files.map(file=>file.path));
   const visibleVideoPaths=useVisibleVideoPaths(fileList,ordered.join('\0'));
   const visibleSelection=selectedPaths.filter(path=>ordered.includes(path));
@@ -208,95 +336,37 @@ export function ClientFiles({onIdentitySaved,identity, projectRoot,clientPath,on
     if(opening)return;setOpening(true);setError('');
     try{await invoke('client_files_open_project',{clientPath,path:file.path});}catch(error){setError(String(error));}finally{setOpening(false);}
   };
-  const fileRow=(file:ClientRecordingAsset,placement?:RecordingPlacement)=>{const Icon=file.kind==='project'?SquarePen:file.kind==='audio'?Headphones:file.kind==='image'?Image:FileVideo;const duplicate=(nameCounts.get(`${file.variant}/${file.name.toLowerCase()}`)||0)>1;const parent=duplicate?file.relative_path.replace(/[\\/][^\\/]*$/,''):'';const detail=parent&&parent!==file.name?parent:'';const fileButton=<button type="button" className={`cf-file ${visibleSelection.includes(file.path)?'selected':''} ${placement?'cf-interval-file':''}`} key={file.path} data-preview-path={file.path} data-preview-kind={file.kind} aria-pressed={visibleSelection.includes(file.path)} title={clientFileTooltip(file)} onContextMenu={event=>{if(!visibleSelection.includes(file.path))choose(file);onContextMenu(event,file.name,[...(displaySection==='audio'&&file.variant==='Raw'&&microphone(file)?audio.presets(file):[]),...(file.kind==='project'?[{label:projectAction(file.name),action:()=>void openProject(file)}]:[]),...(file.name.toLowerCase().endsWith('.prproj')?[{label:'Check media',action:()=>{setNotePreview(null);setHealthPath(file.path);}}]:[]),...(['video','audio','image'].includes(file.kind)?[{label:'Change media type',action:()=>setMoving(file)}]:[]),{label:'Open file location',action:()=>void openFileLocation(file.path)}]);}} onPointerEnter={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onFocus={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onPointerDown={event=>pointerDown(event,file)} onPointerMove={pointerMove} onPointerUp={()=>{pointer.current=null;}} onPointerCancel={()=>{pointer.current=null;}} onDragStart={event=>event.preventDefault()} onClick={event=>{
+  const fileRow=(file:ClientRecordingAsset,placement?:RecordingPlacement)=>{const Icon=file.kind==='project'?SquarePen:file.kind==='audio'?Headphones:file.kind==='image'?Image:FileVideo;const duplicate=(nameCounts.get(`${file.variant}/${file.name.toLowerCase()}`)||0)>1;const parent=duplicate?file.relative_path.replace(/[\\/][^\\/]*$/,''):'';const detail=parent&&parent!==file.name?parent:'';const fileButton=<button type="button" className={`cf-file ${visibleSelection.includes(file.path)?'selected':''} ${placement?'cf-interval-file':''}`} key={file.path} data-preview-path={file.path} data-preview-kind={file.kind} aria-pressed={visibleSelection.includes(file.path)} title={clientFileTooltip(file)} onContextMenu={event=>{if(!visibleSelection.includes(file.path))choose(file);onContextMenu(event,file.name,[...(displaySection==='audio'&&file.variant==='Raw'&&microphone(file)?audio.presets(file):[]),...(file.kind==='project'?[{label:projectAction(file.name),action:()=>void openProject(file)}]:[]),...(file.name.toLowerCase().endsWith('.prproj')?[{label:'Check media',action:()=>{onHealth(file.path);}}]:[]),...(['video','audio','image'].includes(file.kind)?[{label:'Change media type',action:()=>setMoving(file)}]:[]),{label:'Open file location',action:()=>void openFileLocation(file.path)}]);}} onPointerEnter={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onFocus={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onPointerDown={event=>pointerDown(event,file)} onPointerMove={pointerMove} onPointerUp={()=>{pointer.current=null;}} onPointerCancel={()=>{pointer.current=null;}} onDragStart={event=>event.preventDefault()} onClick={event=>{
               if(dragged.current){dragged.current=false;return;}
               if(event.detail===0||(!event.shiftKey&&!event.ctrlKey&&!event.metaKey))choose(file,event.shiftKey,event.ctrlKey||event.metaKey);
             }} onDoubleClick={()=>{if(!dragged.current&&file.kind==='project')void openProject(file);}}><Icon size={15}/><span>{file.name}</span>{placement?<RecordingPill {...placement}/>:detail&&<small>{detail}</small>}</button>;
     if(displaySection==='audio'&&microphone(file))return audio.row(file,fileButton,onContextMenu);
-    return displaySection==='edit'?<div className={`cf-project-row ${visibleSelection.includes(file.path)?'selected':''} ${placement?'cf-interval-file':''}`} key={file.path}>
-              {fileButton}
-              {file.name.toLowerCase().endsWith('.prproj')&&<ProjectHealthIndicator key={`${file.path}:${file.modified_ms}:${revision}`} projectRoot={projectRoot} clientPath={clientPath} projectPath={file.path} onClick={()=>{setNotePreview(null);setHealthPath(current=>current===file.path?null:file.path);}}/>}
-              <div className="cf-row-actions" role="group" aria-label={`Actions for ${file.name}`}>
-                <button type="button" title="Open file location" aria-label={`Open file location for ${file.name}`} onClick={()=>void openFileLocation(file.path)}><FolderOpen size={14}/></button>
-                <button type="button" title={projectAction(file.name)} aria-label={`${projectAction(file.name)}: ${file.name}`} disabled={opening} onClick={()=>void openProject(file)}><ArrowUpRight size={14}/><span>Open</span></button>
-              </div>
-            </div>:fileButton;};
-  const noteMarkers=notePreview?notePreview.markers.map(marker=>({ ...marker, timecode:timestamp(timestampSeconds(marker.timecode)??0),end_timecode:marker.end_timecode?timestamp(timestampSeconds(marker.end_timecode)??0):'',seconds:timestampSeconds(marker.timecode) })).filter((marker):marker is typeof marker & {seconds:number}=>marker.seconds!==null&&(!playback.duration||marker.seconds<=playback.duration)).sort((a,b)=>a.seconds-b.seconds):[];
-  const previewTimelineMarkers=noteMarkers.map(marker=>({
-    ...marker, activeNote:marker.taskId===notePreview?.taskId, contextRequest:contextKey===marker.taskId+':'+marker.referenceId?markerFocusRequest:undefined,
-    onContextMenu:marker.readOnly?undefined:(event:MouseEvent)=>{
-      event.preventDefault();
-      event.stopPropagation();
-      onContextMenu(event,marker.timecode,markerMenu(marker,marker.parent,
-        issue=>notePreview?.patch(marker.taskId,marker.referenceId,{issue}),
-        ()=>notePreview?.editTimestamp(marker.taskId,marker.referenceId,'')));
-    },
-    onPatch:marker.readOnly?undefined:(changes:Partial<import('./clientNotesSync').NoteReference>)=>notePreview?.patch(marker.taskId,marker.referenceId,changes),
-    seconds:marker.seconds,endSeconds:marker.end_timecode?timestampSeconds(marker.end_timecode)??undefined:undefined,endTimecode:marker.end_timecode,timecode:marker.timecode,text:marker.text,key:`${marker.taskId}:${marker.referenceId}`,selected:notePreview?.taskId===marker.taskId&&notePreview?.referenceId===marker.referenceId,onEdit:marker.readOnly?undefined:(value:string,end='')=>{notePreview?.editTimestamp(marker.taskId,marker.referenceId,value,end);setNotePreview(current=>current?{...current,markers:value?current.markers.map(item=>item.taskId===marker.taskId&&item.referenceId===marker.referenceId?{...item,timecode:value,end_timecode:end}:item):current.markers.filter(item=>item.taskId!==marker.taskId||item.referenceId!==marker.referenceId)}:null);},onSelect:(seconds=marker.seconds)=>{setContextKey(null);autoSeekKey.current=`${marker.taskId}:${marker.referenceId}:${notePreview?.path}`;notePreview?.revealMarker(marker.taskId,marker.referenceId);setNotePreview(current=>current?{...current,taskId:marker.taskId,referenceId:marker.referenceId,timecode:marker.timecode}:null);setPreviewSeek(seconds);setPlayback(current=>({...current,currentTime:seconds}));}}));
-  // A scrub changes the selected reference without replaying the marker click
-  // (which intentionally seeks to In and focuses the notes panel).
-  const followScrub=(time:number)=>{
-    if(!notePreview)return;
-    const hit=scrubMarker(previewTimelineMarkers,time);
-    const taskId=hit?.taskId??notePreview.taskId;
-    const referenceId=hit?.referenceId??'';
-    autoSeekKey.current=taskId+':'+referenceId+':'+notePreview.path;
-    setContextKey(null);
-    setPreviewSeek(undefined);
-    setPlayback(current=>({...current,currentTime:time}));
-    setNotePreview(current=>!current||current.path!==notePreview.path||
-      (current.taskId===taskId&&current.referenceId===referenceId)?current:
-      {...current,taskId,referenceId,timecode:hit?.timecode??''});
+    return fileButton;
   };
-  const selectedMarker=previewTimelineMarkers.find(marker=>marker.selected);
-  useEffect(()=>{
-    if(!selectedMarker)return;
-    const clickAway=(event:globalThis.MouseEvent)=>{
-      const target=event.target;
-      if(!(target instanceof Element)||target.closest(
-        '.cen-marker-row,.marker-inspector,.note-marker-lane,.note-timeline-seek,.note-playback-bar,.frame-markup,.issue-in,.issue-navigation,.cen-ref-label,.note-preview-menu'
-      ))return;
-      setContextKey(null);
-      setNotePreview(current=>current&&current.referenceId?{...current,referenceId:'',timecode:''}:current);
-    };
-    document.addEventListener('click',clickAway,true);
-    return()=>document.removeEventListener('click',clickAway,true);
-  },[selectedMarker?.key]);
-  const notePreviewPane=notePreview&&<aside ref={previewPane} className="cf-preview cf-note-preview" aria-label="Media preview">
-    <header className="cf-preview-heading"><strong title={notePreview.path}>{notePreview.name}</strong><button type="button" aria-label="Close media preview" onClick={()=>setNotePreview(null)}><X size={13}/></button></header>
-    <div className="cf-preview-content">{['audio','image','video'].includes(notePreview.kind)?<SourceMediaPreview path={notePreview.path} name={notePreview.name} showHeading={false} markerFocusRequest={markerFocusRequest} expanded={previewExpanded} onToggleExpanded={()=>setPreviewExpanded(value=>!value)} seekTo={previewSeek} onPlaybackTimeChange={reportPreviewTime} onScrub={followScrub} timelineMarkers={previewTimelineMarkers} onAddTimestamp={(seconds,endSeconds,stroke,issue)=>{if(notePreview.markers.find(m=>m.taskId===notePreview.taskId)?.readOnly??notePreview.readOnly)return;const value=timestamp(seconds),end=endSeconds===undefined?'':timestamp(endSeconds);setContextKey(null);const existing=notePreview.markers.find(marker=>marker.taskId===notePreview.taskId&&(!issue||(marker.issue||marker.parent||'note')===issue)&&timestamp(timestampSeconds(marker.timecode)??0)===value&&(marker.end_timecode?timestamp(timestampSeconds(marker.end_timecode)??0):'')===end);const marker=existing??notePreview.addTimestamp(value,end,notePreview.taskId,issue);
-      if(stroke)notePreview.patch(marker.taskId,marker.referenceId,{drawings:[...marker.drawings,stroke]});
-      autoSeekKey.current=`${marker.taskId}:${marker.referenceId}:${notePreview.path}`;setNotePreview(current=>current?{...current,taskId:marker.taskId,referenceId:marker.referenceId,timecode:value,markers:existing?current.markers:[...current.markers,marker]}:null);return `${marker.taskId}:${marker.referenceId}`;}}/>:<div className="cf-empty"><FileVideo size={24}/><span>Preview unavailable for this file type</span></div>}</div>
-
-  </aside>;
-  return <><section className={`client-files ${displaySection==='edit'?'cf-edit':''}`} aria-label="Client files">
+  return <><section className="client-files" aria-label="Client media">
     <header className="cf-toolbar">
-      <nav className="cf-sections" aria-label="File categories">{SECTIONS.filter(item=>item.id==='stills'?hasStills:item.id==='stock'?hasStock:true).map(({id,name,Icon})=><button type="button" key={id} aria-pressed={section===id} title={id==='video'||id==='audio'||id==='all'?`Drag ${name} folders into your editor`:undefined} onPointerDown={event=>{
+      <nav className="cf-sections" aria-label="File categories">{SECTIONS.filter(item=>item.id==='stills'?hasStills:item.id==='stock'?hasStock:true).map(({id,name})=><button type="button" key={id} aria-pressed={section===id} title={id==='video'||id==='audio'||id==='all'?`Drag ${name} folders into your editor`:undefined} onPointerDown={event=>{
         if(event.button!==0||nativeBusy.current)return;
         dragged.current=false;
         if(id!=='video'&&id!=='audio'&&id!=='all')return;
         pointer.current={id:event.pointerId,x:event.clientX,y:event.clientY,paths:[],category:id};
         event.currentTarget.setPointerCapture(event.pointerId);
-      }} onPointerMove={pointerMove} onPointerUp={()=>{pointer.current=null;}} onPointerCancel={()=>{pointer.current=null;}} onDragStart={event=>event.preventDefault()} onClick={()=>{if(dragged.current){dragged.current=false;return;}if(id!==section){setLoading(true);setSection(id);setQuery('');}}}><Icon size={15}/><span>{name}</span></button>)}</nav>
+      }} onPointerMove={pointerMove} onPointerUp={()=>{pointer.current=null;}} onPointerCancel={()=>{pointer.current=null;}} onDragStart={event=>event.preventDefault()} onClick={()=>{if(dragged.current){dragged.current=false;return;}if(id!==section){setLoading(true);setSection(id);setQuery('');}}}>{name}</button>)}</nav>
+      {listing && displaySection === section && <div className="cf-list-summary"><span>{query?`${visible.length} of ${listing.files.length}`:listing.files.length} {(listing.files.length===1?'file':'files')}</span>{listing.truncated&&<span title="Open the folder to see the full collection">First 2,000 shown</span>}</div>}
       <div className="cf-tools">
         {displaySection==='audio'&&audio.toolbar}
         {searchOpen&&<input autoFocus aria-label="Search client files" placeholder="Find a file" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'){setQuery('');setSearchOpen(false);}}}/>}
         <button type="button" title={searchOpen?'Close file search':'Find a file'} aria-label={searchOpen?'Close file search':'Find a file'} aria-expanded={searchOpen} onClick={()=>{setSearchOpen(!searchOpen);if(searchOpen)setQuery('');}}><Search size={15}/></button>
         {section==='all'&&<button type="button" className="cf-overlap-toggle" role="switch" aria-checked={overlap} aria-label="Show overlapping recordings" title="Overlapping recordings" onClick={()=>setOverlap(value=>!value)}>{intervalsLoading?<LoaderCircle size={15} className="cf-spin"/>:<ChartNoAxesGantt size={15}/>}<span aria-hidden="true"><i/></span></button>}
-        <button type="button" title="Refresh files" aria-label="Refresh client files" disabled={loading} onClick={()=>{listing?.files.forEach(file=>videoPosters.invalidate(file.path));setRevision(value=>value+1);}}><RefreshCw className={loading?'cf-spin':''} size={14}/></button>
+        <button type="button" title="Refresh files" aria-label="Refresh client files" disabled={loading} onClick={()=>{listing?.files.forEach(file=>videoPosters.invalidate(file.path));setRevision(value=>value+1);refreshProjects();}}><RefreshCw className={loading?'cf-spin':''} size={14}/></button>
 
       </div>
     </header>
-    <div className={`cf-body ${displaySection==='edit'&&(notePreview||healthPath)?'has-details':''} ${displaySection==='edit'&&notePreview?'has-note-preview':''} ${displaySection==='edit'&&notePreview&&previewExpanded?'preview-expanded':''}`}>
+    <div className="cf-body">
     {displaySection==='audio'&&audio.feedback}
     {error&&<div className="cf-error" role="alert"><CircleAlert size={15}/><span>{error}</span></div>}
-    {displaySection==='edit'&&<div className="cen-top-wrap"><ClientEditNotes onIdentitySaved={onIdentitySaved} playback={playback} seek={seconds=>{
-      const media=previewPane.current?.querySelector<HTMLMediaElement>('.controls-current video,.controls-current audio');
-      if(media){media.pause();media.currentTime=seconds;}
-      setPreviewSeek(seconds);
-    }} onContextMenu={onContextMenu} identity={identity} key={clientPath} clientPath={clientPath} activePreviewId={notePreview?`${notePreview.taskId}:${notePreview.referenceId}`:null} activePreviewPath={notePreview?.path ?? null} playbackActiveIds={notePreview?activeNoteRangeIds(notePreview.markers,playback.currentTime):[]} onPreviewChange={selectNotePreview} onMarkersChange={syncNoteMarkers}/>{(notePreview||healthPath)&&<aside className="cf-edit-sidepane" aria-label="Edit details">{notePreview?notePreviewPane:null}{healthPath&&listing?.files.find(file=>file.path===healthPath)&&<PremiereProjectHealth key={healthPath} projectRoot={projectRoot} clientPath={clientPath} projectPath={healthPath} onClose={()=>setHealthPath(null)}/>}</aside>}</div>}
-    {loading&&!listing?<div className="cf-loading" role="status"><LoaderCircle size={19} className="cf-spin"/><span>Opening {category.name.toLowerCase()}…</span></div>:!listing?null:!listing.files.length?<div className="cf-empty"><category.Icon size={29}/><strong>No {displaySection==='edit'?'editing projects':category.name.toLowerCase()} yet</strong></div>:<div className="cf-layout">
-      <div className="cf-list-pane" aria-busy={loading}><div className="cf-list-summary"><span>{query?`${visible.length} of ${listing.files.length}`:listing.files.length} {displaySection==='edit'?(listing.files.length===1?'project':'projects'):(listing.files.length===1?'file':'files')}</span>{listing.truncated&&<span title="Open the folder to see the full collection">First 2,000 shown</span>}</div>
+    {loading&&!listing?<div className="cf-loading" role="status"><LoaderCircle size={19} className="cf-spin"/><span>Opening {category.name.toLowerCase()}…</span></div>:!listing?null:!listing.files.length?<div className="cf-empty"><category.Icon size={29}/><strong>No {category.name.toLowerCase()} yet</strong></div>:<div className="cf-layout">
+      <div className="cf-list-pane" aria-busy={loading}>
         <div className="cf-list" ref={fileList} tabIndex={0} onKeyDown={event=>{
           if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){event.preventDefault();setSelectedPaths(ordered);selections.current.set(displaySection,ordered);}
           if(event.key==='Escape'){pointer.current=null;setSelectedPaths([]);selections.current.set(displaySection,[]);}
@@ -305,10 +375,10 @@ export function ClientFiles({onIdentitySaved,identity, projectRoot,clientPath,on
           {!visible.length&&<div className="cf-no-results">No matching files</div>}
         </div>
       </div>
-      {displaySection!=='edit'&&selected?.kind==='project'&&<aside className="cf-project-sidebar" aria-label={`Project health for ${selected.name}`}>
-        {loading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Loading project?</div>:selected.name.toLowerCase().endsWith('.prproj')?<PremiereProjectHealth key={`${clientPath}/${selected.path}/${selected.modified_ms}/${revision}`} projectRoot={projectRoot} clientPath={clientPath} projectPath={selected.path}/>:<div className="cf-health-unsupported"><h3>Project health</h3><p>Media checks are available for Premiere Pro projects.</p></div>}
+      {selected?.kind==='project'&&<aside className="cf-project-sidebar" aria-label={`Project health for ${selected.name}`}>
+        {selected.name.toLowerCase().endsWith('.prproj')?<PremiereProjectHealth key={`${clientPath}/${selected.path}/${selected.modified_ms}`} projectRoot={projectRoot} clientPath={clientPath} projectPath={selected.path}/>:<div className="cf-health-unsupported"><h3>Project health</h3><p>Media checks are available for Premiere Pro projects.</p></div>}
       </aside>}
-      {selected&&displaySection!=='edit'&&selected.kind!=='project'&&<aside className="cf-preview" ref={audioPane}>
+      {selected&&selected.kind!=='project'&&<aside className="cf-preview" ref={audioPane}>
         <header className="cf-preview-heading"><strong title={selected.relative_path}>{gangFiles.length>1&&gangPreview?`${gangFiles.length} videos · Together`:selected.name}</strong>{match&&<button className="au-jump" onClick={()=>jumpAudio(match)}>Jump to {selected.variant==='Raw'?'clean':'raw'} <ArrowUpRight size={13}/></button>}{displaySection==='audio'&&<Reveal path={selected.path}/>}{gangLoading&&<LoaderCircle size={13} className="cf-spin" aria-label="Checking matching video durations"/>}{gangFiles.length>1&&<button type="button" className="cf-gang-toggle" aria-pressed={gangPreview} aria-label={gangPreview?'Preview separately':'Preview together'} title={gangPreview?'Preview separately':'Preview together'} onClick={()=>setGangPreview(value=>!value)}><PanelsTopLeft size={14}/></button>}</header>
         <div className="cf-preview-content">{gangLoading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>:gangFiles.length>1&&gangPreview?<GangVideoPreview key={`${revision}:${gangFiles.map(file=>file.path).join('\0')}`} files={gangFiles}/>:selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:(displaySection==='audio'||displaySection==='all')&&selected.kind==='audio'&&selected.variant!=='Music'?<AudioCompare key={selected.path+selected.modified_ms} file={selected} resume={resume.current?.path===selected.path?resume.current:null} revision={audioRevision} clientPath={clientPath}/>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
         <footer className="cf-file-meta"><span>{bytes(gangFiles.length>1&&gangPreview?gangFiles.reduce((total,file)=>total+file.size,0):selected.size)}</span>{!(gangFiles.length>1&&gangPreview)&&selected.modified_ms!==null&&<time dateTime={new Date(selected.modified_ms).toISOString()} title={new Date(selected.modified_ms).toLocaleString()}>{new Date(selected.modified_ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</time>}</footer>
@@ -323,6 +393,6 @@ export function ClientFiles({onIdentitySaved,identity, projectRoot,clientPath,on
     setMoving(null);
     setQuery('');
     setSection(target);
-    setRevision(value=>value+1);
+    setRevision(value=>value+1);refreshProjects();
   }}/>}</>;
 }

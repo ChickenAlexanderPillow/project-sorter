@@ -4,7 +4,7 @@ Add one row per idea. Give each request the next available number and keep it as
 
 | # | Request | Area | Priority | Status |
 |---|---------|------|----------|--------|
-| 1 | [Generate and publish thumbnails in Pepper](#1-generate-and-publish-thumbnails-in-pepper) | Publish | | New |
+| 1 | [Generate and publish thumbnails in Pepper](#1-generate-and-publish-thumbnails-in-pepper) | Publish | | Planned |
 | 2 | [Clean and sync audio in Pepper](#2-clean-and-sync-audio-in-pepper) | Edit | | New |
 
 **Priority** — High, Medium or Low  
@@ -14,24 +14,26 @@ Add one row per idea. Give each request the next available number and keep it as
 
 ### 1. Generate and publish thumbnails in Pepper
 
-After publishing a video, an editor should be able to finish the thumbnail and description without leaving the client in Pepper. Today, Pepper handles FINAL ingestion on PC A, but editors still switch to the browser and find the project again. See the [thumbnail handover](RENDER_POOL_PROGRESS.md#21-december-2026---thumbnail-handover-to-pc-a).
+[Delivery plan](THUMBNAIL_PLAN.md)
+
+Prepare the thumbnail and copy during review. Publish the clean video, thumbnail and INFO.txt together to `04_FINAL` in one action. The [current workflow](RENDER_POOL_PROGRESS.md#21-december-2026---thumbnail-handover-to-pc-a) starts thumbnail processing after video delivery.
 
 **Proposed workflow**
 
-1. Show thumbnail progress in Publish for eligible videos. Open the project linked to the selected client and published version. Flag an older draft when a newer FINAL appears so the editor can decide what to reuse.
-2. Preview the published video alongside the transcript. Review suggested quotes, headline, subtitle and description, then edit or copy the text.
+1. Prepare a shared draft from the eligible clean export before Publish. Preserve earlier versions and any existing delivery.
+2. Preview the clean video alongside the transcript. Review quotes, headline, subtitle and description. Allow chapter timings to change independently of edited copy.
 3. Start with the appropriate Interview, Exhibitor or Product layout. Preserve show branding, sponsor options, guest details, logos and lower thirds. Let editors position a headshot, choose a video frame or supply an image and see the result live.
-4. Save a shared draft independently of delivery. Preview and publish the artwork and `INFO.txt` to the client's `04_FINAL`. Keep vertical delivery separate where available.
+4. Preview the entire package and use Publish once. Include vertical artwork when selected and supported.
 
 **Docker retirement**
 
-Move the editor and the processing handled by `thumbnail-web` and `thumbnail-api` into Pepper and its packaged workers. Use `C:\Coding\thumbnail_decoupled` as the reference. Preserve existing projects, assets, fonts, transcripts and processing history. Reuse the current Publish signals, eligibility rules and safeguards against duplicate paid requests.
+Move the editor and the processing handled by `thumbnail-web` and `thumbnail-api` into Pepper and its packaged workers. Use `C:\Coding\thumbnail_decoupled` as the reference. Preserve existing projects, assets, fonts, transcripts and processing history. Move the trigger from FINAL to the verified clean export. Keep eligibility rules and safeguards against duplicate paid requests.
 
 **How to verify**
 
 - [ ] Compare representative Huddle, Exhibitor and Product exports with the current generator, including filenames, layout, crop and text. Confirm Social still skips automatic transcription.
 - [ ] Reopen an existing project on another PC and continue editing without losing work or paying for a second transcript.
-- [ ] Complete a fresh Publish through artwork delivery with both thumbnail containers stopped. Test restart and recovery during processing.
+- [ ] Complete a fresh export through combined Publish with both thumbnail containers stopped. Verify FINAL stays unchanged during preparation and test recovery during delivery.
 - [ ] Verify backups and rollback, then retire both thumbnail containers and their startup entries. Leave unrelated Docker services alone.
 
 ### 2. Clean and sync audio in Pepper

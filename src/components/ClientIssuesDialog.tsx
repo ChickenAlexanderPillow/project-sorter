@@ -8,7 +8,7 @@ export type ClientIssue = {
   id: string;
   title: string;
   details: string[];
-  actionLabel: string;
+  actionLabel?: string;
   action: () => void | Promise<void>;
   disabled?: boolean;
 };
@@ -68,12 +68,12 @@ export function ClientIssuesDialog({ clientName, issues, onRefresh, onClose }: {
         <div className="client-issue-body">
           {issue.id === "folders" ? <MissingFolderTree paths={issue.details} /> : issue.details.map((detail, index) => <p key={index}>{detail}</p>)}
         </div>
-        <div className="client-issue-actions">
+        {issue.actionLabel && <div className="client-issue-actions">
           <button type="button" className="ghost" disabled={!!working || issue.disabled} onClick={() => void run(issue.id, issue.action)}>
             {working === issue.id ? <LoaderCircle size={13} className="approval-progress-spinner" /> : issue.id === "folders" ? <FolderPlus size={13} /> : <ArrowUpRight size={13} />}
             {working === issue.id ? "Resolving..." : issue.actionLabel}
           </button>
-        </div>
+        </div>}
       </section>) : <div className="client-issues-resolved" role="status"><Check size={20} aria-hidden="true" /><p>All issues resolved</p></div>}
     </div>
     {error && <p className="client-issues-error" role="alert"><TriangleAlert size={14} aria-hidden="true" />{error}</p>}

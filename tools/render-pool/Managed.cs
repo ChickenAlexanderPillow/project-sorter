@@ -177,6 +177,11 @@ sealed partial class Worker
                     j.Id, j.State, j.Stage, j.Progress, workerId = j.Owner?.WorkerId,
                     name = Path.GetFileName(j.Aliases[0]), client = ApprovalFiles.ClientFolder(j.Aliases[0])
                 }),
+                completed = status.Jobs.Reverse().Where(j => j.State == "complete").Take(30).Select(j => new {
+                    j.Id, j.State, j.Progress, name = Path.GetFileName(j.Aliases[0]),
+                    client = ApprovalFiles.ClientFolder(j.Aliases[0]),
+                    output = j.Result?.StartsWith("media/", StringComparison.Ordinal) == true ? j.Result[6..] : null
+                }),
                 mode = status.Available ? state?.Mode : null, state?.Revision, ready, error }, Contract.Json));
 
             error = null;

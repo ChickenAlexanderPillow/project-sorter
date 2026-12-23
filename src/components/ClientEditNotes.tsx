@@ -4,7 +4,7 @@ import type { ClientIdentity } from './clientIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { LockKeyhole, AudioLines, Check, ChevronRight, File, Files, GripVertical, Headphones, Image, LoaderCircle, NotebookPen, Package, RefreshCw, Trash2, Video } from 'lucide-react';
+import { LockKeyhole, AudioLines, Check, ChevronRight, File, GripVertical, Image, LoaderCircle, NotebookPen, RefreshCw, Trash2, Video } from 'lucide-react';
 import { formatNoteTime, parseNoteTime } from './noteTiming';
 import { startNativeFileDrag } from './nativeFileDrag';
 import type { FileContextMenu } from './ClientFiles';
@@ -18,10 +18,10 @@ type Listing = { files: MediaFile[] };
 export type ClientNoteMarker = ReturnType<typeof markerDetails>;
 export type ClientNotePreview = { readOnly?: boolean; patch:(taskId:string,id:string,changes:Partial<MediaReference>)=>void; taskId: string; referenceId: string; path: string; name: string; kind: string; timecode: string; markers: ClientNoteMarker[]; revealMarker: (taskId: string, referenceId: string) => void; addTimestamp: (value: string, end?: string, owner?:string, issue?:Task['issue']) => ClientNoteMarker; editTimestamp: (taskId: string, referenceId: string, value: string, end?: string) => void };
 type MediaCategory = 'all' | 'video' | 'audio' | 'stills' | 'stock';
-const CATEGORIES: { id: MediaCategory; name: string; Icon: typeof Files }[] = [
-  { id: 'all', name: 'All', Icon: Files }, { id: 'video', name: 'Video', Icon: Video },
-  { id: 'audio', name: 'Audio', Icon: Headphones }, { id: 'stills', name: 'Stills', Icon: Image },
-  { id: 'stock', name: 'Stock', Icon: Package },
+const CATEGORIES: { id: MediaCategory; name: string }[] = [
+  { id: 'all', name: 'All' }, { id: 'video', name: 'Video' },
+  { id: 'audio', name: 'Audio' }, { id: 'stills', name: 'Stills' },
+  { id: 'stock', name: 'Stock' },
 ];
 const isStock = (file: MediaFile) => /(?:^|[\\/])090_STOCK(?:[\\/]|$)/i.test(file.relative_path);
 const inCategory = (file: MediaFile, category: MediaCategory) => category === 'all' || (category === 'stock' ? isStock(file)
@@ -503,7 +503,7 @@ export function ClientEditNotes({onIdentitySaved,playback,seek,onContextMenu,ide
     </>}
     {mention && <div className="cen-mentions" ref={picker} onWheel={event => event.stopPropagation()} style={pickerPosition ? { left: pickerPosition.left, top: pickerPosition.top } : undefined}>
       {!mentionFile ? <>
-        <nav className="cen-mention-tabs" aria-label="Media type">{categories.map(({ id, name, Icon }) => <button type="button" key={id} aria-pressed={category === id} onClick={() => { setCategory(id); setActive(0); }}><Icon size={12}/>{name}</button>)}</nav>
+        <nav className="cf-sections cen-mention-tabs" aria-label="Media type">{categories.map(({ id, name }) => <button type="button" key={id} aria-pressed={category === id} onClick={() => { setCategory(id); setActive(0); }}>{name}</button>)}</nav>
         <div role="listbox" aria-label="Media files" className="cen-mention-results">{results.length ? results.map((file, index) => {
           const Icon = file.kind === 'audio' ? AudioLines : file.kind === 'image' ? Image : Video;
           return <button type="button" role="option" aria-selected={index === active} key={file.relative_path} onMouseDown={event => event.preventDefault()} onClick={() => selectMedia(file)}><Icon size={13}/><strong>{file.name}</strong><small>{file.relative_path}</small></button>;

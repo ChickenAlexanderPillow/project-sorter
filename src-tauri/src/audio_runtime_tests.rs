@@ -39,7 +39,7 @@ fn no_automatic_setup_for_new_or_disabled_pcs() {
     let dir = temp.path();
     let fresh = manage_at(dir, "update", no_network, |_| {}).unwrap();
     assert_eq!(fresh["updateAvailable"], false);
-    assert!(!dir.join("component.json").exists());
+    assert!(!dir.join(COMPONENT).exists());
     let cfg = json!({"active":uuid::Uuid::new_v4().to_string(),"disabled":true});
     save(dir, &cfg).unwrap();
     let info = manage_at(dir, "update", no_network, |_| {}).unwrap();
@@ -108,4 +108,19 @@ fn real_incremental_upgrade() {
         true
     );
     assert_eq!(config(dir).unwrap()["active"], next["active"]);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn dev_update_does_not_switch_installed_pepper() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let installed = json!({"active":uuid::Uuid::new_v4().to_string()});
+    let production = dir.join("component.json");
+    fs::write(&production, installed.to_string()).unwrap();
+    assert_eq!(config(dir).unwrap(), installed);
+    let dev = json!({"active":uuid::Uuid::new_v4().to_string(),"previous":installed["active"]});
+    save(dir, &dev).unwrap();
+    assert_eq!(config(dir).unwrap(), dev);
+    assert_eq!(fs::read_to_string(production).unwrap(), installed.to_string());
 }

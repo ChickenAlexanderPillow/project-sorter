@@ -92,6 +92,10 @@ pub(crate) fn category_drag_paths(client_path: &Path, category: &str) -> Result<
     if paths.is_empty() { return Err("No media folders are available to drag.".into()); }
     Ok(paths)
 }
+pub(crate) fn has_edit_project(client: &Path) -> Result<bool, String> {
+    Ok(!list_assets(client, "edit")?.files.is_empty())
+}
+
 fn list_assets(client_path: &Path, category: &str) -> Result<ClientAssets, String> {
     let roots = category_roots(client_path, category)?;
     if !client_path.is_absolute() || !client_path.is_dir() {

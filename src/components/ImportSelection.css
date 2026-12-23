@@ -9,7 +9,7 @@
 .ig-type-tags{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .ig-video-tags{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ig-type-scope{display:none}
-.ig-type-tag{display:inline-flex;align-items:center;gap:6px;border:1px solid #4a4a4a;border-radius:4px;background:#292929;color:#bfbfbf;padding:7px 10px;font-size:11px}
+.ig-type-tag{display:inline-flex;align-items:center;gap:6px;border:1px solid #4a4a4a;border-radius:var(--pepper-radius-control);background:#292929;color:#bfbfbf;padding:7px 10px;font-size:11px}
 .ig-type-tag[aria-disabled=true]{color:#737373;border-color:#3b3b3b}
 .ig-type-tag[aria-pressed=true]{background:#414141;border-color:#828282;color:#f0f0f0}
 .ig-type-tag:hover:not(:disabled){border-color:#888;background:#363636}

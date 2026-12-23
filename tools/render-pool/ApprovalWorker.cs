@@ -37,7 +37,7 @@ sealed partial class Worker
 
     void DiscoverApprovals()
     {
-        if (active is not null || (Now < nextScan && scan?.Task.IsCompleted != true)) return;
+        if (active is not null || (Now < nextScan && scan?.Task.IsCompleted != true && probing?.Child.Done != true)) return;
         nextScan = Now + 5000;
         var candidates = new List<Candidate>();
         if (probing is { } probe)
@@ -142,7 +142,30 @@ sealed partial class Worker
             _ => "failed"
         };
         if (Record(a, kind, reason: a.Failure, hash: a.Failure is null ? a.Job.Publication!.OutputHash : null))
+        {
+            if (a.Failure is null)
+            {
+                var key = ApprovalFiles.ClientFolder(a.Job.Source.Alias);
+                _ = Task.Run(() => HintThumbnail(key));
+            }
             Abandon();
+        }
+    }
+
+    // Publication is already committed. A lost hint is recovered from watcher state.
+    void HintThumbnail(string key)
+    {
+        try
+        {
+            if (!new[] { "_HUDDLE", "_EXHIBITOR", "_PRODUCT" }.Any(s => key.EndsWith(s, StringComparison.OrdinalIgnoreCase))
+                || !File.Exists(Path.Combine(store.Root, ".pepper", "native-thumbnail.json"))) return;
+            var inbox = Path.Combine(PoolPath, "thumbnail-inbox");
+            Store.CheckDirectoryChain(Directory.CreateDirectory(inbox).FullName);
+            var hint = Path.Combine(inbox, $"native-{Guid.NewGuid():N}");
+            File.WriteAllText(hint + ".tmp", key);
+            File.Move(hint + ".tmp", hint + ".json");
+        }
+        catch (Exception error) { Log($"Thumbnail hint deferred to recovery ({error.GetType().Name})"); }
     }
 
     void ProcessCandidate(Attempt a)
@@ -284,7 +307,10 @@ sealed partial class Worker
         }
         if (!a.Verified || files.Hash(publication.Video) != publication.OutputHash ||
             files.Hash(publication.Pending) != source.Fingerprint ||
-            moves.Any(m => files.Hash(m.To) != m.Hash)) throw new ApprovalConflict("Publication changed");
+            // Compare every recorded digest, reading each large destination once in this check.
+            moves.Any(m => m.Hash != (m.To == publication.Video ? publication.OutputHash :
+                m.To == publication.Pending ? source.Fingerprint : files.Hash(m.To))))
+            throw new ApprovalConflict("Publication changed");
         Finish(a);
     }
 }

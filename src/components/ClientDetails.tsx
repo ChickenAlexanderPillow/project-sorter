@@ -1,16 +1,19 @@
 import { memo, startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import './ClientDetails.css';
 
-// Keep the closing workspace untouched until scrolling finishes, then release
-// its media, listeners and file views together outside the click/animation.
-const WorkspaceContent = memo(function WorkspaceContent({ render }: { render: () => ReactNode; active: boolean }) {
-  return render();
-}, (previous, next) => !next.active || previous.render === next.render);
+// Keep the closing workspace untouched until scrolling and any Delivery retry
+// finish, then release its media, listeners and file views together.
+const WorkspaceContent = memo(function WorkspaceContent({ render, expansion }: { render: (expansion: number) => ReactNode; active: boolean; expansion: number }) {
+  return render(expansion);
+}, (previous, next) => !next.active || (previous.expansion === next.expansion && previous.render === next.render));
 
-export function ClientDetails({ open, children }: { open: boolean; children: () => ReactNode }) {
+export function ClientDetails({ open, keepMounted = false, children }: { open: boolean; keepMounted?: boolean; children: (expansion: number) => ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
+  const [{ wasOpen, expansion }, setExpansion] = useState({ wasOpen: open, expansion: 0 });
+  if (open !== wasOpen) setExpansion({ wasOpen: open, expansion: open ? expansion + 1 : expansion });
   const lastHeight = useRef(320);
+  const shouldMount = open || keepMounted;
 
   useLayoutEffect(() => {
     if (open) return;
@@ -18,7 +21,7 @@ export function ClientDetails({ open, children }: { open: boolean; children: () 
   }, [open]);
 
   useEffect(() => {
-    if (mounted === open) return;
+    if (mounted === shouldMount) return;
     const element = root.current;
     if (!element) return;
     const viewport = element.closest<HTMLElement>('.table-scroll');
@@ -30,11 +33,11 @@ export function ClientDetails({ open, children }: { open: boolean; children: () 
         frame = requestAnimationFrame(settle);
         return;
       }
-      startTransition(() => setMounted(open));
+      startTransition(() => setMounted(shouldMount));
     };
     frame = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(frame);
-  }, [open, mounted]);
+  }, [open, mounted, shouldMount]);
 
   useEffect(() => {
     const element = root.current;
@@ -47,7 +50,7 @@ export function ClientDetails({ open, children }: { open: boolean; children: () 
   }, [mounted, open]);
 
   return <div ref={root} className="client-details" hidden={!open} inert={!open} aria-busy={open && !mounted}>
-    {mounted ? <WorkspaceContent active={open} render={children} /> : open ?
+    {mounted ? <WorkspaceContent active={open} expansion={expansion} render={children} /> : open ?
       <div className="client-details-placeholder" style={{ height: lastHeight.current }} role="status" aria-label="Loading client workspace">
         <span /><span /><span />
       </div> : null}

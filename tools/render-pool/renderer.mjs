@@ -80,7 +80,7 @@ function hashBuffer(buffer) {
 async function sha256File(filePath, { timeoutMs = 0, onProgress } = {}) {
 	return await new Promise((resolve, reject) => {
 		const hash = createHash("sha256");
-		const stream = createReadStream(filePath);
+		const stream = createReadStream(filePath, { highWaterMark: 1024 * 1024 });
 		let bytes = 0;
 		let lastProgress = Date.now();
 		const timeout = timeoutMs > 0 ? setTimeout(() => {
@@ -192,7 +192,7 @@ function fileFingerprint(fileStats) {
 async function probe(ffprobe, filePath) {
 	const result = await run(ffprobe, [
 		"-v", "error",
-		"-show_entries", "format=duration:stream=index,codec_type,width,height,r_frame_rate,codec_name",
+		"-show_entries", "format=duration:stream=index,codec_type,width,height,r_frame_rate,codec_name,pix_fmt:stream_side_data=rotation",
 		"-of", "json",
 		filePath,
 	]);
@@ -208,7 +208,9 @@ async function validateSource(inputPath, ffprobe) {
 	if (!video) throw new Error("Source is not a finalized video file (no readable video stream)");
 	if (!audio) throw new Error("Source is not a finalized video file (no readable audio stream)");
 	if (!Number.isFinite(duration) || duration <= 0) throw new Error("Source is not a finalized video file (duration is unavailable)");
-	return { duration, videoCodec: video.codec_name, audioCodec: audio.codec_name };
+	const cudaResize = video.width === 3840 && video.height === 2160 && video.pix_fmt === "yuv420p"
+		&& ["h264", "hevc"].includes(video.codec_name) && !video.side_data_list?.some(item => item.rotation);
+	return { duration, cudaResize, videoCodec: video.codec_name, audioCodec: audio.codec_name };
 }
 
 function canonicalManifest(manifest) {
@@ -241,6 +243,43 @@ async function validateReview(videoPath, ffprobe, { knownOutputHash } = {}) {
 	if (!audio) throw new Error("Review file does not contain an audio stream");
 
 	return { videoPath, manifestPath, output_sha256: actualOutputHash, width: video.width, height: video.height, duration: metadata.format?.duration };
+}
+
+async function waitForWriteback(temporaryOutputPath) {
+	const settleTimeoutMs = Number.parseInt(process.env.NAS_RENDER_SETTLE_TIMEOUT_MS ?? "60000", 10);
+	const settlePollMs = Number.parseInt(process.env.NAS_RENDER_SETTLE_POLL_MS ?? "5000", 10);
+	const requiredQuietMs = Number.parseInt(process.env.NAS_RENDER_QUIET_MS ?? "15000", 10);
+	const settleStartedAt = Date.now();
+	let previousStats = await stat(temporaryOutputPath);
+	let quietMs = 0;
+	console.log(JSON.stringify({ status: "progress", phase: "waiting for NAS writeback", timeoutMs: settleTimeoutMs, requiredQuietMs }));
+	while (quietMs < requiredQuietMs && Date.now() - settleStartedAt < settleTimeoutMs) {
+		await new Promise((resolve) => setTimeout(resolve, settlePollMs));
+		await syncFile(temporaryOutputPath);
+		const currentStats = await stat(temporaryOutputPath);
+		if (fileFingerprint(previousStats) === fileFingerprint(currentStats)) quietMs += settlePollMs;
+		else quietMs = 0;
+		previousStats = currentStats;
+	}
+	if (quietMs < requiredQuietMs) {
+		throw new Error(`Staged review file did not settle on the NAS within ${settleTimeoutMs}ms`);
+	}
+	console.log(JSON.stringify({ status: "progress", phase: "NAS writeback settled", quietMs }));
+	reportTiming("nas_writeback_settle", settleStartedAt, { quiet_ms: quietMs });
+}
+
+async function hashSource(inputPath, sourceHashMode) {
+	let inputHash = null;
+	if (sourceHashMode === "sha256") {
+		console.log(JSON.stringify({ status: "progress", phase: "hashing source", input: inputPath }));
+		const sourceHashStartedAt = Date.now();
+		inputHash = await sha256File(inputPath, {
+			timeoutMs: Number.parseInt(process.env.HASH_TIMEOUT_MS ?? "3600000", 10),
+			onProgress: (bytes) => console.log(JSON.stringify({ status: "progress", phase: "hashing source", bytes })),
+		});
+		reportTiming("source_hash", sourceHashStartedAt);
+	}
+	return inputHash;
 }
 
 async function render(options) {
@@ -299,7 +338,7 @@ async function render(options) {
 	const nvencPreset = (process.env.NVENC_PRESET ?? "p4").toLowerCase();
 	if (!/^p[1-7]$/.test(nvencPreset)) throw new Error(`Unsupported NVENC_PRESET: ${nvencPreset}`);
 	const encoderArgs = (encoder) => encoder === "h264_nvenc"
-		? ["-c:v", "h264_nvenc", "-preset", nvencPreset, "-rc", "vbr", "-cq", "22", "-b:v", "0"]
+		? ["-c:v", "h264_nvenc", "-preset", nvencPreset, "-rc", "vbr", "-cq", "24", "-b:v", "0"]
 		: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"];
 	if (!(await exists(font))) throw new Error(`Font file not found: ${font}`);
 	if (!(await exists(TIMECODE_FONT))) throw new Error(`Timecode font file not found: ${TIMECODE_FONT}`);
@@ -313,8 +352,10 @@ async function render(options) {
 	const timecodeFont = `fontfile='${escapeFilterPath(TIMECODE_FONT)}'`;
 	const approvalTitle = version ? `FOR APPROVAL ONLY  |  ${version}` : "FOR APPROVAL ONLY";
 	const reviewDate = displayDate(date);
-	const overlayFilter = [
-		`[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,fps=${REVIEW_FPS},format=rgba,` +
+	const overlayFilter = (cuda) => [
+		cuda ? "[0:v]scale_cuda=1920:1080:format=yuv420p,hwdownload,format=yuv420p," :
+		"[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,",
+		`fps=${REVIEW_FPS},format=yuv420p,` +
 			`drawbox=x=iw*0.03:y=ih*0.80+55:w=iw*0.94:h=ih*0.08:color=black@0.68:t=fill,` +
 			`drawbox=x=iw*0.03:y=ih*0.80+55:w=iw*0.94:h=ih*0.08:color=white@0.22:t=1,` +
 			`drawtext=${drawFont}:textfile='${escapeFilterPath(labelPath)}':expansion=none:x=w*0.05:y=h*0.80+73:fontsize=${clientFont}:fontcolor=white@0.98,` +
@@ -324,24 +365,35 @@ async function render(options) {
 		`format=yuv420p[video]`,
 	].join("");
 
-	const encode = async (encoder) => {
+	const encode = async (encoder, cuda = false) => {
 		const encodeStartedAt = Date.now();
 		console.log(JSON.stringify({ status: "progress", phase: "encoding", encoder, input: inputPath }));
 		console.log("encoded-percent=0");
 		await run(options.ffmpeg, [
-			"-hide_banner", "-nostats", "-progress", "pipe:1", "-y", "-xerror", "-i", inputPath,
+			"-hide_banner", "-nostats", "-progress", "pipe:1", "-y", "-xerror",
+			...(cuda ? ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"] : []), "-i", inputPath,
 			"-threads", String(ffmpegThreads), "-filter_threads", String(ffmpegThreads), "-filter_complex_threads", String(ffmpegThreads),
-			"-filter_complex", overlayFilter, "-map", "[video]", "-map", "0:a?",
+			"-filter_complex", overlayFilter(cuda), "-map", "[video]", "-map", "0:a?",
 			...encoderArgs(encoder), "-pix_fmt", "yuv420p",
 			// Keep MP4 muxing single-pass on the NAS. Faststart relocates the
 			// moov atom in a second pass, which can leave stale/corrupt reads on
 			// the CIFS share even after FFmpeg exits successfully.
 			"-c:a", "aac", "-b:a", "160k", temporaryOutputPath,
 		], { duration: sourceMetadata.duration, timeoutMs: Number.parseInt(process.env.FFMPEG_TIMEOUT_MS ?? "3600000", 10) });
-		reportTiming("encoding", encodeStartedAt, { encoder, preset: encoder === "h264_nvenc" ? nvencPreset : "veryfast" });
+		reportTiming("encoding", encodeStartedAt, { encoder, cuda, preset: encoder === "h264_nvenc" ? nvencPreset : "veryfast" });
 	};
 	try {
-		await encode(requestedEncoder === "auto" ? "h264_nvenc" : requestedEncoder);
+		const encoder = requestedEncoder === "auto" ? "h264_nvenc" : requestedEncoder;
+		if (sourceMetadata.cudaResize && encoder === "h264_nvenc") {
+			try {
+				await encode(encoder, true);
+			} catch (error) {
+				if (!/cuda|cuvid|hwdownload|hardware device|hwaccel/i.test(error.message)) throw error;
+				await unlink(temporaryOutputPath).catch(() => {});
+				console.log(JSON.stringify({ status: "progress", phase: "retrying with CPU resize" }));
+				await encode(encoder);
+			}
+		} else await encode(encoder);
 	} catch (error) {
 		if (requestedEncoder !== "auto" || !/nvenc|nvidia|encode\.so/i.test(error.message)) throw error;
 		await unlink(temporaryOutputPath).catch(() => {});
@@ -350,42 +402,15 @@ async function render(options) {
 	} finally {
         await unlink(labelPath).catch(()=>{});
     }
-	// Flush the completed staged MP4 to the NAS, then allow CIFS writeback to
-	// settle before hashing it. The same bytes are checked again by validateReview.
+	// Hash the independent input during writeback. Never read the staged
+	// output until it has passed the full NAS quiet period.
 	await syncFile(temporaryOutputPath);
-	const settleTimeoutMs = Number.parseInt(process.env.NAS_RENDER_SETTLE_TIMEOUT_MS ?? "60000", 10);
-	const settlePollMs = Number.parseInt(process.env.NAS_RENDER_SETTLE_POLL_MS ?? "5000", 10);
-	const requiredQuietMs = Number.parseInt(process.env.NAS_RENDER_QUIET_MS ?? "15000", 10);
-	const settleStartedAt = Date.now();
-	let previousStats = await stat(temporaryOutputPath);
-	let quietMs = 0;
-	console.log(JSON.stringify({ status: "progress", phase: "waiting for NAS writeback", timeoutMs: settleTimeoutMs, requiredQuietMs }));
-	while (quietMs < requiredQuietMs && Date.now() - settleStartedAt < settleTimeoutMs) {
-		await new Promise((resolve) => setTimeout(resolve, settlePollMs));
-		await syncFile(temporaryOutputPath);
-		const currentStats = await stat(temporaryOutputPath);
-		if (fileFingerprint(previousStats) === fileFingerprint(currentStats)) quietMs += settlePollMs;
-		else quietMs = 0;
-		previousStats = currentStats;
-	}
-	if (quietMs < requiredQuietMs) {
-		throw new Error(`Staged review file did not settle on the NAS within ${settleTimeoutMs}ms`);
-	}
-	console.log(JSON.stringify({ status: "progress", phase: "NAS writeback settled", quietMs }));
-	reportTiming("nas_writeback_settle", settleStartedAt, { quiet_ms: quietMs });
-
+	const [inputHash] = await Promise.all([
+		hashSource(inputPath, sourceHashMode),
+		waitForWriteback(temporaryOutputPath),
+	]);
 	const afterEncodeStats = await stat(inputPath);
 	if (fileFingerprint(afterEncodeStats) !== sourceFingerprint) throw new Error("Source changed during render; approval output discarded");
-	let inputHash = null;
-	if (sourceHashMode === "sha256") {
-		console.log(JSON.stringify({ status: "progress", phase: "hashing source", input: inputPath }));
-		const sourceHashStartedAt = Date.now();
-		inputHash = await sha256File(inputPath, {
-			timeoutMs: Number.parseInt(process.env.HASH_TIMEOUT_MS ?? "3600000", 10),
-			onProgress: (bytes) => console.log(JSON.stringify({ status: "progress", phase: "hashing source", bytes })),
-		});
-		reportTiming("source_hash", sourceHashStartedAt);
-	}
 	console.log(JSON.stringify({ status: "progress", phase: "hashing output", output: temporaryOutputPath }));
 	const outputHashStartedAt = Date.now();
 	const outputHash = await sha256File(temporaryOutputPath, {

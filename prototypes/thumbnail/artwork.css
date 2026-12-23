@@ -1,0 +1,465 @@
+aside:has(.artwork) {
+  padding: 0;
+  background: #222;
+  border-color: #393939;
+}
+.artwork > div {
+  padding: 13px 17px 15px;
+}
+.artwork > div + div {
+  border-top: 1px solid #383838;
+}
+.artwork .bar,
+.cycle,
+.identityRow,
+.sources,
+.scaleRow {
+  display: flex;
+  align-items: center;
+}
+.bar {
+  gap: 2px;
+  min-height: 28px;
+  margin-bottom: 4px;
+}
+.bar b {
+  font-size: 12px;
+  color: #bdbdbd;
+  font-weight: 600;
+}
+.bar button,
+.row .rewrite {
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+  color: #aaa;
+}
+.bar button:hover:enabled,
+.row .rewrite:hover:enabled {
+  background: #393939;
+  color: #fff;
+}
+.cycle {
+  color: #969696;
+  font-size: 11px;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+.cycle:after {
+  content: "";
+  width: 1px;
+  height: 14px;
+  background: #444;
+  margin: 0 4px;
+}
+.cycle span {
+  min-width: 30px;
+  text-align: center;
+}
+.artwork .lineEdit:is(textarea, input) {
+  background: transparent;
+  color: #f0f0f0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  display: block;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 4px 5px;
+  outline: none;
+  font: 500 13px/1.45 Manrope;
+  letter-spacing: 0.015em;
+  resize: none;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+.artwork textarea.lineEdit.title {
+  font-size: 17px;
+  line-height: 1.33;
+  font-weight: 700;
+  field-sizing: content;
+  min-height: 2.65em;
+}
+.artwork .lineEdit:is(input, textarea):enabled:hover {
+  background: #2e2e2e;
+}
+.artwork .lineEdit:is(input, textarea):focus {
+  background: #191919;
+  border-color: #646464;
+}
+.artwork .lineEdit:disabled {
+  opacity: 1;
+}
+.artwork .person {
+  padding-bottom: 19px;
+}
+.identityRow {
+  gap: 15px;
+  margin: 10px 0 15px;
+}
+.identityText {
+  min-width: 0;
+  flex: 1;
+}
+.artwork .identityText .lineEdit:is(input, textarea) {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+.artwork textarea.lineEdit.name {
+  font-size: 15px;
+  font-weight: 700;
+}
+.artwork textarea.lineEdit.role {
+  color: #bdbdbd;
+  font-size: 12px;
+}
+.identityText span {
+  display: block;
+  color: #999;
+  font-size: 12px;
+  padding: 2px 0;
+}
+.artwork .portrait {
+  position: relative;
+  flex: none;
+  border: 1px solid #464646;
+  background: #323232;
+  width: 72px;
+  height: 82px;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 5px;
+}
+.portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.portrait svg {
+  position: absolute;
+  opacity: 0;
+  color: white;
+  width: 20px;
+  height: 20px;
+}
+.portrait:hover:enabled img {
+  filter: brightness(0.52);
+}
+.portrait:hover:enabled svg {
+  opacity: 1;
+}
+.sources {
+  gap: 6px;
+}
+.sources button {
+  padding: 6px 4px;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #ccc;
+  border: 1px solid #414141;
+  background: #292929;
+  flex: 1;
+}
+.sources button:hover:enabled {
+  background: #383838;
+  border-color: #555;
+}
+.sources svg {
+  width: 14px;
+  height: 14px;
+}
+.scaleRow {
+  gap: 14px;
+  font-size: 12px;
+  color: #bbb;
+  margin: 18px 0 2px;
+}
+.scaleRow input {
+  min-width: 0;
+  flex: 1;
+  accent-color: #ddd;
+  height: 4px;
+  cursor: pointer;
+}
+.scaleRow output {
+  text-align: right;
+  min-width: 36px;
+  font-variant-numeric: tabular-nums;
+}
+.generator .target {
+  position: absolute;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 2px;
+  outline: 1px solid transparent;
+  transition:
+    background 0.1s,
+    outline-color 0.1s;
+  cursor: text;
+}
+.generator .target:hover,
+.generator .target:focus-visible,
+.generator .target.linked {
+  outline-color: #ffffff96;
+  background: #ffffff10;
+}
+.generator .target[data-part="portrait"] {
+  cursor: grab;
+  touch-action: none;
+}
+.generator .target[data-part="portrait"]:active {
+  cursor: grabbing;
+}
+.generator .target.fixed {
+  cursor: default;
+}
+.generator .target.editing {
+  background: #fff1;
+  outline-color: #fff9;
+}
+.generator .inlineText:is(input, textarea) {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  color: white;
+  caret-color: white;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  white-space: pre-wrap;
+  user-select: text;
+  box-shadow: none;
+}
+.generator .inlineText::selection {
+  background: #98c6ff80;
+}
+@media (max-width: 500px) {
+  .artwork > div {
+    padding: 10px 14px;
+  }
+  .sources button {
+    font-size: 11px;
+  }
+}
+section:has(.artwork [data-part="title"]:is(:hover, :focus-within))
+  .target[data-part="title"],
+section:has(.artwork [data-part="sub"]:is(:hover, :focus-within))
+  .target[data-part="sub"],
+section:has(.artwork [data-part="name"]:is(:hover, :focus-within))
+  .target[data-part="name"],
+section:has(.artwork [data-part="role"]:is(:hover, :focus-within))
+  .target[data-part="role"],
+section:has(.artwork [data-part="portrait"]:is(:hover, :focus-within))
+  .target[data-part="portrait"],
+section:has(.artwork [data-part="company"]:is(:hover, :focus-within))
+  .target[data-part="company"] {
+  outline-color: #ffffff80;
+  background: #ffffff0a;
+}
+section:has(.target[data-part="title"]:is(:hover, :focus-within))
+  .artwork
+  [data-part="title"]
+  .lineEdit,
+section:has(.target[data-part="sub"]:is(:hover, :focus-within))
+  .artwork
+  [data-part="sub"]
+  .lineEdit,
+section:has(.target[data-part="name"]:is(:hover, :focus-within))
+  .artwork
+  [data-part="name"]
+  .lineEdit,
+section:has(.target[data-part="role"]:is(:hover, :focus-within))
+  .artwork
+  [data-part="role"]
+  .lineEdit,
+section:has(.target[data-part="portrait"]:is(:hover, :focus-within))
+  .artwork
+  [data-part="portrait"]
+  .lineEdit,
+section:has(.target[data-part="company"]:is(:hover, :focus-within))
+  .artwork
+  [data-part="company"]
+  .lineEdit {
+  background: #2d2d2d;
+}
+section:has(.target[data-part="portrait"]:hover) .artwork .portrait {
+  border-color: #aaa;
+}
+.target.editing {
+  z-index: 4;
+}
+
+.artwork .identityText textarea.lineEdit {
+  field-sizing: content;
+  overflow-wrap: anywhere;
+}
+.artwork .identityText textarea.lineEdit.name {
+  font-size: 15px;
+  font-weight: 700;
+}
+.artwork .identityText textarea.lineEdit.role {
+  color: #bdbdbd;
+  font-size: 12px;
+}
+.generator .portraitBar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 10px;
+  width: calc(100% - 16px);
+  max-width: 300px;
+  padding: 5px 7px;
+  background: #191919f5;
+  border: 1px solid #ffffff42;
+  box-shadow: 0 3px 15px #0005;
+  border-radius: 6px;
+  color: #eee;
+  cursor: default;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s;
+  pointer-events: none;
+  touch-action: auto;
+}
+.generator
+  .target[data-part="portrait"]:is(
+    :hover,
+    :focus-visible,
+    :has(:focus-visible),
+    :has(:active)
+  )
+  .portraitBar {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.portraitBar button {
+  padding: 4px;
+  color: #ddd;
+  flex: none;
+}
+.portraitBar button:hover:enabled {
+  background: #454545;
+}
+.portraitBar input {
+  min-width: 0;
+  flex: 1;
+  width: 0;
+  accent-color: #ddd;
+  cursor: pointer;
+  height: 16px;
+  margin: 0 3px;
+}
+.portraitBar output {
+  font-size: 11px;
+  width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.portraitBar .split {
+  height: 16px;
+  width: 1px;
+  background: #505050;
+  margin: 0 2px;
+}
+.generator .target[data-part="portrait"]:has(.portraitBar:hover) {
+  cursor: default;
+}
+.artwork .identityText .lineEdit:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.artwork .identityText .lineEdit.company {
+  font-size: 12px;
+  color: #aaa;
+}
+.artwork .identityText .lineEdit:enabled {
+  background: #292929;
+}
+.artwork .identityText .lineEdit:enabled:hover {
+  background: #343434;
+}
+.linkedCopy {
+  position: relative;
+  isolation: isolate;
+  margin: 6px 0;
+}
+.linkedCopy > div,
+.linkedCopy textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 11px;
+  margin: 0;
+  letter-spacing: inherit;
+  font: inherit;
+  line-height: 1.75;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow-y: scroll;
+  scrollbar-width: thin;
+}
+.linkedCopy > div {
+  position: absolute;
+  inset: 0;
+  background: #1b1b1b;
+  pointer-events: none;
+  color: transparent;
+  scrollbar-color: transparent transparent;
+  z-index: -1;
+}
+.linkedCopy textarea {
+  background: transparent;
+  border-color: #414141;
+  color: #eee;
+  resize: vertical;
+}
+.linkedCopy mark {
+  background: #45596a9c;
+  color: transparent;
+  border-radius: 3px;
+}
+.linkNote {
+  font-size: 11px;
+  color: #999;
+}
+.modeOption {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  margin: 14px 0 20px;
+}
+.modeOption input {
+  accent-color: #ddd;
+}
+@container (max-width:510px) {
+  .generator .portraitBar {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+    padding: 3px;
+  }
+  .portraitBar input {
+    min-width: 40px;
+  }
+  .portraitBar .split {
+    display: none;
+  }
+}

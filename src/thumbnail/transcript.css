@@ -1,0 +1,62 @@
+﻿.nt .nt-transcript .bar {
+  gap: 4px;
+}
+.nt .nt-transcript .nt-passages {
+  max-height: none;
+  overflow: visible;
+}
+.nt .nt-transcript .nt-segment {
+  gap: 8px;
+}
+.nt .nt-transcript .nt-segment textarea {
+  field-sizing: content;
+  padding: 0;
+  min-height: 1.7em;
+  resize: none;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+}
+.nt .nt-transcript .nt-segment textarea:focus {
+  outline: 1px solid #666;
+  outline-offset: 3px;
+}
+.nt .nt-transcript .nt-segment .nt-icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.nt .nt-transcript .nt-segment .nt-stamp {
+  color: #e6e6e6;
+  font:
+    11px/1.5 Consolas,
+    monospace;
+  border: 1px solid #424242;
+}
+.nt .nt-speech-spinner {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+}
+.nt .nt-transcript small[role="alert"] {
+  display: block;
+  margin: 0 0 10px;
+  color: #ebbe86;
+}
+
+.nt .nt-transcript .nt-segment button.nt-passage {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: pointer;
+}
+.nt .nt-transcript .nt-segment .nt-stamp { cursor: pointer; caret-color: transparent; }

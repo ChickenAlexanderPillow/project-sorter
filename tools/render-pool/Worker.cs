@@ -210,16 +210,17 @@ sealed partial class Worker
             return true;
         }
         var modeNow = queue.Modes.GetValueOrDefault(profile.WorkerId);
-        if (active == null && (modeNow.Paused || modeNow.Draining || hardware.Current.Adobe != "idle"))
+        if (active == null && (modeNow.Paused || modeNow.Draining))
         {
             scan?.Stop.Cancel();
             probing?.Child.Dispose();
             probing = null;
             return true;
         }
+        // Stable exports can enter the shared queue even when only a peer can render.
         DiscoverApprovals();
         if (active is not null) Advance(active);
-        else Pick();
+        else if (hardware.Current.Adobe == "idle") Pick();
         return true;
     }
 

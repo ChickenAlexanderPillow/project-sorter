@@ -16,3 +16,16 @@ export function approvalCopyProgress(
   if (!job || !Number.isFinite(job.progress) || job.progress <= 0) return null;
   return Math.min(99, Math.floor(job.progress));
 }
+
+export function approvalWaitReason(
+  root: string, clientPath: string,
+  pool?: { mode: string | null; ready: boolean; jobs: ApprovalJob[]; workers: { availability: string }[] },
+): string | null {
+  if (!pool?.mode) return "Pool unavailable";
+  const jobs = pool.jobs.filter(j => j.client && pathKey(root + "/" + j.client) === pathKey(clientPath));
+  if (jobs.some(j => j.state === "claimed")) return null;
+  if (jobs.some(j => ["failed", "needs-review"].includes(j.state))) return "Needs attention";
+  if (pool.mode !== "active" || !pool.ready) return "Pool inactive";
+  if (!pool.workers.some(w => w.availability === "ready")) return "No worker available";
+  return null;
+}

@@ -53,7 +53,7 @@ sealed class Hardware
             cpu = Smooth(cpu, cpuSample);
             var (gpu, encoderSample) = await QueryGpu(cancellation);
             encoder = Smooth(encoder, encoderSample);
-            var adobe = await QueryAdobe(cancellation);
+            var adobe = await QueryAdobe(encoderSample, cancellation);
             var reason = cpu is null || encoder is null || free is null ? "metrics-unavailable" : null;
             Volatile.Write(ref current, new(new(cpu, encoder, free, "observed", reason), adobe, Environment.TickCount64, gpu));
             await Task.Delay(2000, cancellation);
@@ -85,17 +85,76 @@ sealed class Hardware
         return (Peak(0), Peak(1));
     }
 
-    static async Task<string> QueryAdobe(CancellationToken cancellation)
+    [StructLayout(LayoutKind.Sequential)]
+    struct IoCounters
+    {
+        public ulong Reads, Writes, Other, ReadBytes, WriteBytes, OtherBytes;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetProcessIoCounters(Microsoft.Win32.SafeHandles.SafeProcessHandle handle, out IoCounters counters);
+
+    internal readonly record struct AdobeSample(string Processes, long CpuMs, ulong Written, long At);
+    internal sealed class AdobeActivity
+    {
+        AdobeSample? previous;
+        long quietMs;
+
+        public string Observe(AdobeSample? sample, double? encoder)
+        {
+            var prior = previous;
+            previous = sample;
+            // Encoder utilisation alone misses software exports. Require consecutive
+            // quiet intervals for the same processes, including their start times.
+            if (encoder == 0 && sample is { } now && prior is { } last &&
+                now.Processes == last.Processes && now.At - last.At is > 0 and < 10000 &&
+                now.CpuMs >= last.CpuMs && now.Written >= last.Written)
+            {
+                var elapsed = now.At - last.At;
+                // Less than a quarter of one core and roughly 64 KiB/s of writes.
+                if (4 * (now.CpuMs - last.CpuMs) < elapsed && now.Written - last.Written < (ulong)elapsed * 65)
+                {
+                    quietMs += elapsed;
+                    return quietMs >= 10000 ? "idle" : "unknown";
+                }
+            }
+            quietMs = 0;
+            return sample is { Processes: "" } ? "idle" : "unknown";
+        }
+    }
+
+    readonly AdobeActivity activity = new();
+    async Task<string> QueryAdobe(double? encoder, CancellationToken cancellation)
     {
         var pids = new List<int>();
-        foreach (var name in new[] { "Adobe Premiere Pro", "Adobe Media Encoder" })
+        var identities = new List<string>();
+        long cpu = 0;
+        ulong written = 0;
+        try
         {
-            foreach (var process in Process.GetProcessesByName(name))
+            foreach (var name in new[] { "Adobe Premiere Pro", "Adobe Media Encoder" })
             {
-                using (process) pids.Add(process.Id);
+                var processes = Process.GetProcessesByName(name);
+                try
+                {
+                    foreach (var process in processes)
+                    {
+                        if (!GetProcessIoCounters(process.SafeHandle, out var io)) return activity.Observe(null, encoder);
+                        identities.Add($"{process.Id}:{process.StartTime.Ticks}");
+                        pids.Add(process.Id);
+                        cpu += (long)process.TotalProcessorTime.TotalMilliseconds;
+                        written += io.WriteBytes;
+                    }
+                }
+                finally { foreach (var process in processes) process.Dispose(); }
             }
         }
-        if (pids.Count == 0) return "idle";
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return activity.Observe(null, encoder);
+        }
+        var state = activity.Observe(new(string.Join(',', identities.Order()), cpu, written, Environment.TickCount64), encoder);
+        if (pids.Count == 0 || encoder == 0) return state;
 
         // A positive encoder sample for a known Adobe PID is evidence. Zero or
         // missing samples cannot rule out software encoding or a missed burst.

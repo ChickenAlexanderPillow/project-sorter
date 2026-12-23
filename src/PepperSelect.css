@@ -35,7 +35,7 @@
     margin-block:4px;
     padding:4px;
     border:1px solid #484848;
-    border-radius:7px;
+    border-radius:var(--pepper-radius-control);
     background:#242424;
     color:#ddd;
     box-shadow:0 8px 24px #0007, 0 2px 5px #0004;
@@ -50,7 +50,7 @@
     gap:8px;
     min-height:29px;
     padding:6px 9px;
-    border-radius:4px;
+    border-radius:var(--pepper-radius-control);
     font-family:inherit;
     font-size:12px;
     font-weight:400;

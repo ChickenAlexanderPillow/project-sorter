@@ -73,7 +73,8 @@ sealed class ApprovalFiles(Store store, Profile profile)
     {
         try
         {
-            using var input = new FileStream(Resolve(relative), FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var input = new FileStream(Resolve(relative), FileMode.Open, FileAccess.Read, FileShare.Read,
+                Video.Contains(Path.GetExtension(relative)) ? 1024 * 1024 : 4096, FileOptions.SequentialScan);
             return Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
         }
         catch (FileNotFoundException) { return null; }
@@ -118,7 +119,7 @@ sealed class ApprovalFiles(Store store, Profile profile)
     {
         var stem = Regex.Escape(Path.GetFileNameWithoutExtension(alias));
         return Files(alias[..alias.LastIndexOf('/')]).Any(name =>
-            Regex.IsMatch(name, "^" + stem + @"\.\d+\.\d+\.m4v$", RegexOptions.IgnoreCase));
+            Regex.IsMatch(name, "^" + stem + @"(?:\.\d+\.\d+\.m4v|\.mp4\._\d+_?)$", RegexOptions.IgnoreCase));
     }
 
     static string Evidence(FileInfo file) => $"{file.CreationTimeUtc.Ticks}-{file.LastWriteTimeUtc.Ticks}-{file.Length}";
@@ -166,14 +167,15 @@ sealed class ApprovalFiles(Store store, Profile profile)
         {
             if (!IsAlias(alias) || Intermediate(alias) || probeAfter.GetValueOrDefault(alias) > Environment.TickCount64) continue;
             var file = new FileInfo(Resolve(alias));
-            if (!file.Exists || file.Length == 0 || refresh is null && file.CreationTimeUtc < Cutoff ||
-                (DateTime.UtcNow - file.LastWriteTimeUtc).TotalSeconds < (profile.StabilityMs >= 20000 ? 15 : 0)) continue;
+            if (!file.Exists || file.Length == 0 || refresh is null && file.CreationTimeUtc < Cutoff) continue;
             var stamp = Evidence(file);
             seen.Add(alias);
             var observation = observations.GetValueOrDefault(alias);
             if (observation.Stamp != stamp) observation = (stamp, Environment.TickCount64, 0);
             observations[alias] = (stamp, observation.Since, observation.Polls + 1);
-            if (observation.Polls < 2 || Environment.TickCount64 - observation.Since < profile.StabilityMs) continue;
+            // Count stable observations from first sight, including the minimum file age.
+            if (observation.Polls < 2 || Environment.TickCount64 - observation.Since < profile.StabilityMs ||
+                (profile.StabilityMs >= 20000 && (DateTime.UtcNow - file.LastWriteTimeUtc).TotalSeconds < 15)) continue;
             var digest = Hash(alias);
             if (digest is null || Evidence(new FileInfo(file.FullName)) != stamp) continue;
             var candidate = new Candidate(Contract.Schema, profile.Workspace, Contract.Hash(alias.ToUpperInvariant())[..32],

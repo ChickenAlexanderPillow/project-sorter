@@ -1,0 +1,167 @@
+use super::*;
+use std::process::{Command, Stdio};
+
+pub(super) fn enabled(client: &Path) -> bool {
+    let name = client
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_uppercase();
+    ["_HUDDLE", "_EXHIBITOR", "_PRODUCT"]
+        .iter()
+        .any(|s| name.ends_with(s))
+        && client
+            .ancestors()
+            .nth(2)
+            .is_some_and(|root| root.join(".pepper/native-thumbnail.json").is_file())
+}
+
+pub(super) fn call(
+    app: &tauri::AppHandle,
+    client: &Path,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if !enabled(client) {
+        return Err("Native thumbnails are disabled".into());
+    }
+    run_tool(app, client, request, "thumbnail.mjs")
+}
+
+fn run_tool(
+    app: &tauri::AppHandle,
+    client: &Path,
+    request: serde_json::Value,
+    tool: &str,
+) -> Result<serde_json::Value, String> {
+    #[cfg(not(debug_assertions))]
+    let root = app.path().resource_dir().map_err(|e| e.to_string())?;
+    #[cfg(debug_assertions)]
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let script = root.join("resources/media-tools").join(tool);
+    let runtime = script.parent().unwrap().join("../approvals/node.exe");
+    let mut cmd = if runtime.is_file() {
+        Command::new(runtime)
+    } else if cfg!(debug_assertions) {
+        Command::new("node")
+    } else {
+        return Err("The packaged thumbnail runtime is missing".into());
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    if tool == "editorial.mjs" {
+        cmd.arg("--use-system-ca");
+        #[cfg(debug_assertions)]
+        cmd.env("PEPPER_COPY_ENV", root.join("../.env.thumbnail-copy.local"));
+        #[cfg(not(debug_assertions))]
+        cmd.env_remove("PEPPER_COPY_ENV");
+        cmd.env(
+            "PEPPER_TRANSCRIPT_CACHE",
+            app.path()
+                .app_cache_dir()
+                .map_err(|e| e.to_string())?
+                .join("thumbnail-transcripts"),
+        );
+    }
+    let mut child = cmd
+        .arg(script)
+        .arg(client)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    serde_json::to_writer(child.stdin.take().unwrap(), &request).map_err(|e| e.to_string())?;
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())
+}
+
+fn editorial(
+    app: &tauri::AppHandle,
+    client: &Path,
+    mut q: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let shared = enabled(client);
+    if !shared && !cfg!(debug_assertions) {
+        return Err("Thumbnail drafts are disabled here.".into());
+    }
+    let mode = q["mode"].as_str().ok_or("Missing thumbnail type")?;
+    if !matches!(mode, "HUDDLE" | "EXHIBITOR" | "PRODUCT") {
+        return Err("Unsupported thumbnail type".into());
+    }
+    if q["action"] == "transcribe" {
+        // Resolve the selected export again here. Never accept an upload path from the WebView.
+        let file = if shared {
+            let opened = call(
+                app,
+                client,
+                serde_json::json!({"action":"open","session":q["session"],"advanced":q["advanced"]}),
+            )?;
+            if opened["mine"] != true
+                || opened["d"]["id"] != q["id"]
+                || opened["d"]["rev"] != q["rev"]
+            {
+                return Err("The draft changed. Reopen it before transcribing.".into());
+            }
+            PathBuf::from(opened["file"].as_str().ok_or("Missing clean export")?)
+        } else {
+            let exports = client.join("03_EXPORTS");
+            let latest = scan_video_versions(&exports)?
+                .into_iter()
+                .max_by_key(|v| v.version)
+                .ok_or("No clean export available")?;
+            let pending = exports.join("APPROVAL/PENDING");
+            let path = exports.join(&latest.relative_path);
+            if path.parent() != Some(pending.as_path())
+                || q["clean"]["filename"] != latest.filename
+                || q["clean"]["added_at"] != latest.added_at
+                || q["clean"]["version"] != latest.version
+                || q["clean"]["size"].as_u64() != latest.size
+            {
+                return Err("Clean export changed. Refresh the client before transcribing.".into());
+            }
+            path
+        };
+        if !is_video_file(&file) || !file.is_file() {
+            return Err("Clean export unavailable.".into());
+        }
+        q["media"] = serde_json::json!(file);
+    }
+    run_tool(app, client, q, "editorial.mjs")
+}
+#[tauri::command]
+pub async fn thumbnail_editor(
+    app: tauri::AppHandle,
+    client_path: String,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = Path::new(&client_path);
+        if request["action"] == "enabled" {
+            return Ok(serde_json::json!(enabled(client)));
+        }
+        if request["action"] == "unpublish" {
+            return Err("Use Advanced unpublish".into());
+        }
+        if matches!(request["action"].as_str(), Some("headlines" | "transcribe")) {
+            return editorial(&app, client, request);
+        }
+        let result = call(&app, client, request)?;
+        for file in ["file", "before"]
+            .iter()
+            .filter_map(|key| result[*key].as_str())
+        {
+            app.asset_protocol_scope()
+                .allow_file(file)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

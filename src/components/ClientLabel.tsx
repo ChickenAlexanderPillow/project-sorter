@@ -29,7 +29,13 @@ export function videoLabel(identity?: ClientIdentity | null, number?: number) {
   return guestNames(identity) || `#${String(number).padStart(2, "0")}`;
 }
 
-export function ClientLabel({stacked=false,videoNumber,identity,name,season,type,typeNames,sponsored}:{stacked?:boolean;videoNumber?:number;identity?:ClientIdentity|null;sponsored?:boolean;name:string;season?:string|null;type?:string|null;typeNames?:Record<string,string>}) {
+export type Booking = "Paid" | "Sponsored";
+export function bookingLabel(type?: string | null, sponsored?: boolean): Booking | null {
+  if (!isHuddleClientType(type) || typeof sponsored !== "boolean") return null;
+  return sponsored ? "Sponsored" : "Paid";
+}
+
+export function ClientLabel({stacked=false,onFilterType,onFilterBooking,videoNumber,identity,name,season,type,typeNames,sponsored}:{stacked?:boolean;onFilterType?:(type:string)=>void;onFilterBooking?:(booking:Booking)=>void;videoNumber?:number;identity?:ClientIdentity|null;sponsored?:boolean;name:string;season?:string|null;type?:string|null;typeNames?:Record<string,string>}) {
   const parsed = parseClientLabel(name);
   const label = {...parsed, type: type?.trim() || parsed.type};
   const seasonNumber = season?.match(/^SEASON\s+(\d+)$/i)?.[1];
@@ -40,10 +46,9 @@ export function ClientLabel({stacked=false,videoNumber,identity,name,season,type
     ? normalized.slice(0, -suffix.length).replace(/_/g, " ") : label.name;
   const company = companyLabel(identity) || visibleName;
   const guests = stacked || videoNumber ? guestNames(identity) : "";
-  const booking = isHuddleClientType(label.type) && typeof sponsored === "boolean"
-    ? sponsored ? "Sponsored" : "Paid" : null;
+  const booking = bookingLabel(label.type, sponsored);
   if (stacked) {
-    const detail = guests || (videoNumber ? `Video ${videoLabel(null, videoNumber)}` : "");
+    const detail = guests || (videoNumber ? `${onFilterType ? "" : "Video "}${videoLabel(null, videoNumber)}` : "");
     const typeText = productionTypeNames[displayName] ?? displayName;
     return <span className="pepper-client-label client-stacked">
       <span className="client-identity">
@@ -51,9 +56,19 @@ export function ClientLabel({stacked=false,videoNumber,identity,name,season,type
         {detail && <span className="client-detail" title={detail}>{detail}</span>}
       </span>
       <span className="client-metadata">
-        {typeText && <span className="client-type-name" title={typeText}>{typeText}</span>}
+        {onFilterType && label.type ? (
+          <button className="compact-type" type="button" title={`Filter by ${typeText}`}
+            onClick={event => { event.stopPropagation(); onFilterType(label.type!); }}>
+            <span className="client-type-name">{typeText}</span>
+          </button>
+        ) : typeText && <span className="client-type-name" title={typeText}>{typeText}</span>}
         {seasonNumber && <span className="client-season" title={`Season ${seasonNumber}`} aria-label={`Season ${seasonNumber}`}>S{seasonNumber}</span>}
-        {booking && <span className="client-booking">{booking}</span>}
+        {booking && (onFilterBooking ? (
+          <button type="button" className="compact-type compact-booking" title={`Filter by ${booking}`}
+            onClick={event => { event.stopPropagation(); onFilterBooking(booking); }}>
+            {booking}
+          </button>
+        ) : <span className="client-booking">{booking}</span>)}
       </span>
     </span>;
   }

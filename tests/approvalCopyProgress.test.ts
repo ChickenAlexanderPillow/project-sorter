@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approvalCopyProgress } from "../src/components/approvalCopyProgress.ts";
+import { approvalCopyProgress, approvalWaitReason } from "../src/components/approvalCopyProgress.ts";
 
 const root = "Z:\\The Huddle\\Production\\";
 const path = root + "Remote\\Group\\Sample";
@@ -26,4 +26,13 @@ test("show only live measurements and never suggest an unfinished copy is comple
   assert.equal(approvalCopyProgress(root, path, {mode: "disabled", jobs: [job]}), null);
   assert.equal(approvalCopyProgress(root, path, {mode: "active", jobs: []}), null);
   assert.equal(approvalCopyProgress(root, path), null);
+});
+
+test("waiting status distinguishes worker availability from active jobs", () => {
+  const pool = { mode: "active", ready: true, jobs: [], workers: [{availability: "offline"}] };
+  assert.equal(approvalWaitReason(root, path), "Pool unavailable");
+  assert.equal(approvalWaitReason(root, path, pool), "No worker available");
+  assert.equal(approvalWaitReason(root, path, {...pool, jobs: [job]}), null);
+  assert.equal(approvalWaitReason(root, path, {...pool, jobs: [{...job, state: "failed"}]}), "Needs attention");
+  assert.equal(approvalWaitReason(root, path, {...pool, workers: [{availability: "ready"}]}), null);
 });

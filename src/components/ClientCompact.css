@@ -1,0 +1,54 @@
+/* One set of tracks aligns the header and client content inside the existing status grid. */
+.app .client-list.client-compact {
+  --client-status-width: clamp(195px, 25vw, 340px);
+  --compact-columns: minmax(0, 1fr) minmax(0, 26%) clamp(166px, 15.5vw, 218px);
+}
+.app.sort-mode .client-compact .table-row.client-row {
+  height: 55px;
+  min-height: 55px;
+  max-height: 55px;
+  padding-block: 4px;
+}
+.app.sort-mode .client-compact .table-head { min-height: 36px; }
+.client-compact .table-head .client-column-heading,
+.client-compact .client-title .client-stacked {
+  display: grid;
+  grid-template-columns: var(--compact-columns);
+  align-items: center;
+  gap: 12px;
+}
+.client-compact .client-column-heading .client-type-heading { margin-left: 0; }
+.client-compact .client-stacked .client-identity { display: contents; }
+.client-compact .client-stacked .pepper-client-label-name { font-size: 12.5px; }
+.client-compact .client-stacked .client-metadata {
+  grid-column: 3;
+  margin-left: 0;
+  gap: 6px;
+}
+.client-compact .client-detail { position: relative; min-width: 0; }
+.client-compact .compact-booking { flex: none; }
+.client-compact .client-row .compact-type, .app .compact-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 21px;
+  padding: 2px 6px;
+  background: #292929;
+  border: 1px solid #404040;
+  border-radius: var(--pepper-radius-control);
+  box-shadow: none;
+  color: #ccc;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 15px;
+}
+.client-compact .client-row .compact-type:hover, .app .compact-filter:hover {
+  background: #383838;
+  color: #eee;
+}
+@media (max-width: 720px) {
+  .app .client-list.client-compact { --compact-columns: minmax(0, 1fr) minmax(0, .85fr) 143px; }
+  .client-compact .client-metadata .client-season { display: none; }
+}

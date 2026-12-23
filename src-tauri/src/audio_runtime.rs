@@ -34,6 +34,9 @@ fn install_source() -> Result<PathBuf> {
     if local.join("runtime.json").is_file() {
         return Ok(local);
     }
+    if Path::new(PACKAGE_SHARE).is_dir() {
+        return Err(format!("Audio package {VERSION} is missing from the NAS. Retry after it has been published."));
+    }
     Err("Audio package unavailable. Connect to NASPLUS\\Vault and try again.".into())
 }
 
@@ -102,8 +105,22 @@ fn verify_files(root: &Path, install: bool, mut report: impl FnMut(usize)) -> Re
     }
     Ok(weights)
 }
+// Tauri dev uses the installed app's identifier. Read the installed settings
+// until the first dev change, but never switch the release's active worker.
+const COMPONENT: &str = if cfg!(debug_assertions) {
+    "component.dev.json"
+} else {
+    "component.json"
+};
 fn config(dir: &Path) -> Result<Value> {
-    match fs::read(dir.join("component.json")) {
+    let selection = fs::read(dir.join(COMPONENT)).or_else(|e| {
+        if cfg!(debug_assertions) && e.kind() == std::io::ErrorKind::NotFound {
+            fs::read(dir.join("component.json"))
+        } else {
+            Err(e)
+        }
+    });
+    match selection {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(err),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
         Err(e) => Err(err(e)),
@@ -197,7 +214,7 @@ fn save(dir: &Path, cfg: &Value) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(err)?;
     tmp.write_all(cfg.to_string().as_bytes()).map_err(err)?;
     tmp.as_file().sync_all().map_err(err)?;
-    tmp.persist(dir.join("component.json")).map_err(err)?;
+    tmp.persist(dir.join(COMPONENT)).map_err(err)?;
     Ok(())
 }
 

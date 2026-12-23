@@ -11,6 +11,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
+mod thumbnail;
 use walkdir::WalkDir;
 
 mod audio_preview;
@@ -24,6 +25,7 @@ mod studio_mail;
 mod ingest;
 mod media_browser;
 mod client_files;
+mod edit_project;
 mod media_drop;
 mod sort_transfer;
 mod premiere_health;
@@ -290,16 +292,29 @@ fn has_adobe_export_intermediate(exports_dir: &Path) -> bool {
     })
 }
 
-fn next_approval_version(status: &ExportStatus, pending_filename: Option<&str>) -> u32 {
-    status.approval_versions.iter()
-        .chain(status.versions.iter().filter(|export| {
-            Some(export.filename.as_str()) != pending_filename
-        }))
-        .map(|export| export.version)
-        .chain(status.final_version)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1)
+// Match the Render Pool's MP4 intake and creation cutoff. Only live render
+// markers expire. A finished source can wait indefinitely for a worker.
+fn waiting_source(exports: &Path) -> Option<String> {
+    let cutoff = std::time::UNIX_EPOCH + Duration::from_secs(1_792_080_203);
+    fs::read_dir(exports).ok()?.flatten().filter_map(|entry| {
+        let path = entry.path();
+        if !path.extension()?.eq_ignore_ascii_case("mp4") || !entry.file_type().ok()?.is_file() {
+            return None;
+        }
+        let stem = path.file_stem()?.to_str()?;
+        let upper = stem.to_ascii_uppercase();
+        if upper.contains(".PART-") || upper.contains("_APPROVAL_") || upper.ends_with("_APPROVAL")
+            || upper.contains("_APPROVAL.") || exports.join("APPROVAL")
+                .join(format!("{stem}_APPROVAL_1080p_WM_TC.mp4")).is_file() {
+            return None;
+        }
+        let metadata = entry.metadata().ok()?;
+        let modified = metadata.modified().ok()?;
+        if metadata.len() == 0 || metadata.created().unwrap_or(modified) < cutoff {
+            return None;
+        }
+        Some((modified, stem.to_owned()))
+    }).max().map(|(_, stem)| stem)
 }
 
 fn approval_progress_for_client(client_name: &str, client_path: &Path) -> Option<ApprovalProgressStatus> {
@@ -361,61 +376,15 @@ fn approval_progress_for_client(client_name: &str, client_path: &Path) -> Option
         });
     }
 
-    // Show the pending version while an unnumbered source waits for the
-    // watcher's stability check, before it creates its approval marker.
-    let exports_dir = client_path.join("03_EXPORTS");
-    // Adobe keeps its numbered elementary stream until muxing finishes, even
-    // when rendering is paused. Its presence is stronger evidence than age.
-    if has_adobe_export_intermediate(&exports_dir) {
-        let status = scan_export_status(client_path);
-        return Some(ApprovalProgressStatus {
-            client_name: client_name.to_string(),
-            phase: Some("Waiting for export to stabilize".to_string()),
-            pending_version: status.approval_progress_version,
-        });
+    let exports = client_path.join("03_EXPORTS");
+    if !has_adobe_export_intermediate(&exports) && waiting_source(&exports).is_none() {
+        return None;
     }
-    let mut candidates: Vec<(std::time::SystemTime, String)> = fs::read_dir(&exports_dir)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            if !entry.file_type().ok()?.is_file() {
-                return None;
-            }
-            let path = entry.path();
-            if !is_video_file(&path) || path.file_name()?.to_string_lossy().contains(".part-") {
-                return None;
-            }
-            let filename = path.file_name()?.to_string_lossy().to_string();
-            let stem = path.file_stem()?.to_str()?;
-            let expected_approval = format!("{stem}_APPROVAL_1080p_WM_TC.mp4");
-            if exports_dir.join("APPROVAL").join(expected_approval).is_file() {
-                return None;
-            }
-            let metadata = entry.metadata().ok()?;
-            let modified = metadata.modified().ok()?;
-            if std::time::SystemTime::now()
-                .duration_since(modified)
-                .unwrap_or_default()
-                > APPROVAL_PROGRESS_STALE_AFTER
-            {
-                return None;
-            }
-            Some((modified, filename))
-        })
-        .collect();
-    candidates.sort_by(|left, right| right.0.cmp(&left.0));
-    let (_, filename) = candidates.into_iter().next()?;
     let status = scan_export_status(client_path);
-    let pending_version = Path::new(&filename)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .and_then(|stem| versioned_stem(stem).ok())
-        .and_then(|(_, version)| version)
-        .or_else(|| Some(next_approval_version(&status, Some(&filename))));
-    Some(ApprovalProgressStatus {
-        client_name: client_name.to_string(),
-        phase: Some("Waiting for export to stabilize".to_string()),
-        pending_version,
+    status.approval_in_progress.then(|| ApprovalProgressStatus {
+        client_name: client_name.to_owned(),
+        phase: status.approval_progress_phase,
+        pending_version: status.approval_progress_version,
     })
 }
 
@@ -992,6 +961,7 @@ fn scan_export_status(client_path: &Path) -> ExportStatus {
     let latest = exports.last();
     let mut final_files: Vec<(String, std::time::SystemTime)> = fs::read_dir(&final_dir)
         .ok()
+        .filter(|_| !client_path.join(".pepper-thumbnail-attempt.json").exists())
         .into_iter()
         .flatten()
         .flatten()
@@ -1029,7 +999,10 @@ fn scan_export_status(client_path: &Path) -> ExportStatus {
         exports_dir.join("APPROVAL").join(expected).is_file()
     });
     let clean_export_in_progress = has_adobe_export_intermediate(&exports_dir);
-    let approval_in_progress = clean_export_in_progress || latest.is_some_and(|export| {
+    let waiting = if !clean_export_in_progress && final_files.is_empty() {
+        waiting_source(&exports_dir)
+    } else { None };
+    let approval_in_progress = clean_export_in_progress || waiting.is_some() || latest.is_some_and(|export| {
         let source_stem = Path::new(&export.filename)
             .file_stem()
             .and_then(|value| value.to_str())
@@ -1039,7 +1012,9 @@ fn scan_export_status(client_path: &Path) -> ExportStatus {
         approval_progress_marker_is_active(&marker)
     });
     let approval_progress_phase = if clean_export_in_progress {
-        Some("Waiting for export to stabilize".to_string())
+        Some("Clean export in progress".to_string())
+    } else if waiting.is_some() {
+        Some("Waiting for approval".to_string())
     } else {
         latest.and_then(|export| {
             let source_stem = Path::new(&export.filename).file_stem()?.to_str()?;
@@ -1048,7 +1023,10 @@ fn scan_export_status(client_path: &Path) -> ExportStatus {
             approval_progress_phase(&marker)
         })
     };
-    let approval_progress_version = if clean_export_in_progress {
+    let approval_progress_version = if let Some(version) = waiting.as_deref()
+        .and_then(|stem| versioned_stem(stem).ok()?.1) {
+        Some(version)
+    } else if clean_export_in_progress || waiting.is_some() {
         Some(display_versions.iter().chain(&approval_versions)
             .map(|export| export.version)
             .chain(promotion_record.as_ref().map(|record| record.version))
@@ -1301,6 +1279,7 @@ fn promote_latest_export_for_client_with_progress(
     expected_filename: Option<&str>,
     mut on_progress: impl FnMut(u64, u64),
 ) -> Result<String, String> {
+    if thumbnail::enabled(client_path) { return Err("Open Delivery to preview and publish the complete package.".into()); }
     let exports_dir = client_path.join("03_EXPORTS");
     let final_dir = client_path.join("04_FINAL");
     let versions = scan_video_versions(&exports_dir)?;
@@ -1505,6 +1484,7 @@ fn promote_latest_export_for_client_with_progress(
 }
 
 fn signal_thumbnail(client: &Path) -> std::io::Result<()> {
+    if thumbnail::enabled(client) { return Ok(()); }
     let name = client.file_name().unwrap_or_default().to_string_lossy().to_ascii_uppercase();
     if !["_EXHIBITOR", "_HUDDLE", "_PRODUCT"].iter().any(|suffix| name.ends_with(suffix)) {
         return Ok(());
@@ -2759,8 +2739,12 @@ fn validate_clip_selections(client: &Path, selections: &[ClipSelection]) -> Resu
 }
 
 #[tauri::command]
-async fn unpublish_final(client_path: String) -> Result<String, String> {
+async fn unpublish_final(app: tauri::AppHandle, client_path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if thumbnail::enabled(Path::new(&client_path)) {
+            thumbnail::call(&app, Path::new(&client_path), serde_json::json!({"action":"unpublish"}))?;
+            return Ok("Archived FINAL package".into());
+        }
         unpublish_final_for_client(Path::new(&client_path))
     })
     .await
@@ -3197,32 +3181,12 @@ fn create_client_with_identity(
     if client_name.eq_ignore_ascii_case(".pepper") || client_name.starts_with(".pepper-client-setup-") {
         return Err("Choose a client name that does not use a Pepper metadata name".into());
     }
-    let selected_feature = selected_type.filter(|item| item.features.iter().any(|feature| feature == "premiere_project"));
-    let allowed_premiere = selected_feature.and_then(|item| item.feature_options.get("premiere_project"));
-    let selected_premiere = if allowed_premiere.is_some_and(|options| !options.is_empty()) {
-        let requested = if huddle_template.as_deref() == Some("VIDEO_CALL") { "video_call" } else { "standard" };
-        if !allowed_premiere.is_some_and(|options| options.iter().any(|option| option == requested)) {
-            return Err("This client type does not support the selected Premiere template".into());
-        }
-        Some(requested)
-    } else if selected_feature.is_some() { Some("standard") } else { None };
-    let template_source = if let Some(option) = selected_premiere {
-        if let Some(config) = &config {
-            let resource_id = if option == "video_call" { "premiere_video_call" } else { "premiere_standard" };
-            let resource = config.resources.iter().find(|resource| resource.id == resource_id);
-            let shared_path = resource.and_then(|resource| resource.relative_path.as_ref()).and_then(|relative| workspace_root.as_ref().map(|root| root.join(relative)));
-            let local_path = resource_mappings.get(resource_id).map(PathBuf::from);
-            let bundled_default = if option == "video_call" { PathBuf::from(CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE) } else { PathBuf::from(CLIENT_TEMPLATE_PROJECT_SOURCE) };
-            let path = shared_path.filter(|path| path.is_file())
-                .or_else(|| local_path.filter(|path| path.is_file()))
-                .or_else(|| bundled_default.is_file().then_some(bundled_default))
-                .ok_or_else(|| format!("The local Premiere template for '{}' is unresolved. Map it in Workspace settings on this computer.", if option == "video_call" { "Video call" } else { "Standard" }))?;
-            Some(path)
-        } else {
-            Some(if option == "video_call" { PathBuf::from(CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE) } else { PathBuf::from(CLIENT_TEMPLATE_PROJECT_SOURCE) })
-        }
-    } else { None };
-    if let Some(path) = &template_source { if !path.is_file() { return Err(format!("Premiere template not found: {}", path.display())); } }
+    let template_source = match (&config, selected_type) {
+        (Some(config), Some(kind)) => edit_project::template_source(
+            &project_root, config, kind, huddle_template.as_deref(), &resource_mappings,
+        )?,
+        _ => None,
+    };
 
     let suffix = format!("_{}",client_type.to_uppercase());
     let base = client_name.strip_suffix(&suffix).filter(|s| !s.is_empty()).ok_or("Invalid client type suffix")?;
@@ -3870,6 +3834,7 @@ pub fn run() {
             list_mariya_meets_seasons,
             scan_project_root,
             scan_approval_progress,
+            thumbnail::thumbnail_editor,
             promote_latest_export,
             list_client_clips,
             publish_client_clips,
@@ -3877,6 +3842,7 @@ pub fn run() {
             migrate_project_finals,
             set_watch_root,
             create_client,
+            edit_project::create_client_edit_project,
             set_client_identity,
             override_company_name,
             add_client_person,
@@ -4271,7 +4237,7 @@ mod tests {
         assert_eq!(status.approval_progress_version, Some(5));
         let progress = approval_progress_for_client("LT_GAME_PRODUCT", &client).unwrap();
         assert_eq!(progress.pending_version, Some(5));
-        assert_eq!(progress.phase.as_deref(), Some("Waiting for export to stabilize"));
+        assert_eq!(progress.phase.as_deref(), Some("Clean export in progress"));
 
         // The approval history remains authoritative if the clean source has
         // moved away, or its scan fails during the export handoff.
@@ -4287,7 +4253,15 @@ mod tests {
         let raw_export = exports.join("Product Spotlight.mp4");
         fs::write(&raw_export, b"new export").unwrap();
         assert_eq!(approval_progress_for_client("LT_GAME_PRODUCT", &client).unwrap().pending_version, Some(5));
+        fs::File::options().write(true).open(&raw_export).unwrap().set_modified(
+            std::time::SystemTime::now() - Duration::from_secs(1800)
+        ).unwrap();
+        let waiting = approval_progress_for_client("LT_GAME_PRODUCT", &client).unwrap();
+        assert_eq!(waiting.phase.as_deref(), Some("Waiting for approval"));
+        assert_eq!(waiting.pending_version, Some(5));
+        assert!(scan_export_status(&client).approval_in_progress);
         fs::remove_file(raw_export).unwrap();
+        assert!(approval_progress_for_client("LT_GAME_PRODUCT", &client).is_none());
         // Genuine standalone M4V deliverables must still be accepted.
         fs::write(exports.join("Product Spotlight.m4v"), b"standalone").unwrap();
         assert_eq!(scan_video_versions_in(&exports, &exports).unwrap().len(), 1);

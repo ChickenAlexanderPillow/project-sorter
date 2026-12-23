@@ -21,8 +21,9 @@ export function useClientClips(clientPath: string, enabled: boolean) {
       try {
         const clips = await invoke<ClientClip[]>('list_client_clips', {clientPath});
         if (active) update(clips);
-      } catch {
-        if (active) update([]);
+      } catch (error) {
+        // A failed scan cannot establish that previously listed clips are gone.
+        if (active && String(error).startsWith('Clips folder unavailable:')) update([]);
       } finally {
         if (active) timer = window.setTimeout(() => void scan(), 2500);
       }

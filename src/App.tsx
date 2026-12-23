@@ -9,7 +9,8 @@ import { NotificationActivities } from "./components/NotificationActivities";
 import { activityPercent, type NotificationActivity } from "./components/notificationActivity";
 import { useBackgroundActivities } from "./components/useBackgroundActivities";
 import { usePreventSpaceScroll } from "./components/usePreventSpaceScroll";
-import { AudioQueue, AudioSetup } from "./components/AudioTools";
+import { Jobs } from "./components/Jobs";
+import { AudioSetup } from "./components/AudioTools";
 import { audioBusy } from "./components/audioQueue";
 import { createCloseRequestHandler } from "./components/closeRequest";
 import { ClientDropConfirm, type DropPreview, type DropChoices } from "./components/ClientDropConfirm";
@@ -21,7 +22,7 @@ import { clientTypeLabel, isHuddleClientType } from "./components/clientTypes";
 import { SponsoredOption } from "./components/SponsoredOption";
 import { InterviewTypeSelect, type HuddleTemplate } from "./components/InterviewTypeSelect";
 import { memo, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { DragEvent, MouseEvent, ReactNode, RefObject, Dispatch, SetStateAction } from "react";
+import type { DragEvent, MouseEvent, RefObject, Dispatch, SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -37,10 +38,12 @@ import type { PepperUpdate } from "./components/updateProgress";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { InlineVideoPlayer } from "./components/InlineVideoPlayer";
 import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
-import { ArrowUpDown, ArrowUpRight, Bell, Check, ChevronDown, ChevronRight, ChevronsUpDown, CirclePlay, Clapperboard, CloudUpload, Copy, FileCheck2, FolderInput, FolderKanban, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Settings2, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, ArrowUpRight, Bell, Columns3, List, Clapperboard, CloudUpload, Copy, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Settings2, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { ProjectSeasonSelect, useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
 import { isNativeFileDragActive } from "./components/nativeFileDrag";
+import { approvalCandidate } from "./components/approvalCandidate";
+import { usePublishApproval } from "./components/usePublishApproval";
 import { ClientWorkspace } from "./components/ClientWorkspace";
 import { createStudioSession, type StudioSession } from "./components/studioSessions";
 import { ClientScrollArea } from "./components/ClientScrollArea";
@@ -50,13 +53,19 @@ import { CopyReviewLinkButton } from "./components/CopyReviewLinkButton";
 import type { ClientClip } from "./components/useClientClips";
 import { ClipReviewList } from "./components/ClipReviewList";
 import { VersionHistory } from "./components/VersionHistory";
-import { ClientLabel, parseClientLabel, videoLabel } from "./components/ClientLabel";
+import { type Booking, bookingLabel, ClientLabel, parseClientLabel, videoLabel } from "./components/ClientLabel";
 import pepperIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
+import { PublishHeading, PublishDestination } from "./components/PublishReview";
 import "./components/ClientStatus.css";
+import { ProjectSwitcher, projectTitle } from "./components/ProjectSwitcher";
+import { WorkspaceBoard } from "./components/WorkspaceBoard";
+import "./components/WorkspaceBoard.css";
+import "./components/ClientCompact.css";
+import { ClientSteps, ClientProgress, ExportStatusTooltip } from "./components/ClientStatus";
 import { IntegrationBrand } from "./components/IntegrationBrand";
 import { ApprovalWorker, useApprovalPool } from "./components/ApprovalWorker";
-import { approvalCopyProgress } from "./components/approvalCopyProgress";
+import { approvalCopyProgress, approvalWaitReason } from "./components/approvalCopyProgress";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { StudioMailPeopleSettings, StudioMailSettings } from "./components/StudioMailSettings";
 import { WorkspaceSettings } from "./components/WorkspaceSettings";
@@ -71,112 +80,7 @@ const activeIngestPhases=["collecting","inventorying","filing","metadata","verif
 type PepperMenuItem = { icon?: LucideIcon; section?: string; danger?: boolean; label: string; action: () => void; disabled?: boolean; separatorBefore?: boolean };
 type PepperContextMenu = { x: number; y: number; title: string; items: PepperMenuItem[] };
 
-function ExportStatusTooltip({
-  id,
-  details,
-  versions,
-  label,
-  onActivate,
-  children,
-}: {
-  id: string;
-  details: string[];
-  versions: number[];
-  label: string;
-  onActivate: () => void;
-  children: ReactNode;
-}) {
-  const anchorRef = useRef<HTMLButtonElement | null>(null);
-  const tooltipRef = useRef<HTMLSpanElement | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState({ left: 0, top: 0 });
-
-  const updatePosition = () => {
-    const anchor = anchorRef.current?.getBoundingClientRect();
-    const tooltip = tooltipRef.current?.getBoundingClientRect();
-    if (!anchor || !tooltip) return;
-    const left = Math.max(8, Math.min(anchor.left + anchor.width / 2 - tooltip.width / 2, window.innerWidth - tooltip.width - 8));
-    const below = anchor.bottom + 7;
-    const top = below + tooltip.height <= window.innerHeight - 8
-      ? below
-      : Math.max(8, anchor.top - tooltip.height - 7);
-    setPosition({ left, top });
-  };
-
-  const scheduleOpen = () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      updatePosition();
-      setOpen(true);
-    }, 600);
-  };
-
-  const close = () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = null;
-    setOpen(false);
-  };
-
-  useLayoutEffect(() => {
-    if (open) updatePosition();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const reposition = () => updatePosition();
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
-    return () => {
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
-    };
-  }, [open]);
-
-  useEffect(() => () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-  }, []);
-
-  return (
-    <button
-      type="button"
-      ref={anchorRef}
-      className="export-status-tooltip-anchor export-status-control"
-      aria-label={label}
-      onClick={event => { event.stopPropagation(); close(); onActivate(); }}
-      aria-describedby={open ? id : undefined}
-      onMouseEnter={scheduleOpen}
-      onMouseLeave={close}
-      onFocus={scheduleOpen}
-      onBlur={close}
-      onKeyDown={event => { if (event.key === "Escape") close(); }}
-    >
-      {children}
-      {open && createPortal(
-        <span
-          ref={tooltipRef}
-          className="export-status-tooltip"
-          id={id}
-          role="tooltip"
-          style={{ left: position.left, top: position.top }}
-        >
-          {details.map((detail) => (
-            <span className="export-status-tooltip-detail" key={detail}>{detail}</span>
-          ))}
-          {versions.length > 0 && <span className="export-status-tooltip-versions">
-            <span>Versions:</span>
-            <span className="export-status-tooltip-version-list">
-              {versions.map((version) => <span className="version-label" key={version}>V{version}</span>)}
-            </span>
-          </span>}
-        </span>,
-        document.body
-      )}
-    </button>
-  );
-}
-
-type ClientInfo = {
+export type ClientInfo = {
   video_number?: number | null;
   displayNumber?: number;
   identity?: ClientIdentity | null;
@@ -208,7 +112,7 @@ function compareVideoRows(left: CachedClientRow, right: CachedClientRow) {
     || left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
 }
 
-type ClientScanProgress = {
+export type ClientScanProgress = {
   project_root: string;
   scan_id: number;
   phase: "clients" | "exports" | "complete";
@@ -236,7 +140,7 @@ type ExportVersion = {
 
 type FrameIoRecord = { state: string; file_id: string | null; share_url: string | null; last_error: string | null; updated_at: string; destination_account_id: string; destination_project_id: string };
 type FrameIoProgress = { approval_path: string; state: string; uploaded: number; total: number; message: string | null; share_url: string | null };
-type PublishProgress = { client_path: string; stage: "main" | "clips"; completed: number; total: number };
+export type PublishProgress = { client_path: string; stage: "main" | "clips"; completed: number; total: number };
 type FrameIoOption = { id: string; name: string; workspace_name: string | null };
 type FrameIoStorage = { usedBytes: number; limitBytes: number };
 type FrameIoStorageSnapshot = FrameIoStorage & { accountId: string; clientId: string };
@@ -362,16 +266,46 @@ const formatProjectName = (name: string) => {
   return match ? `${match[1]} · ${match[2].replace(/_/g, " ")}` : name.replace(/_/g, " ");
 };
 
-const projectDisplayName = (name: string) => {
-  const match = name.match(/^\d+[_\s-]+(.+)$/);
-  return (match?.[1] ?? name).replace(/_/g, " ");
-};
+function reviewStatus(client: ClientInfo, latestApprovalVersion: ExportVersion | undefined | null,
+  frameIoProgress: Record<string, FrameIoProgress>, frameIoBusyPath: string | null,
+  frameIoConfig: {accountId: string; projectId: string}) {
+  const latestApprovalPath = latestApprovalVersion
+    ? `${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${latestApprovalVersion.relative_path.replace(/[\\/]+/g, "\\")}`
+    : null;
+  const latestFrameIoProgress = latestApprovalPath ? frameIoProgress[latestApprovalPath] : undefined;
+  const latestFrameIoRecord = latestApprovalVersion?.frameio;
+  const latestFrameIoRecordMatchesDestination = latestFrameIoRecord?.destination_account_id === frameIoConfig.accountId
+    && latestFrameIoRecord?.destination_project_id === frameIoConfig.projectId;
+  const latestFrameIoState = latestFrameIoProgress?.state ?? (latestFrameIoRecordMatchesDestination ? latestFrameIoRecord?.state : undefined);
+  const latestFrameIoBusy = latestApprovalPath !== null && frameIoBusyPath === latestApprovalPath;
+  const uploadPercent = latestFrameIoProgress && latestFrameIoProgress.total > 0
+    ? Math.max(0, Math.min(100, Math.floor(latestFrameIoProgress.uploaded / latestFrameIoProgress.total * 100)))
+    : null;
+  const approvalProgressPercent = latestFrameIoState === "uploading" && uploadPercent !== null
+    ? Math.floor(uploadPercent * 0.8)
+    : latestFrameIoState === "finalizing_review" ? 84
+      : latestFrameIoState === "creating_version_stack" ? 88
+        : latestFrameIoState === "updating_share" || latestFrameIoState === "share_asset_added" ? 92
+          : latestFrameIoState === "creating_share" ? 96
+            : latestFrameIoState === "ready" ? 100 : 0;
+  return { latestApprovalPath, latestFrameIoProgress, latestFrameIoRecord, latestFrameIoRecordMatchesDestination,
+    latestFrameIoState, latestFrameIoBusy, uploadPercent, approvalProgressPercent };
+}
 
 const isFinalised = (client: ClientInfo) =>
   !client.export_status.issue && Boolean(
     client.export_status.final_current ||
     (client.export_status.final_filename && !client.export_status.latest_filename)
   );
+
+function publishedStatusItem(client: ClientInfo, marked: boolean, toggle: (client: ClientInfo) => Promise<void>): PepperMenuItem {
+  return {
+    icon: marked ? CircleMinus : CircleCheck,
+    label: marked ? "Undo mark as published" : "Mark as published",
+    disabled: !marked && isFinalised(client),
+    action: () => void toggle(client),
+  };
+}
 
 const formatAverageDuration = (milliseconds: number | null) => {
   if (milliseconds === null) return "—";
@@ -444,6 +378,8 @@ function useClientRowActions(actions: ClientRowActions): ClientRowActions {
 }
 
 type ClientListRowProps = {
+  onFilterType: (type: string) => void;
+  onFilterBooking: (booking: Booking) => void;
   client: ClientInfo;
   index: number;
   screen: "sort" | "home";
@@ -457,6 +393,7 @@ type ClientListRowProps = {
   clipPublishStates: Record<string, "Queued" | "Publishing">;
   publishProgress: PublishProgress | null;
   copyPercent: number | null;
+  waitReason: string | null;
   hoverClientRef: RefObject<string | null>;
   workspaceTypeNames: Record<string, string>;
   frameIoConfigured: boolean;
@@ -475,15 +412,34 @@ type ClientListRowProps = {
   pendingDrop: PendingClientDrop | null;
   creatingStudio: boolean;
   studioRequest: number;
+  projectTemplates?: Record<string, string>;
   actions: ClientRowActions;
 };
 
 const ClientListRow = memo(function ClientListRow({
-  client, index, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, actions,
+  client, index, onFilterType, onFilterBooking, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, waitReason, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, projectTemplates, actions,
 }: ClientListRowProps) {
   const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
 
   const [showIssues, setShowIssues] = useState(false);
+  const [thumbnailRequest, requestThumbnail] = useState(0);
+  const [retryingDelivery, setRetryingDelivery] = useState(false);
+  const [driveRequest, requestDrive] = useState(0);
+  useEffect(() => {
+    if (!expanded) {
+      requestDrive(0);
+      requestThumbnail(0);
+    }
+  }, [expanded]);
+  function openDelivery(failed: boolean) {
+    if (!approval.approved) return;
+    if (approval.native) {
+      requestThumbnail(value=>value+1);
+      if (!expanded) toggleClientExpanded(client.name);
+      return;
+    }
+    setPendingPromotion({...client,export_status:{...exports,publish_failed:failed}});
+  }
   const label = parseClientLabel(client.name);
   const fallbackIdentity = useMemo(() => identityFromName(label.name), [label.name]);
 
@@ -498,24 +454,25 @@ const ClientListRow = memo(function ClientListRow({
       || Date.parse(right.added_at) - Date.parse(left.added_at)
       || right.filename.localeCompare(left.filename);
   }), [exports.approval_versions]);
-  const latestApprovalVersion = sortedApprovalVersions[0];
+  const candidate = clientIsCached || client.exportStatusLoading || client.status === "Not a client"
+    ? undefined : approvalCandidate(client.path, exports);
+  const latestApprovalVersion = candidate?.copy ?? sortedApprovalVersions[0];
   const approvalMismatch = !exports.approval_in_progress && !!exports.approval_company
     && !!client.identity && exports.approval_company !== approvalCompanyLabel(client.identity);
+  const refreshApproval = () => {
+    void invoke("request_approval_identity_refresh", { clientPath: client.path })
+      .then(() => showToast("Approval refresh requested", "success"))
+      .catch(e => showToast(String(e), "error"));
+  };
   const creatingApprovalVersion = exports.approval_in_progress
     && exports.approval_progress_version !== null
     && !sortedApprovalVersions.some((approval) => approval.version === exports.approval_progress_version);
   const latestApprovalIsRendering = exports.approval_in_progress
     && exports.approval_progress_version !== null
     && latestApprovalVersion?.version === exports.approval_progress_version;
-  const latestApprovalPath = latestApprovalVersion
-    ? `${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${latestApprovalVersion.relative_path.replace(/[\\/]+/g, "\\")}`
-    : null;
-  const latestFrameIoProgress = latestApprovalPath ? frameIoProgress[latestApprovalPath] : undefined;
-  const latestFrameIoRecord = latestApprovalVersion?.frameio;
-  const latestFrameIoRecordMatchesDestination = latestFrameIoRecord?.destination_account_id === frameIoConfig.accountId
-    && latestFrameIoRecord?.destination_project_id === frameIoConfig.projectId;
-  const latestFrameIoState = latestFrameIoProgress?.state ?? (latestFrameIoRecordMatchesDestination ? latestFrameIoRecord?.state : undefined);
-  const latestFrameIoBusy = latestApprovalPath !== null && frameIoBusyPath === latestApprovalPath;
+  const { latestApprovalPath, latestFrameIoProgress, latestFrameIoRecord, latestFrameIoRecordMatchesDestination,
+    latestFrameIoState, latestFrameIoBusy, uploadPercent, approvalProgressPercent } =
+    reviewStatus(client, latestApprovalVersion, frameIoProgress, frameIoBusyPath, frameIoConfig);
   const latestFrameIoShareUrl = latestFrameIoProgress?.state === "ready" && latestFrameIoProgress.share_url
     ? latestFrameIoProgress.share_url
     : latestFrameIoBusy || latestFrameIoState !== "ready" ? null : latestFrameIoProgress?.share_url ?? (latestFrameIoRecordMatchesDestination ? latestFrameIoRecord?.share_url : null);
@@ -526,21 +483,11 @@ const ClientListRow = memo(function ClientListRow({
     || (latestFrameIoState === "ready" && latestFrameIoRecordMatchesDestination && !latestFrameIoRecord?.share_url);
   const latestFrameIoHasUnfinishedJob = Boolean(latestFrameIoState && !["ready", "removed", "updating_share", "share_asset_added"].includes(latestFrameIoState)
     && !latestFrameIoBusy && !latestFrameIoShareRetryAvailable);
-  const uploadPercent = latestFrameIoProgress && latestFrameIoProgress.total > 0
-    ? Math.max(0, Math.min(100, Math.floor(latestFrameIoProgress.uploaded / latestFrameIoProgress.total * 100)))
-    : null;
-  const approvalProgressPercent = latestFrameIoState === "uploading" && uploadPercent !== null
-    ? Math.floor(uploadPercent * 0.8)
-    : latestFrameIoState === "finalizing_review" ? 84
-      : latestFrameIoState === "creating_version_stack" ? 88
-        : latestFrameIoState === "updating_share" || latestFrameIoState === "share_asset_added" ? 92
-          : latestFrameIoState === "creating_share" ? 96
-            : latestFrameIoState === "ready" ? 100 : 0;
   const publishingThisClient = publishingClientPath === client.path;
   const publishingProgressPercent = publishingThisClient && publishProgress?.client_path === client.path && publishProgress.total > 0
     ? Math.max(0, Math.min(100, Math.floor(publishProgress.completed / publishProgress.total * 100)))
     : null;
-  const operationProgressActive = publishingThisClient || latestFrameIoBusy || copyPercent !== null;
+  const operationProgressActive = publishingThisClient || latestFrameIoBusy || copyPercent !== null || exports.approval_in_progress;
   const frameIoUploadLabel = latestFrameIoState === "uploading"
     ? uploadPercent !== null ? `Uploading ${uploadPercent}%` : "Uploading…"
     : latestFrameIoState === "processing" ? "Processing on Frame.io…"
@@ -554,11 +501,15 @@ const ClientListRow = memo(function ClientListRow({
 
   const published = manuallyPublished || isFinalised(client);
   const publishFailed = exports.publish_failed || publishFailedOverride;
-  const cleanExportInProgress = exports.approval_in_progress
-    && exports.approval_progress_phase?.toLowerCase() === "waiting for export to stabilize";
-  const exportProgressLabel = cleanExportInProgress
-    ? "Clean export in progress"
-    : "Approval export in progress";
+  const approval = usePublishApproval(client.path, candidate, expanded, published && !publishFailed);
+  const workflowStage = exports.approval_in_progress ? "Approval" : published ? "Published" : approval.approved ? "Delivery" :
+    latestApprovalVersion ? "Approval" : "Editing";
+  const cleanExportInProgress = exports.approval_progress_phase === "Clean export in progress";
+  const beforeRender = exports.approval_progress_phase === "Waiting for approval" && copyPercent === null;
+  const pausedReason = beforeRender && !publishingThisClient && !latestFrameIoBusy ? waitReason : null;
+  const exportProgressLabel = cleanExportInProgress ? "Clean export in progress"
+    : pausedReason ? "Waiting for approval" : "Creating approval copy";
+  const versionProgress = cleanExportInProgress ? "Exporting" : pausedReason ? "Waiting" : "Rendering";
   const exportLabel = manuallyPublished
     ? "FINAL"
     : client.exportStatusLoading
@@ -591,28 +542,22 @@ const ClientListRow = memo(function ClientListRow({
   if (!exports.issue && !publishFailed && (exportLabel === "FINAL outdated" || exportLabel === "FINAL unverified")) issues.push({
     id: "final", title: exportLabel,
     details: [exportLabel === "FINAL outdated" ? "A newer export is available to publish." : "The final file could not be matched to the latest export."],
-    actionLabel: "Review publish", disabled: Boolean(busy || publishingClientPath || !exports.latest_filename),
-    action: () => { setShowIssues(false); setPendingPromotion({ ...client, export_status: { ...exports, publish_failed: publishFailed } }); },
+    actionLabel: approval.approved ? "Review publish" : undefined, disabled: Boolean(busy || publishingClientPath || !exports.latest_filename),
+    action: () => { setShowIssues(false); void openDelivery(publishFailed); },
   });
   if (publishFailed) issues.push({
     id: "publish", title: "Publish failed", details: ["The last publish did not complete."],
-    actionLabel: "Retry publish", disabled: Boolean(busy || publishingClientPath || !exports.latest_filename || exports.issue),
-    action: () => { setShowIssues(false); setPendingPromotion({ ...client, export_status: { ...exports, publish_failed: true } }); },
+    actionLabel: approval.approved ? "Retry publish" : undefined, disabled: Boolean(busy || publishingClientPath || !exports.latest_filename || exports.issue),
+    action: () => { setShowIssues(false); void openDelivery(true); },
   });
   const exportDisplayVersion = exports.approval_in_progress
     ? exports.approval_progress_version ?? version
     : latestApprovalVersion?.version ?? version;
-  const statusLabel = exportLabel === "FINAL" ? "Published" : exportLabel;
-  const StatusIcon = exportLabel === "FINAL" ? Check
-    : exportLabel === "Shared" ? Link2
-      : exportLabel === "Approval ready" ? CirclePlay
-        : exportLabel === "Awaiting export" ? Clapperboard : FileCheck2;
-  const tooltipVersionNumbers = Array.from(new Set([
-    ...sortedApprovalVersions.map((approval) => approval.version),
-    ...(creatingApprovalVersion && exports.approval_progress_version !== null
-      ? [exports.approval_progress_version]
-      : []),
-  ])).sort((left, right) => right - left);
+  const statusLabel = workflowStage === "Delivery" ? "Approved for delivery"
+    : workflowStage === "Approval" && exportLabel === "Shared" ? "Shared for approval"
+    : workflowStage === "Approval" && exportLabel === "Approval ready" ? "Ready for approval"
+    : workflowStage;
+  const visibleVersion = workflowStage === "Published" || exportLabel === "Awaiting export" ? null : exportDisplayVersion;
   const versionCreatedAt = exports.versions
     .map((item) => Date.parse(item.added_at))
     .filter(Number.isFinite);
@@ -623,30 +568,21 @@ const ClientListRow = memo(function ClientListRow({
     && finalPublishedAt >= firstVersionAt
     ? formatAverageDuration(finalPublishedAt - firstVersionAt)
     : null;
-  const publishedVersionDetails = !manuallyPublished && isFinalised(client)
-    ? [timeToFinal && `Time from first version to FINAL: ${timeToFinal}`]
-    : [];
-  const exportTooltipDetails = manuallyPublished
-    ? ["Manually marked as published in Advanced mode"]
-    : client.exportStatusLoading
-      ? ["Checking this client's exports…"]
-      : isFinalised(client)
-        ? publishedVersionDetails.filter((detail): detail is string => Boolean(detail))
-      : [
-        exports.issue,
-        exports.approval_in_progress && (cleanExportInProgress
-          ? "Clean export is being written and checked for stability"
-          : `Approval copy is being rendered and validated${exports.approval_progress_phase ? ` (${exports.approval_progress_phase})` : ""}`),
-        exports.final_filename && `FINAL: ${exports.final_filename}`,
-      ].filter((detail): detail is string => Boolean(detail));
-  const lastApprovalVersion = sortedApprovalVersions[0];
+  const exportTooltipDetails = [published && !manuallyPublished && exports.final_version != null
+    ? 'Published V' + exports.final_version : statusLabel];
+  if (manuallyPublished) exportTooltipDetails.push("Marked as published manually");
+  else if (published && timeToFinal) exportTooltipDetails.push(`First version to final · ${timeToFinal}`);
+  else if (exports.approval_in_progress && exports.approval_progress_phase) {
+    exportTooltipDetails.push(exports.approval_progress_phase);
+  }
+  const lastApprovalVersion = latestApprovalVersion;
   const pendingVersion = exports.approval_progress_version;
   const playableApprovalVersions = sortedApprovalVersions.filter((approval) =>
     !exports.approval_in_progress || approval.version !== pendingVersion,
   );
   const selectedApprovalVersion = playableApprovalVersions.find(
     (item) => item.relative_path === selectedVersion,
-  ) ?? playableApprovalVersions[0];
+  ) ?? candidate?.copy ?? playableApprovalVersions[0];
   const selectedApprovalPath = selectedApprovalVersion
     ? `${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${selectedApprovalVersion.relative_path.replace(/[\\/]+/g, "\\")}`
     : null;
@@ -660,9 +596,8 @@ const ClientListRow = memo(function ClientListRow({
         <div className="version-option" aria-disabled="true">
           <span className="version-option-heading">
             <span className="version-option-number version-label">V{exports.approval_progress_version}</span>
-            <LoaderCircle className="approval-progress-spinner" size={15} aria-hidden="true" />
           </span>
-          <span className="version-state">{cleanExportInProgress ? "Exporting" : "Rendering"}</span>
+          <span className="version-state">{versionProgress}</span>
         </div>
       </div>
     )
@@ -684,6 +619,9 @@ const ClientListRow = memo(function ClientListRow({
           { icon: Pencil, label: "Edit details", action: () => editClientIdentity(client), disabled: clientIsCached || busy },
           { icon: FolderOpen, label: "Open client folder", action: () => void handleOpenFolder(client.path) },
         ];
+        if (exports.final_filename && !exports.issue) {
+          items.push({ icon: FolderOpen, label: "Open FINAL folder", action: () => void handleOpenFinal(client) });
+        }
         if (isClient) {
           items.push(
             { icon: Plus, label: "Add another video", action: () => actions.addAnotherVideo(client), disabled: clientIsCached || busy },
@@ -697,8 +635,7 @@ const ClientListRow = memo(function ClientListRow({
           items.push({
             icon: RotateCw, label: "Regenerate approval with current companies",
             disabled: busy || exports.approval_in_progress,
-            action: () => { void invoke("request_approval_identity_refresh", { clientPath: client.path })
-              .then(() => showToast("Approval refresh requested", "success")).catch(e => showToast(String(e), "error")); },
+            action: refreshApproval,
           });
         }
         if (advancedMode && isClient) {
@@ -706,6 +643,13 @@ const ClientListRow = memo(function ClientListRow({
             section: "Advanced", icon: Pencil, label: "Override company name",
             disabled: clientIsCached || busy || Boolean(publishingClientPath),
             action: () => editClientIdentity(client, true),
+          });
+          items.push({
+            icon: HardDrive, label: "Drive transfers", disabled: clientIsCached,
+            action: () => {
+              requestDrive(value => value + 1);
+              if (!expanded) toggleClientExpanded(client.name);
+            },
           });
           items.push({
             icon: warningsSuppressed ? Eye : EyeOff,
@@ -719,11 +663,7 @@ const ClientListRow = memo(function ClientListRow({
               action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { showToast("Huddle interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => showToast(`Could not save interview type: ${String(error)}`, "error", 7000)); },
             });
           }
-          items.push({
-            icon: manuallyPublished ? CircleMinus : CircleCheck,
-            label: manuallyPublished ? "Remove published override" : "Mark as published",
-            action: () => void toggleManualPublished(client), disabled: !manuallyPublished && isFinalised(client),
-          });
+          items.push(publishedStatusItem(client, manuallyPublished, toggleManualPublished));
           if (published) {
             items.push({ icon: Undo2, label: "Unpublish and return to pending", danger: true,
               action: () => void handleUnpublish(client), disabled: Boolean(busy || publishingClientPath) });
@@ -790,97 +730,72 @@ const ClientListRow = memo(function ClientListRow({
       <div>
         <div className="client-title">
           <span className="client-expand-icon" aria-hidden="true">
-            {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            <svg width="8" height="8" viewBox="0 0 8 8" fill="currentColor">
+              <path d="M1 0 7 4 1 8Z" />
+            </svg>
           </span>
-          <ClientLabel stacked videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored}/>
+          <ClientLabel stacked onFilterType={onFilterType} onFilterBooking={onFilterBooking} videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored}/>
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
-        {exports.approval_in_progress && !operationProgressActive ? (
-          <span className={`client-export-spinner ${cleanExportInProgress ? "" : "approval"}`} role="status" aria-label={exportProgressLabel} title={exportProgressLabel}>
-            <LoaderCircle size={17} aria-hidden="true" />
-          </span>
-        ) : operationProgressActive ? (
-          <span className="client-operation-progress">
-            <progress
-              className="frameio-upload-progress"
-              value={publishingThisClient ? publishingProgressPercent ?? 0 : latestFrameIoBusy ? approvalProgressPercent : copyPercent ?? undefined}
-              max={100}
-              aria-label={publishingThisClient ? "Publishing export" : latestFrameIoBusy ? "Uploading approval to Frame.io" : "Creating approval copy"}
-            />
-          </span>
+        {operationProgressActive ? (
+          <ClientProgress
+            kind={publishingThisClient ? "Publishing" : latestFrameIoBusy ? "Uploading" : cleanExportInProgress ? "Exporting" : "Rendering"}
+            version={publishingThisClient || latestFrameIoBusy ? version : exportDisplayVersion}
+            percent={publishingThisClient ? publishingProgressPercent : latestFrameIoBusy ? approvalProgressPercent : copyPercent}
+            paused={pausedReason} />
         ) : <>
-        {!clientIsCached && issues.length > 0 && !warningsSuppressed && (
-          <button type="button" className="client-status-warning"
-            aria-label={`${issues.length} ${issues.length === 1 ? "issue" : "issues"} for ${label.name}`}
-            title={`${issues.length} ${issues.length === 1 ? "issue" : "issues"}`} aria-haspopup="dialog"
-            onClick={event => { event.stopPropagation(); setShowIssues(true); }}>
-            <TriangleAlert size={17} aria-hidden="true" />
-          </button>
-        )}
         {!clientIsCached && client.status === "Not a client" && <span className="badge not-a-client">Not a client</span>}
         {!clientIsCached && client.status !== "Not a client" && (!exportNeedsAttention || exports.approval_in_progress) && (
           <>
             {client.exportStatusLoading ? (
               <span className="client-status-space" aria-hidden="true" />
             ) : (
-              <span className="client-export-status">
-                <ExportStatusTooltip
-                  id={`export-versions-tooltip-${index}`}
-                  details={[statusLabel, ...exportTooltipDetails]}
-                  versions={tooltipVersionNumbers}
-                  label={`${statusLabel}${exportDisplayVersion !== null && exportLabel !== "FINAL" ? `, version ${exportDisplayVersion}` : ""}`}
-                  onActivate={() => {
-                    if (exportLabel === "FINAL" && exports.final_filename) void handleOpenFinal(client);
-                    else if (!expanded) toggleClientExpanded(client.name);
-                  }}
-                >
-                  <span className={`client-status-icon ${exportLabel === "FINAL" ? "final-state" : exportLabel === "Shared" ? "shared-state" : exportLabel === "Awaiting export" ? "empty-state" : ""}`}>
-                    <StatusIcon size={16} strokeWidth={1.8} aria-hidden="true" />
-                  </span>
-                  {exportDisplayVersion !== null && exportLabel !== "FINAL" && exportLabel !== "Awaiting export" && (
-                    <span className="version-label export-status-version" aria-hidden="true">V{exportDisplayVersion}</span>
-                  )}
-                </ExportStatusTooltip>
-              </span>
+              <ClientSteps stage={workflowStage}
+                shared={exportLabel === "Shared"} version={visibleVersion} details={exportTooltipDetails} />
             )}
           </>
         )}
-        </>}
-      </div>
-      <div className="actions" onClick={(event) => event.stopPropagation()}>
-        {client.status !== "Not a client" && exports.latest_filename && !exports.issue && (!published || publishFailed || publishingClientPath === client.path) && (
-          <button
-            type="button"
-            className="ghost promote-button"
-            onClick={() => setPendingPromotion({ ...client, export_status: { ...exports, publish_failed: publishFailed } })}
-            disabled={Boolean(busy || publishingClientPath || !exports.latest_filename || exports.issue)}
-            title={`${publishFailed ? "Retry failed publish" : "Publish"} ${exports.latest_filename}`}
-          >
-            <span>Publish</span><ArrowUpRight size={13} aria-hidden="true" />
-          </button>
+        {!clientIsCached && issues.length > 0 && !warningsSuppressed && (
+          <ExportStatusTooltip id={`client-issues-tooltip-${index}`}
+            details={[`${issues.length} ${issues.length === 1 ? "issue" : "issues"}`]}>
+            <button type="button" className="client-status-warning"
+              aria-label={`${issues.length} ${issues.length === 1 ? "issue" : "issues"} for ${label.name}`}
+              aria-haspopup="dialog"
+              onClick={event => { event.stopPropagation(); setShowIssues(true); }}>
+              <TriangleAlert size={17} aria-hidden="true" />
+            </button>
+          </ExportStatusTooltip>
         )}
-        {exports.final_filename && !exports.issue && (
-          <button
-            type="button"
-            className="ghost icon-button"
-            onClick={() => void handleOpenFinal(client)}
-            aria-label="Open FINAL folder"
-            title="Open FINAL folder"
-          >
-            <FolderOpen size={17} strokeWidth={1.8} aria-hidden="true" />
+        </>}
+        {approval.approved && (!published || publishFailed) && !operationProgressActive && (
+          <button type="button" className="ps-publish"
+            aria-label={`${publishFailed ? "Retry publish" : "Publish"} ${label.name}`}
+            title={`${publishFailed ? "Retry failed publish" : "Publish"} ${exports.latest_filename}`}
+            disabled={Boolean(busy || publishingClientPath || !exports.latest_filename || exports.issue)}
+            onClick={event => { event.stopPropagation(); void openDelivery(publishFailed); }}>
+            <ArrowUpRight size={17} strokeWidth={1.85} aria-hidden="true" />
           </button>
         )}
       </div>
   </div>
-  <ClientDetails open={expanded && !client.exportStatusLoading}>{() => (
-      <ClientWorkspace onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
-        {approvalMismatch&&!published&&<div className="approval-company-notice"><span title={exports.approval_company??undefined}>Latest approval shows <strong>{exports.approval_company}</strong></span><button className="ghost" onClick={()=>{void invoke("request_approval_identity_refresh",{clientPath:client.path}).then(()=>showToast("Approval refresh requested","success")).catch(e=>showToast(String(e),"error"));}}><RotateCw size={13}/>Regenerate approval</button></div>}
-      {sortedApprovalVersions.length === 0 ? (
-        pendingApprovalEntry
-          ? <VersionHistory label={`${label.name} approval versions`}>{pendingApprovalEntry}</VersionHistory>
-          : <div className="versions-empty">No approval copies available.</div>
-      ) : selectedApprovalVersion && selectedApprovalPath && (
+  <ClientDetails open={expanded && !client.exportStatusLoading} keepMounted={retryingDelivery}>{expansion => (
+      <ClientWorkspace
+        approval={approval}
+        expansion={expansion}
+        onRetryingChange={setRetryingDelivery}
+        latestSelected={!!latestApprovalVersion && selectedApprovalPath === latestApprovalPath}
+        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>showToast(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
+      {approvalAction => !selectedApprovalVersion || !selectedApprovalPath ? (
+        <div className="version-browser">
+          <div className="export-preview approval-placeholder" aria-label="No playable approval version" />
+          <VersionHistory label={`${label.name} approval versions`}>
+            {pendingApprovalEntry || <div className="version-entry approval-placeholder-card">
+              {exports.approval_in_progress ? exportProgressLabel : "No version yet"}
+            </div>}
+          </VersionHistory>
+        </div>
+      ) : (
         <div className="version-browser">
           <article className="export-preview" aria-label={`V${selectedApprovalVersion.version} preview: ${selectedApprovalVersion.filename}`}>
             <InlineVideoPlayer
@@ -933,7 +848,7 @@ const ClientListRow = memo(function ClientListRow({
                 ?? (isLatest && /fail|error/.test(latestFrameIoState ?? "") ? latestFrameIoProgress?.message : null);
               const versionFailed = !approvalIsBeingRendered && !versionBusy && !versionShareUrl
                 && Boolean(versionError || /fail|error/.test(versionRecord?.state ?? ""));
-              const versionStatus = approvalIsBeingRendered ? cleanExportInProgress ? "Exporting" : "Rendering"
+              const versionStatus = approvalIsBeingRendered ? versionProgress
                 : versionBusy ? frameIoUploadLabel
                   : versionFailed ? "Failed"
                     : versionShareUrl && !versionLinkDuplicatesLatest ? "Shared"
@@ -976,13 +891,7 @@ const ClientListRow = memo(function ClientListRow({
                     <span className="version-option-heading">
                       <span className="version-option-number version-label">V{approvalVersion.version}</span>
                       {approvalVersion.relative_path.includes("IDENTITY-")&&<span className="version-latest">Earlier details</span>}
-                      {approvalIsBeingRendered ? (
-                        <span role="img" aria-label={exportProgressLabel} title={exportProgressLabel}>
-                          <LoaderCircle className="approval-progress-spinner" size={15} aria-hidden="true" />
-                        </span>
-                      ) : (
-                        isLatest && <span className="version-latest">Latest</span>
-                      )}
+                      {!approvalIsBeingRendered && isLatest && <span className="version-latest">Latest</span>}
                     </span>
                     {!approvalIsBeingRendered && <time dateTime={approvalVersion.added_at} title={formatUiDateTime(approvalVersion.added_at)}>
                       {new Date(approvalVersion.added_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
@@ -991,6 +900,18 @@ const ClientListRow = memo(function ClientListRow({
                   </button>
                   {isLatest && latestApprovalPath && !approvalIsBeingRendered && (
                     <div className="frameio-inline-row">
+                      {approvalMismatch && !published && (
+                        <button
+                          type="button"
+                          className="frameio-icon-button approval-refresh"
+                          title={`Regenerate approval with current names (currently shows ${exports.approval_company})`}
+                          aria-label="Regenerate approval with current names"
+                          disabled={busy}
+                          onClick={refreshApproval}
+                        >
+                          <RotateCw size={14} aria-hidden="true" />
+                        </button>
+                      )}
                       {latestFrameIoShareUrl ? (
                         <button
                           type="button"
@@ -1019,7 +940,7 @@ const ClientListRow = memo(function ClientListRow({
                             ? "Wait until this approval version has finished rendering"
                             : latestFrameIoBusy ? frameIoUploadLabel : "Send for review"}
                           aria-label={latestApprovalIsRendering
-                            ? "Approval export in progress"
+                            ? exportProgressLabel
                             : latestFrameIoBusy ? frameIoUploadLabel : "Send for review"}
                           disabled={client.exportStatusLoading || !activeProject || frameIoBusyPath === latestApprovalPath || latestApprovalIsRendering}
                           onClick={() => {
@@ -1041,6 +962,7 @@ const ClientListRow = memo(function ClientListRow({
                       ) : null}
                     </div>
                   )}
+                  {isLatest && selected && approvalAction}
                   {!isLatest && versionShareUrl && !versionLinkDuplicatesLatest && <div className="frameio-inline-row">
                     <button type="button" className="frameio-icon-button" title="Open review" aria-label={`Open V${approvalVersion.version} review`}
                       onClick={() => void invoke("frameio_open_external_url", { url: versionShareUrl }).catch((err) => showToast(String(err), "error", 7000))}>
@@ -1116,7 +1038,15 @@ export default function App() {
 
   const [projectRoots, setProjectRoots] = useState<ProjectRootOption[]>([]);
   const [showProjectMenu, setShowProjectMenu] = useState(false);
-  const [projectSearch, setProjectSearch] = useState("");
+  const [boardQuery, setBoardQuery] = useState("");
+  const [videoTypeFilter, setVideoTypeFilter] = useState("");
+  const [bookingFilter, setBookingFilter] = useState<Booking | null>(null);
+  useEffect(() => {
+    setVideoTypeFilter("");
+    setBookingFilter(null);
+  }, [projectRoot]);
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [boardTarget, setBoardTarget] = useState<{root:string;path:string} | null>(null);
   const [showProjectCreate, setShowProjectCreate] = useState(false);
   const [projectShowCatalog, setProjectShowCatalog] = useState<ProjectShowCatalog | null>(null);
   const [selectedProjectShow, setSelectedProjectShow] = useState("");
@@ -1192,7 +1122,7 @@ export default function App() {
   const [promotionClips, setPromotionClips] = useState<PromotionClip[]>([]);
   const [promotionClipSelection, setPromotionClipSelection] = useState<Set<string>>(new Set());
   const [promotionClipPreview, setPromotionClipPreview] = useState<string | null>(null);
-  const [promotionTab, setPromotionTab] = useState<'main'|'clips'>('main');
+  const [loadingClips, setLoadingClips] = useState(false);
   const [promotionError, setPromotionError] = useState("");
   const promotionDialogRef = useRef<HTMLDialogElement | null>(null);
   const pepperContextMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1235,16 +1165,22 @@ export default function App() {
     };
   }, [pepperContextMenu]);
   useEffect(() => {
-    if (pendingPromotion && !promotionDialogRef.current?.open) {
-      promotionDialogRef.current?.showModal();
+    if (!pendingPromotion) return;
+    const live = clients.find(row => row.path === pendingPromotion.path);
+    const original = approvalCandidate(pendingPromotion.path, pendingPromotion.export_status);
+    if (!original || !live || approvalCandidate(live.path, live.export_status)?.key !== original.key) {
+      setPendingPromotion(null);
+      return;
     }
-  }, [pendingPromotion]);
+    if (!promotionDialogRef.current?.open) promotionDialogRef.current?.showModal();
+  }, [pendingPromotion, clients]);
   useEffect(() => {
-    if (!pendingPromotion) { setPromotionClips([]); setPromotionClipSelection(new Set()); setPromotionClipPreview(null); setPromotionTab('main'); setPromotionError(""); return; }
+    if (!pendingPromotion) { setPromotionClips([]); setPromotionClipSelection(new Set()); setPromotionClipPreview(null);  setPromotionError(""); return; }
     let active=true;
+    setLoadingClips(true);
     void invoke<PromotionClip[]>("list_client_clips",{clientPath:pendingPromotion.path}).then((clips)=>{
       if(!active)return; setPromotionClips(clips); setPromotionClipSelection(new Set(clips.map(clip=>clip.name))); setPromotionClipPreview(null);
-    }).catch(()=>{if(active){setPromotionClips([]);setPromotionClipSelection(new Set());setPromotionClipPreview(null);setPromotionTab('main');}});
+    }).catch(()=>{if(active){setPromotionClips([]);setPromotionClipSelection(new Set());setPromotionClipPreview(null);}}).finally(()=>{if(active)setLoadingClips(false);});
     return()=>{active=false;};
   },[pendingPromotion?.path]);
   useEffect(() => {
@@ -1329,7 +1265,7 @@ export default function App() {
   const [huddleTemplate, setHuddleTemplate] = useState<HuddleTemplate>("VIDEO_CALL");
   const projectRootRef = useRef(projectRoot);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
-  useClientScrollPosition(tableScrollRef, expandedClients.values().next().value as string | undefined);
+  useClientScrollPosition(tableScrollRef, expandedClients.values().next().value as string | undefined, JSON.stringify([videoTypeFilter, bookingFilter]));
   const [dragTarget, setDragTarget] = useState<string | null>(null);
   const [dragKinds, setDragKinds] = useState<string[] | null>(null);
   const dragSessionRef = useRef(0);
@@ -1708,11 +1644,11 @@ export default function App() {
             ? {
               ...update.export_status,
               approval_in_progress: true,
-              approval_progress_phase: update.export_status.approval_progress_phase
-                ?? client.export_status.approval_progress_phase
-                ?? "Waiting for export to stabilize",
-              approval_progress_version: update.export_status.approval_progress_version
-                ?? client.export_status.approval_progress_version,
+              approval_progress_phase: client.export_status.approval_progress_phase
+                ?? update.export_status.approval_progress_phase
+                ?? "Waiting for approval",
+              approval_progress_version: client.export_status.approval_progress_version
+                ?? update.export_status.approval_progress_version,
             }
             : update.export_status;
           const unchanged = JSON.stringify(client.export_status) === JSON.stringify(exportStatus);
@@ -2075,6 +2011,12 @@ export default function App() {
   const ingestOverallPercent=overallCopiedPercent(ingestProgress,ingestCopySession?.sources||[]);
   const importing = sharedIngestActive&&activeIngestPhases.includes(ingestProgress?.phase || '');
   const currentIngest=ingestJobs.get(projectRoot);
+  const ingestActivity = currentIngest && (!importing || currentIngest.title !== "Importing media")
+    ? { label: [currentIngest.title, currentIngest.detail].filter(Boolean).join(" "), percent: currentIngest.percent }
+    : importing && ingestProgress?.project_root === projectRoot
+      ? { label: ingestActivityLabel(ingestProgress), percent: ingestOverallPercent }
+      : null;
+
   activeNotifications.push(...ingestJobs.values());
   if (importing && !currentIngest) activeNotifications.push({id:'import',kind:'import',title:ingestProgress?.phase==='inventorying'?'Finding media':ingestProgress?.phase==='filing'?'Organising media':'Importing media',context:ingestProgress?.project_root ? fileContext(ingestProgress.project_root) : '',detail:ingestProgress?.source ? fileContext(ingestProgress.source) : 'Preparing media\u2026',percent:importing?(ingestProgress?.total?activityPercent(ingestProgress?.completed,ingestProgress?.total):currentFilePercent(ingestProgress)):null});
   if (busy && !sortingClientPath) activeNotifications.push({id:'undo',kind:'other',title:'Undoing transfer',context:'',detail:'Restoring the previous file operation',percent:null});
@@ -2133,18 +2075,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!showProjectMenu) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setShowProjectMenu(false);
-        setProjectSearch("");
-      }
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || ingestOpen
+        || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      event.preventDefault();
+      setBoardOpen(false);
+      setShowProjectMenu(true);
     };
     window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [showProjectMenu]);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ingestOpen]);
 
   const availableProjectRoots = useMemo(() => {
     const roots = [...projectRoots];
@@ -2155,14 +2095,8 @@ export default function App() {
     return roots.sort((left, right) => left.number - right.number || left.name.localeCompare(right.name));
   }, [projectRoot, projectRoots]);
 
-  const visibleProjectRoots = useMemo(() => {
-    const query = projectSearch.trim().toLowerCase();
-    return query
-      ? availableProjectRoots.filter((project) => project.name.toLowerCase().includes(query))
-      : availableProjectRoots;
-  }, [availableProjectRoots, projectSearch]);
-
   const activeProject = availableProjectRoots.find((project) => project.path === projectRoot);
+  const ingestHint = [ingestActivity?.label ?? "Import media", activeProject && projectTitle(activeProject.name)].filter(Boolean).join("\n");
   const frameIoIssues = [...new Set([frameIoSetupError, frameIoStorageError].filter((issue): issue is string => Boolean(issue)))];
   const frameIoConfigured = Boolean(frameIoConfig.clientId && frameIoConfig.scopes
     && frameIoConfig.accountId === PEPPER_FRAMEIO_ACCOUNT_ID
@@ -2191,13 +2125,34 @@ export default function App() {
     });
   }, [clients, showNonClients, clientSort, manualPublishedPaths]);
 
+  const typeFilter = !boardOpen && !boardTarget ? videoTypeFilter : "";
+  const booking = !boardOpen && !boardTarget ? bookingFilter : null;
   const visibleClients = useMemo(() => {
     const query = search.toLowerCase();
-    return sortedClients.filter((client) => [client.name,companyLabel(client.identity),client.displayNumber ? `#${String(client.displayNumber).padStart(2,"0")}` : "",...(client.identity?.people.map(p=>`${p.name} ${p.title}`)??[])].join(" ").toLowerCase().includes(query));
-  }, [sortedClients, search]);
+    return sortedClients.filter(client => {
+      if (typeFilter || booking) {
+        const type = client.client_type?.trim() || parseClientLabel(client.name).type;
+        if (typeFilter && type?.toLowerCase() !== typeFilter.toLowerCase()) return false;
+        if (booking && (client.status === "Not a client" || bookingLabel(type, client.sponsored) !== booking)) return false;
+      }
+      return [client.name,companyLabel(client.identity),client.displayNumber ? `#${String(client.displayNumber).padStart(2,"0")}` : "",...(client.identity?.people.map(p=>`${p.name} ${p.title}`)??[])].join(" ").toLowerCase().includes(query);
+    });
+  }, [sortedClients, search, typeFilter, booking]);
 
   const clientListReady = clientCacheLoadedRoot === projectRoot
     && (!loading || clientListRevealedRoot === projectRoot || clients.length > 0 || scanProgress?.phase !== "clients");
+
+  useEffect(() => {
+    if (!boardTarget || boardOpen || projectRoot !== boardTarget.root || !clientListReady) return;
+    const match = visibleClients.find(client => client.path === boardTarget.path);
+    if (match && !cachedClientNames.has(match.name)) {
+      setExpandedClients(new Set([match.name]));
+      setBoardTarget(null);
+    } else if (!loading && !statsRefreshing && !match) {
+      setError("This client is no longer available in the selected project.");
+      setBoardTarget(null);
+    }
+  }, [boardTarget, boardOpen, projectRoot, clientListReady, visibleClients, cachedClientNames, loading, statsRefreshing]);
 
   const normalizeProjectPath = (path: string) => path.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
   const normalizedWorkspacePath = normalizeProjectPath(workspaceRoot);
@@ -3083,7 +3038,7 @@ export default function App() {
     try {
       await saveConfigValue("manualPublishedClients", next);
       setManualPublishedPaths(next);
-      showToast(next[client.path] ? "Client marked as published" : "Published override removed", "success");
+      showToast(next[client.path] ? "Client marked as published" : "Published mark removed", "success");
     } catch (error) { setError(`Could not save published status: ${String(error)}`); }
   };
 
@@ -3119,7 +3074,7 @@ export default function App() {
     setPublishingClientPath(client.path);
     setError(null);
     try {
-      let message = "Published override removed";
+      let message = "Published mark removed";
       if (isFinalised(client)) {
         message = await invoke<string>("unpublish_final", { clientPath: client.path });
       }
@@ -3486,8 +3441,15 @@ export default function App() {
           <span className="topbar-brand-wordmark">Pepper</span>
         </div>
         <div className="topbar-actions window-controls">
-          <AudioQueue />
-          <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showUndoConfirm ? "status" : showNewClientForm || showProjectMenu || showProjectCreate || identityClient ? "projects" : "overview"} />
+          {!ingestOpen && (
+            <button type="button" className="window-control ps-ingest" disabled={!projectRoot}
+              aria-label="Import media" data-pepper-tooltip={ingestHint}
+              onClick={() => setIngestOpen(true)}>
+              {ingestActivity ? <LoaderCircle size={16} className="spinning"/> : <Import size={17}/>}
+              {ingestActivity?.percent != null && <span>{Math.floor(ingestActivity.percent)}%</span>}
+            </button>
+          )}
+          <Jobs names={computerNames.names} workspace={workspaceRoot} pool={approvalPool} advanced={advancedMode} />
           <div className="notification-center" ref={notificationCenterRef}>
             {lowStorageWarnings.length > 0 && <button
               type="button"
@@ -3545,6 +3507,8 @@ export default function App() {
               </section>
             )}
           </div>
+          <span className="window-control-divider" aria-hidden="true" />
+          <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showUndoConfirm ? "status" : showNewClientForm || showProjectMenu || showProjectCreate || identityClient ? "projects" : "overview"} />
           <button
             type="button"
             className="window-control"
@@ -3560,6 +3524,7 @@ export default function App() {
           >
             <Settings size={17} aria-hidden="true" />
           </button>
+          <span className="window-control-divider" aria-hidden="true" />
           <button
             type="button"
             className="window-control"
@@ -3601,95 +3566,52 @@ export default function App() {
       {!ingestOpen && <div className="app-content">
         <section className="panel">
           <div className="panel-project-root">
-            <div className="project-switcher">
-              <button
-                type="button"
-                className="project-switcher-button"
-                aria-haspopup="listbox"
-                aria-expanded={showProjectMenu}
-                onClick={() => {
-                  setShowProjectMenu((current) => !current);
-                  setProjectSearch("");
-                }}
-              >
-                <span className="project-switcher-icon" aria-hidden="true">
-                  <FolderKanban size={18} strokeWidth={1.8} />
-                </span>
-                <span className={activeProject ? "project-switcher-copy" : "project-switcher-copy placeholder"}>
-                  <small>Current project</small>
-                  <strong>{activeProject ? formatProjectName(activeProject.name) : "Choose a production project"}</strong>
-                </span>
-                <ChevronsUpDown className="project-switcher-chevron" size={15} aria-hidden="true" />
+            {boardOpen ? (
+              <div className="wb-search">
+                <Search size={15} aria-hidden="true"/>
+                <input aria-label="Search clients and projects" placeholder="Search clients and projects"
+                  value={boardQuery} onChange={event => setBoardQuery(event.target.value)}
+                  onKeyDown={event => { if (event.key === "Escape") setBoardQuery(""); }}/>
+                {boardQuery && <button aria-label="Clear search" onClick={() => setBoardQuery("")}><X size={14}/></button>}
+              </div>
+            ) : (
+              <ProjectSwitcher projects={availableProjectRoots} current={activeProject}
+                open={showProjectMenu} onOpen={setShowProjectMenu}
+                choose={path => { setBoardTarget(null); setSearch(""); void changeProjectRoot(path); }}
+                create={() => {
+                  setProjectCreateError("");
+                  setProjectYear(new Date().getFullYear());
+                  if (projectShowCatalog?.shows[0]) setSelectedProjectShow(projectShowCatalog.shows[0].name);
+                  setCustomProjectShowSelected(false);
+                  setCustomProjectShow("");
+                  setShowProjectCreate(true);
+                }}/>
+            )}
+            <div className="ps-tabs" aria-label="Workspace view">
+              <button aria-label="Clients" data-pepper-tooltip="Clients" aria-pressed={!boardOpen} onClick={() => setBoardOpen(false)}><List size={15} strokeWidth={1.75}/></button>
+              <button aria-label="Board" data-pepper-tooltip="Board" aria-pressed={boardOpen} onClick={() => { setShowProjectMenu(false); if (!boardOpen) setBoardQuery(""); setBoardOpen(true); }}>
+                <Columns3 size={14} strokeWidth={1.75}/>
               </button>
-              {showProjectMenu && (
-                <>
-                  <div
-                    className="project-menu-scrim"
-                    aria-hidden="true"
-                    onClick={() => {
-                      setShowProjectMenu(false);
-                      setProjectSearch("");
-                    }}
-                  />
-                  <div className="project-menu" role="listbox" aria-label="Production projects">
-                    <button
-                      type="button"
-                      className="project-create-menu-action"
-                      onClick={() => {
-                        setProjectCreateError("");
-                        setProjectYear(new Date().getFullYear());
-                        if (projectShowCatalog?.shows[0]) setSelectedProjectShow(projectShowCatalog.shows[0].name);
-                        setCustomProjectShowSelected(false);
-                        setCustomProjectShow("");
-                        setShowProjectMenu(false);
-                        setShowProjectCreate(true);
-                      }}
-                    >
-                      <Plus size={15} aria-hidden="true" /> New Project
-                    </button>
-                    <div className="project-menu-search">
-                      <Search size={15} aria-hidden="true" />
-                      <input
-                        autoFocus
-                        type="search"
-                        value={projectSearch}
-                        onChange={(event) => setProjectSearch(event.target.value)}
-                        placeholder="Find a project…"
-                        aria-label="Find a project"
-                      />
-                    </div>
-                    <div className="project-menu-scroll">
-                      {visibleProjectRoots.map((project) => (
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={project.path === projectRoot}
-                          className={`project-option ${project.path === projectRoot ? "selected" : ""}`}
-                          key={project.path}
-                          onClick={() => {
-                            setShowProjectMenu(false);
-                            setProjectSearch("");
-                            void changeProjectRoot(project.path);
-                          }}
-                        >
-                          <span className="project-option-number">{project.number}</span>
-                          <span className="project-option-name">{projectDisplayName(project.name)}</span>
-                          {project.path === projectRoot && <Check size={15} aria-hidden="true" />}
-                        </button>
-                      ))}
-                      {visibleProjectRoots.length === 0 && (
-                        <div className="project-menu-empty">No projects match “{projectSearch}”.</div>
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
             </div>
-            {currentIngest&&(!importing||currentIngest.title!=="Importing media")?<button type="button" className="ingest-progress-entry" onClick={()=>setIngestOpen(true)} title={currentIngest.detail}>
-              <LoaderCircle size={14} className="spin"/> <span className="ingest-job-label">{currentIngest.title} {currentIngest.detail}</span> {currentIngest.percent!==null&&Math.floor(currentIngest.percent)+'%'}
-            </button>:importing&&ingestProgress?.project_root===projectRoot&&<button type="button" className="ingest-progress-entry" onClick={()=>setIngestOpen(true)}><LoaderCircle size={14} className="spin"/> {ingestActivityLabel(ingestProgress)} <span className="ingest-overall">· Overall {ingestOverallPercent===null?'\u2014':`${ingestOverallPercent}%`}</span></button>}
-            <button type="button" className="media-import-entry" aria-label="Import media" title="Import media" disabled={!projectRoot} onClick={()=>setIngestOpen(true)}><FolderInput size={17}/></button>
           </div>
+          <WorkspaceBoard active={boardOpen} query={boardQuery} key={workspaceRoot} workspace={workspaceRoot} projects={availableProjectRoots}
+            onClientMenu={advancedMode ? (event, client, label) => {
+              openPepperContextMenu(event, label, [
+                publishedStatusItem(client, Boolean(manualPublishedPaths[client.path]), toggleManualPublished),
+              ]);
+            } : undefined}
+            manual={manualPublishedPaths} published={isFinalised} publishing={publishingClientPath} progress={publishProgress}
+            review={(client, copy) => reviewStatus(client, copy, frameIoProgress, frameIoBusyPath, frameIoConfig)}
+            pool={approvalPool} visit={(project,client) => {
+              setSearch("");
+              setExpandedClients(new Set());
+              setVideoTypeFilter("");
+              setBookingFilter(null);
+              setBoardTarget({root:project.path,path:client.path});
+              setBoardOpen(false);
+              void changeProjectRoot(project.path);
+            }}/>
+          <div className="ps-clients-view" hidden={boardOpen}>
           {advancedMode && (
             <details className="advanced-stats-disclosure">
               <summary>Project stats</summary>
@@ -3784,7 +3706,7 @@ export default function App() {
           <div className="panel-tools">
             <div className="tool-row single">
               <div className="client-search">
-                <Search size={15} aria-hidden="true" />
+                <Search size={14} strokeWidth={1.75} aria-hidden="true" />
                 <input
                   type="search"
                   placeholder="Find a client"
@@ -3798,6 +3720,13 @@ export default function App() {
                   </button>
                 )}
               </div>
+              {typeFilter && <button className="compact-filter" onClick={() => setVideoTypeFilter("")} title="Clear video type filter">
+                {clientTypeLabel(typeFilter, workspaceTypeNames)} <X size={13}/>
+              </button>}
+              {booking && <button type="button" className="compact-filter" onClick={() => setBookingFilter(null)}
+                aria-label={`Clear ${booking} filter`} title={`Clear ${booking} filter`}>
+                {booking} <X size={13}/>
+              </button>}
               <div className="client-toolbar-actions">
                 <span className="client-result-count" aria-live="polite">
                   {clientRefreshFailedRoot === projectRoot && cachedClientNames.size > 0
@@ -3833,7 +3762,7 @@ export default function App() {
             onDragOver={screen === "sort" ? handleSortDragOver : undefined}
             scrollRef={tableScrollRef}
           >
-            <div className={`table client-list ${advancedMode ? "client-list-advanced" : ""}`}>
+            <div className={`table client-list client-compact ${advancedMode ? "client-list-advanced" : ""}`}>
               {showNewClientForm && <form className="table-row add-client-inline" aria-label="Create client" aria-busy={creatingClient} onSubmit={(event) => { event.preventDefault(); void handleAddClient(); }}>
                 <ClientIdentityEditor autoFocus value={newIdentity} disabled={creatingClient} onChange={setNewIdentity} />
                 <fieldset className="new-client-types" disabled={creatingClient}><legend>Client type</legend>
@@ -3902,6 +3831,7 @@ export default function App() {
                 >
                   Client {sortIcon("name")}
                 </button>
+                <span className="column-label">Guest</span>
                 <span className="column-label client-type-heading">Video type</span>
               </div>
               <div className="status-column-heading">
@@ -3915,7 +3845,7 @@ export default function App() {
                   Status {sortIcon("status")}
                 </button>
               </div>
-              <div className="actions-column-heading"><span className="column-label">Actions</span></div>
+
             </div>
             {loading && visibleClients.length === 0 && clients.length > 0 && (
               <div className="table-row">Loading…</div>
@@ -3932,6 +3862,8 @@ export default function App() {
                   key={client.path}
                   client={client}
                   index={section.start + sectionIndex}
+                  onFilterType={setVideoTypeFilter}
+                  onFilterBooking={setBookingFilter}
                   screen={screen}
                   frameIoProgress={frameIoProgress}
                   frameIoConfig={frameIoConfig}
@@ -3942,6 +3874,8 @@ export default function App() {
                   publishingClientPath={publishingClientPath}
                   clipPublishStates={clipPublishStates}
                   publishProgress={publishProgress?.client_path === client.path ? publishProgress : null}
+                  waitReason={client.export_status.approval_progress_phase === "Waiting for approval"
+                    ? approvalWaitReason(workspaceRoot, client.path, approvalPool) : null}
                   copyPercent={approvalCopyProgress(workspaceRoot, client.path, approvalPool)}
                   hoverClientRef={hoverClientRef}
                   workspaceTypeNames={workspaceTypeNames}
@@ -3961,6 +3895,12 @@ export default function App() {
                   pendingDrop={pendingClientDrops[client.path] ?? null}
                   creatingStudio={creatingStudioClients.has(client.path)}
                   studioRequest={studioRequests[client.path] ?? 0}
+                  projectTemplates={client.status !== "Not a client" && !cachedClientNames.has(client.name) &&
+                    (workspaceConfig
+                      ? projectClientTypes.some(type => type.features.includes("premiere_project") &&
+                          type.id.toLowerCase() === (client.client_type || parseClientLabel(client.name).type)?.toLowerCase())
+                      : /_(HUDDLE|EXHIBITOR|PRODUCT|MARIYAMEETS)$/i.test(client.path))
+                    ? workspaceLocalMappings : undefined}
                   actions={clientRowActions}
                 />
               ))}
@@ -3999,6 +3939,7 @@ export default function App() {
               </div>
             </div>
           )}
+          </div>
         </section>
       </div>}
 
@@ -4301,37 +4242,42 @@ export default function App() {
             setPendingPromotion(null);
           }}
         >
-          <header className="promotion-heading"><div><h2>Publish final</h2><p className="promotion-client-name">{parseClientLabel(pendingPromotion.name).name}</p></div><HelpLink topic="publish" /><button type="button" className="promotion-close" aria-label="Close publish dialog" onClick={()=>setPendingPromotion(null)}><X size={17}/></button></header>
+          <PublishHeading client={parseClientLabel(pendingPromotion.name).name} close={()=>setPendingPromotion(null)}/>
           <div className="promotion-content">
-          <nav className="cw-tabs cw-review-tabs promotion-tabs" role="tablist" aria-label="Publish views">
-            <button type="button" id="publish-main-tab" role="tab" aria-selected={promotionTab==='main'} aria-controls="publish-main-panel" onClick={()=>setPromotionTab('main')}><VideoIcon size={14}/>Main video</button>
-            {promotionClips.length>0&&<button type="button" id="publish-clips-tab" role="tab" aria-selected={promotionTab==='clips'} aria-controls="publish-clips-panel" onClick={()=>setPromotionTab('clips')}><Clapperboard size={14}/>Clips<span className="promotion-tab-count">{promotionClipSelection.size}/{promotionClips.length}</span></button>}
-          </nav>
           {(() => {
             const cleanVersion = pendingPromotion.export_status.versions.find(version=>version.version===pendingPromotion.export_status.latest_version);
-            const previewClip = promotionClips.find(clip=>clip.path===promotionClipPreview)??promotionClips[0];
+            const previewClip = promotionClips.find(clip=>clip.path===promotionClipPreview);
             const cleanPath = cleanVersion ? `${pendingPromotion.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${cleanVersion.relative_path.replace(/[\\/]+/g, "\\")}` : null;
-            const previewPath = promotionTab==='clips'?previewClip?.path:cleanPath;
-            return <div role="tabpanel" id={promotionTab==='main'?'publish-main-panel':'publish-clips-panel'} aria-labelledby={promotionTab==='main'?'publish-main-tab':'publish-clips-tab'} className={`promotion-workspace ${promotionTab==='clips'&&promotionClips.length?'has-clips':''}`}>
+            const previewPath = previewClip?.path ?? cleanPath;
+            const filename = pendingPromotion.export_status.latest_filename ?? "";
+            const output = pendingPromotion.name + "_FINAL" + filename.slice(filename.lastIndexOf("."));
+            return <div className={`promotion-workspace ${promotionClips.length ? "has-clips" : ""}`}>
+              <section>
+              <h3 className="publish-label">
+                <VideoIcon/>{previewClip ? "Clip preview" : "Final video"}{!previewClip && cleanVersion && <small>V{cleanVersion.version}</small>}
+                {previewClip && <button className="publish-edit" onClick={()=>setPromotionClipPreview(null)}>Back to V{cleanVersion?.version}</button>}
+              </h3>
               <article className="export-preview promotion-preview">
-                {previewPath?<div className="clip-review-stage promotion-review-stage"><InlineVideoPlayer key={previewPath} className="promotion-video-player" src={convertFileSrc(previewPath)}/></div>:<p className="promotion-preview-empty">{promotionTab==='clips'?'No clips available.':'Clean master unavailable. Refresh exports.'}</p>}
+                {previewPath?<div className="clip-review-stage promotion-review-stage"><InlineVideoPlayer key={previewPath} className="promotion-video-player" src={convertFileSrc(previewPath)}/></div>:<p className="promotion-preview-empty">Clean master unavailable. Refresh exports.</p>}
               </article>
-              {promotionTab==='clips'&&promotionClips.length>0&&<ClipReviewList label="Clips to publish" selected={previewClip?.path??''} items={promotionClips.map(clip=>({id:clip.path,name:clip.name,checked:promotionClipSelection.has(clip.name)}))} onSelect={setPromotionClipPreview} disabled={publishingClientPath===pendingPromotion.path} onToggle={id=>{const clip=promotionClips.find(item=>item.path===id);if(clip)setPromotionClipSelection(current=>{const next=new Set(current);if(next.has(clip.name))next.delete(clip.name);else next.add(clip.name);return next;});}}
-                header={<div className="promotion-selection-header"><label><input type="checkbox" aria-label="Include all clips" ref={input=>{if(input)input.indeterminate=promotionClipSelection.size>0&&promotionClipSelection.size<promotionClips.length;}} checked={promotionClipSelection.size===promotionClips.length} disabled={publishingClientPath===pendingPromotion.path} onChange={event=>setPromotionClipSelection(event.target.checked?new Set(promotionClips.map(clip=>clip.name)):new Set())}/><span>Include all</span></label><span>{promotionClipSelection.size} selected</span></div>}
-              />}
+              <div className="publish-filename">{previewClip ? "Clip · " + previewClip.name : output}</div>
+              </section>
+              {promotionClips.length>0&&<section><h3 className="publish-label"><Clapperboard/>Clips<small>{promotionClipSelection.size} of {promotionClips.length}</small></h3><ClipReviewList label="Clips to publish" selected={previewClip?.path??''} items={promotionClips.map(clip=>({id:clip.path,name:clip.name,checked:promotionClipSelection.has(clip.name)}))} onSelect={setPromotionClipPreview} disabled={publishingClientPath===pendingPromotion.path} onToggle={id=>{const clip=promotionClips.find(item=>item.path===id);if(clip)setPromotionClipSelection(current=>{const next=new Set(current);if(next.has(clip.name))next.delete(clip.name);else next.add(clip.name);return next;});}}
+                header={<div className="promotion-selection-header"><label><input type="checkbox" aria-label="Include all clips" ref={input=>{if(input)input.indeterminate=promotionClipSelection.size>0&&promotionClipSelection.size<promotionClips.length;}} checked={promotionClipSelection.size===promotionClips.length} disabled={publishingClientPath===pendingPromotion.path} onChange={event=>setPromotionClipSelection(event.target.checked?new Set(promotionClips.map(clip=>clip.name)):new Set())}/><span>Include all clips</span></label></div>}
+              /></section>}
             </div>;
           })()}
           {promotionError&&<p className="promotion-error" role="alert">{promotionError}</p>}
           </div>
           <div className="modal-actions promotion-actions">
-            <div className="promotion-publish-summary" aria-live="polite"><span><VideoIcon size={13}/>Main video</span>{promotionClipSelection.size>0&&<><Plus size={11} className="promotion-summary-plus"/><span><Clapperboard size={13}/>{promotionClipSelection.size} {promotionClipSelection.size===1?'clip':'clips'}</span></>}</div>
+            <PublishDestination path={pendingPromotion.path} summary={loadingClips ? "Checking clips…" : "Final video" + (promotionClipSelection.size ? ` + ${promotionClipSelection.size} ${promotionClipSelection.size===1?"clip":"clips"}` : "")}/>
             <button type="button" className="ghost promotion-cancel" autoFocus onClick={() => setPendingPromotion(null)}>
               Cancel
             </button>
             <button
               type="button"
               className="primary promotion-publish-button"
-              disabled={publishingClientPath===pendingPromotion.path||!pendingPromotion.export_status.versions.some((version) => version.version === pendingPromotion.export_status.latest_version)}
+              disabled={loadingClips||publishingClientPath===pendingPromotion.path||!pendingPromotion.export_status.versions.some((version) => version.version === pendingPromotion.export_status.latest_version)}
               onClick={() => void handlePromoteLatest(pendingPromotion)}
             >
               {publishingClientPath===pendingPromotion.path?<><LoaderCircle size={14} className="cf-spin"/><span>Publishing…</span></>:<><span>{(promotionError&&!promotionError.startsWith("Could not load clips:")||pendingPromotion.export_status.publish_failed)?"Retry publish":"Publish final"}</span><ArrowUpRight size={14}/></>}

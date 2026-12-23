@@ -1,0 +1,70 @@
+# Generate and publish thumbnails in Pepper
+
+Proposed 22 December 2026 · [Feature request 1](FEATURE_REQUESTS.md#1-generate-and-publish-thumbnails-in-pepper)
+
+For eligible main videos, prepare the thumbnail and copy while the video is in review. **Publish** is the single action that delivers the clean video, artwork and INFO.txt together to `04_FINAL`. Until then the previous delivery stays live. Either PC should eventually be able to complete the whole job with only Pepper installed.
+
+See the [editor and NAS implementation plan](THUMBNAIL_EDITOR_PLAN.md) and [ready-to-use kickoff prompt](THUMBNAIL_EDITOR_KICKOFF.md) for the agreed interaction and storage details.
+
+## What the editor sees
+
+1. **Export** the video as usual. Once the approval worker has committed the clean source and review files, prepare a shared draft in the background. Show **Thumbnail** beside Review for eligible clients. Keep review available even if preparation fails. No automatic browser launch.
+2. **Preparing** runs automatically for each eligible clean export. Extract its audio, match the client and create or resume its draft. Hide routine technical status. Surface waiting or failed work only where the editor needs to act. Eliminate the project picker, template selection, manual audio upload, batch import, folder linking, Save and Complete actions. Publish determines completion.
+3. **Three views** keep the editor compact. Double-click editable text in place. Client details and derived subtitles follow their sources. Advanced mode unlocks source corrections. Hover or focus a portrait for flip, size and reset. Keep filenames, version notices and timestamp review off Artwork. Description contains copy and independent chapters. Transcript pairs the selected clean export with searchable text and clickable timestamps. Capture a frame from that version with its source time recorded. Suggest previous headshots by guest and company and let the editor confirm a match. Keep the library separate from a client's draft. Move description templates to Settings. Protect linked description fields in both modes. Rewrite the selection or current prose around those fields. Preview, replace or cancel, with undo. Defer custom instructions. Make extra paid generation explicit.
+4. **Artwork** puts a large live canvas beside compact controls. Read video type from the selected Pepper client and show from its parent project, before generation. Use Huddle → Interviews, Exhibitor → Spotlight and Product → Product. Preserve the generator's show aliases (including Lisbon → SBC Summit and ICE → ICE Barcelona), Exhibitor subtitle “Company at Show” and Product company subtitle. Pass the same resolved context to copy generation, preview and delivery. Preserve manual overrides when reopening a draft. Flag missing or conflicting metadata instead of silently selecting the first show. Load sponsorship, logos and ordered people from the client. Keep per-guest visibility, independent crop and positioning, front-to-back order and matching lower thirds. Support headshot cutout, frame selection and supplied images where applicable.
+5. **Publish** opens a compact preview of the selected version, clean video, thumbnail, exact filenames, destination and INFO.txt. Include vertical artwork when selected and supported. Keep the action visible and explain any missing item with a link to fix it. Allow manually completed artwork and copy if AI is unavailable. Only enable final confirmation for a complete, reviewed package. Draft saves never touch FINAL. Show video and draft revisions in delivery history.
+
+Use the standard portrait feather throughout Pepper. Remove the half-feather option. Huddle branding follows Pepper's client setting (Paid uses the standard logo, Sponsored uses the sponsor lockup). Read it again on client refresh and before delivery. Keep this setting out of draft controls and do not infer it from filenames when a client flag exists. Preserve historical deliveries as rendered.
+
+## When a new version arrives
+
+If V3 arrives while B edits V2, let B save V2. Leave any published V2 package intact. Create a separate V3 draft from a saved V2 revision and show which revision was used. Offer to bring in later V2 edits explicitly. Never switch the open editor silently or mix versions at Publish.
+
+- **Same audio and timing** · Compare the decoded audio hash and its time alignment to the video, including offsets and duration. Reuse the transcript, chapters and copy without paid calls. Keep the chosen artwork and flag any frame taken from the old video for review.
+- **Timing edits** · Store the description body, chapter labels and timestamps separately. Use the generator's `splitDescriptionSections` and `combineDescriptionSections` as the starting point. Preserve the original text for ambiguous legacy formats. Match each chapter to its spoken passage in the new timestamped transcript. Offer **Update timestamps** with a playable before/after comparison. Keep the editor's wording. Never apply a blanket offset after cuts.
+- **Changed content** · Flag removed, reordered or uncertain chapters, quotes and potentially outdated copy. Let editors review, rename, remove or regenerate just the affected sections. Preserve manual text until accepted. Check that final chapter times are ordered and within the new video. Never publish unresolved old timings.
+- **Cost control** · Proposed default is automatic preparation for the first eligible export. For revisions with changed audio, prepare the WAV and draft automatically, then offer **Refresh transcript** on the chosen version before spending on intermediate cuts. No automatic rewrite of the headline or description. Ignore obsolete jobs and never overwrite edits made while waiting.
+
+## What already exists
+
+- The [21 December handover](RENDER_POOL_PROGRESS.md#21-december-2026---thumbnail-handover-to-pc-a) supersedes the older approval-only deployment notes. Pepper signals the shared inbox after Publish. PC A runs recovery every five minutes and calls the local thumbnail API. Keep n8n off. The handover left physical B and a real paid run unverified.
+- [Render Pool phases 5 and 6](RENDER_POOL_PLAN.md#5-deferred-workstream---shared-thumbnail-projects-and-editing-handover) have isolated prototypes in `C:\Coding\thumbnail-render-pool-dev`. Reuse shared revisions, editing handover, migration and paid-request tests after comparing them with the shipped worker. The two-process tests on A used mocked external calls. They do not establish two-PC production readiness.
+- Use `C:\Coding\thumbnail_decoupled` as the reference. Extract the reusable TypeScript renderer, identity, crop and lower-third logic into Pepper components. Port the relevant App.tsx behaviours incrementally. Package the Python processing functions and required models behind Pepper's worker interface. Keep Pepper builds independent of sibling checkouts and localhost browser URLs.
+
+## Delivery sequence
+
+**Artwork decision, 22 December.** Keep the existing generator artwork with Pepper controls. Use the [prototype](prototypes/thumbnail/main.jsx) and [comparison page](prototypes/thumbnail/checks.html) for horizontal parity. Run `node prototypes/thumbnail/serve.mjs` and visit `http://127.0.0.1:5198/checks.html`. Cache feather masks independently of position, reuse the portrait composite for text changes and use the completed frame in Publish. The prototype reads local generator assets and lower-third code. Package these independently for Pepper. Keep the full reference renderer in tests only. Verify multi-guest, vertical, WebView2 and delivered JPEGs separately before release.
+
+### 1. Prove the right project opens
+
+- Trace [Publish](src-tauri/src/lib.rs), [ingestion](tools/render-pool/thumbnail.mjs), [the dialog](src/App.tsx) and [client navigation](src/components/ClientWorkspace.tsx). Capture anonymised reference projects and expected exports for a sponsored multi-guest Huddle, Exhibitor and Product. Check actual deployed assets and font versions against the source.
+- Today [approval](tools/render-pool/approval.mjs) retains the clean video in `03_EXPORTS/APPROVAL/PENDING`. The thumbnail worker currently extracts the WAV from FINAL. Trigger preparation after successful approval file commit, independently of Frame.io acceptance. Recover missed events by scanning eligible committed pending sources, respecting cutoffs. Do not backfill historical exports automatically.
+- Bind the workspace, stable client identity, asset key, export version and verified clean source SHA-256 from the review manifest to an explicit draft ID. Resolve the pending file after moves and validate it before use. Use the clean video for playback and frame extraction. Reuse an existing WAV only with verified provenance, otherwise extract once to version-specific storage under `03_EXPORTS/AUDIO`. Preserve old IDs and collision mappings. Require review for ambiguous matches.
+- Replace the post-Publish signal and FINAL recovery scan for migrated workspaces together. Prevent duplicate jobs from older PCs, repeated notifications and identity refreshes. Keep per-version progress, exclusions, stability checks and processed history. Only EXHIBITOR, HUDDLE and PRODUCT auto-process. Preserve existing video-only delivery for other types and the separate clips workflow.
+- **First demo** · Export a fixture and reopen its transcript, copy and preview after restart without writing to FINAL. Test same-name replacement, a visual-only change, an intro trim, a mid-video cut and a deleted chapter. Verify preserved edits, correct timing suggestions and paid-call counts using recorded responses.
+
+### 2. Save and resume from either PC
+
+- Port Phase 5 to an isolated NAS root. Store immutable project revisions and referenced assets under the workspace's shared thumbnail project store. Keep SQLite indexes local and rebuildable. Preserve original IDs, history, audio, transcript segments, guest assets, branding and layouts. Inventory browser-local drafts separately before migration.
+- One editor holds control. The other sees read-only updates and can request handover. Flush edits before transfer, reject stale saves and delivery, and retain unsynced local work for recovery after disconnection. Reject automated overwrites of human changes.
+- **Pass when** real A and B can exchange a draft, survive simultaneous saves, network loss and restart, and reopen identical artwork without any additional generation. Report missing assets explicitly.
+
+### 3. Finish and deliver inside Pepper
+
+- Implement Copy and Artwork using the same render path for preview and export. Compare WebView2 output with the reference at export resolution, checking fonts, line breaks, sponsor rules, guest stacking, cropping and lower thirds.
+- Preserve the generator's exact stem rules for `<stem>_THUMBNAIL.jpg`, `<stem>_THUMBNAIL_VERTICAL.jpg` and shared `INFO.txt`, including Product title rules. Warn before replacing existing files or changing shared text during vertical delivery.
+- Stage the verified clean video, rendered artwork and approved INFO.txt outside FINAL. Under the shared publish lock recheck the source hash, selected version, draft revision and editing rights. Record a recoverable attempt, archive the previous package together and install the new files with the video last. Commit the delivery record only after verifying every file. Preserve unrelated files and clips. Defer notifications and Sheets updates until success.
+- Multiple files on SMB cannot be assumed to switch atomically. Make Pepper readers respect the attempt marker. Test failure at each replacement, NAS loss, simultaneous Publish and a newer export arriving during staging. Recover or restore the complete previous package before reporting success. Verify republish and Advanced unpublish archive the matching set, retain drafts and never discard unrelated files.
+
+### 4. Package processing and remove the host dependency
+
+- Bring audio extraction, transcription, descriptions, headlines, quotes, frame extraction and headshot processing into the signed Pepper distribution. Verify model and font redistribution, package size, clean installation, CPU fallback and offline asset availability. Inventory Sheets sync, conflict resolution, completion actions and notifications. Preserve required integrations and replace browser-only project links before retirement.
+- Start with A as the sole processing owner. Port Phase 6 checkpoints down to each actual paid submission, including chunks and fallbacks. Reconcile existing pending requests before switching. Persist intent before sending and response before advancing. Stop on unknown outcomes. Offer another potentially charged attempt only after explicit review. Verify retained audio exists before offering audio retry.
+- Enable B processing only after testing shared job ownership, local credential setup and recovery with A offline. Keep credentials off the NAS. Never run competing legacy and new ingesters against the same jobs.
+- **Pass when** a clean packaged install runs from export through combined Publish with both thumbnail containers unavailable in isolation. Test A alone, B alone and both competing, including crashes around paid calls. Count mock submissions, then separately verify an authorised real job.
+
+### 5. Migrate and retire Docker
+
+Inventory and back up the database consistently, assets, browser drafts, processing records and configuration. Rehearse restore and migration on a copy. Compare counts, IDs, asset hashes and representative renders. Resolve exceptions before switching writers.
+
+At an agreed cutover, drain outstanding work, freeze legacy writes, reconcile the final changes and switch one workspace. Verify existing and fresh projects on both PCs. For rollback, pause new writers, preserve and reconcile post-switch edits and paid records, restore the verified old service and return ingestion to A only. Keep n8n disabled. Retire only thumbnail-api, thumbnail-web and their startup entries after acceptance and a successful rollback rehearsal. Preserve backups and unrelated services.

@@ -172,7 +172,7 @@ async function exists(name) {
 }
 async function sha(name) {
     const hash = createHash("sha256");
-    for await (const chunk of createReadStream(name)) hash.update(chunk);
+    for await (const chunk of createReadStream(name, { highWaterMark: 1024 * 1024 })) hash.update(chunk);
     return hash.digest("hex");
 }
 const optionalHash = async name => await exists(name) ? sha(name) : null;
@@ -244,10 +244,11 @@ async function publishStagedReview() {
     const {assetKey, version} = assetVersion(input);
     const moves = [];
     const superseded = [];
-    async function move(kind, from, to, optional = false) {
+    async function move(kind, from, to, optional = false, expectedHash = null) {
         if (optional && !await exists(abs(from))) return;
         if (!moves.some(m => m.from === to) && await exists(abs(to))) throw new Error("Destination occupied");
-        moves.push({kind, from, to, hash: await sha(abs(from))});
+        // The worker verifies the actual bytes before and after every move.
+        moves.push({kind, from, to, hash: expectedHash ?? await sha(abs(from))});
     }
     let outputHash;
     if (plan.existing) {
@@ -281,7 +282,7 @@ async function publishStagedReview() {
             await move("identity-sidecar", video + ".frameio.json", archive + "/" + name + ".frameio.json", true);
         }
         await move("manifest", privateDir + "/review.json", json);
-        await move("video", staged, video);
+        await move("video", staged, video, false, outputHash);
     }
 
     async function older(dir, approvals) {
@@ -301,7 +302,7 @@ async function publishStagedReview() {
         }
     }
     await older(review, true);
-    if (input !== pending) await move("pending", input, pending);
+    if (input !== pending) await move("pending", input, pending, false, sourceHash);
     await older(review + "/PENDING", false);
     state.frameio[assetKey] = {...state.frameio[assetKey], assetKey, version, superseded, status: "pending"};
     state.processed[portable(input)] = {fingerprint: plan.stamp, output: portable(video), manifest: portable(json),

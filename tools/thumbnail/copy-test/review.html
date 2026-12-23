@@ -1,0 +1,84 @@
+﻿<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pepper · Copy review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3ee;color:#202724;font:16px/1.48 "Segoe UI",sans-serif}main{max-width:1550px;margin:auto;padding:28px 4vw 80px}header,nav,.line,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #cacfc7;padding-bottom:16px;justify-content:space-between}strong{letter-spacing:.08em;font-size:13px}small,summary{color:#55665f}h1{letter-spacing:-.04em;font-size:clamp(27px,3vw,42px);margin:18px 0 4px}p{margin:8px 0 16px}button,textarea{font:inherit;color:inherit;border:1px solid #bfc9c0;border-radius:7px;padding:8px 14px;background:white}button,summary{cursor:pointer}button:hover,button[aria-pressed=true]{background:#d9eee5;border-color:#286a53}button[aria-pressed=true]:before{content:"✓ "}button.primary{background:#204f42;color:white}button:disabled{opacity:.45;cursor:default}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:16px;margin:20px 0}article{display:flex;flex-direction:column;background:white;padding:22px;border:1px solid #d6dbd4;border-radius:12px}article b{color:#216149}h2{font:600 27px/1.1 Georgia,serif;margin:16px 0 8px;text-wrap:balance}h3{font-size:17px;font-weight:500;margin:0 0 16px;color:#4a6159}article div{min-height:165px}hr{width:100%;border:none;border-top:1px solid #ddd;margin:20px 0 8px}ul{padding-left:20px;margin-top:0}li{margin:6px 0}article button:last-of-type{margin-top:auto}textarea{display:block;width:100%;margin:12px 0}details p{max-height:290px;overflow:auto;max-width:90ch;white-space:pre-wrap}aside{padding:14px 0;color:#a3461f}footer{justify-content:space-between}#results{margin-top:22px}table{background:#fff;width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px;border-bottom:1px solid #ddd}#results{overflow:auto}
+</style>
+<main>
+<header><strong>PEPPER &nbsp; / &nbsp; COPY REVIEW</strong><small id="mode"></small></header>
+<h1 id="heading"></h1>
+<p>Pick the pair that earns a click from a trade reader and the description you would publish. Check the recording transcript for unsupported claims. You can reject either category.</p>
+<details id="source"><summary>Read the transcript</summary><p></p></details>
+<section id="cards"></section>
+<nav id="reject"></nav>
+<textarea id="notes" rows="2" aria-label="Review notes" placeholder="What felt generic, inaccurate or worth keeping?"></textarea>
+<footer><nav><button id="prev">Previous</button><button id="next">Next clip</button></nav><nav><small id="progress"></small><button id="reveal" class="primary">Reveal results</button></nav></footer>
+<div id="results"></div>
+</main>
+<script>
+const {action,review}=/*DATA*/;
+const $=id=>document.getElementById(id);
+const add=(parent,tag,value)=>{const el=document.createElement(tag);el.textContent=value;parent.append(el);return el};
+const fields=["pair","description"];
+let index=0,revealed=false;
+const key="pepper.review."+action+review.map(r=>r.entries.map(c=>c.headline+c.description+c.model).sort().join("|")).join("|");
+let votes=review.map(()=>({}));
+try{votes=JSON.parse(localStorage.getItem(key))||votes}catch{}
+function save(){try{localStorage.setItem(key,JSON.stringify(votes))}catch{$("progress").textContent="Browser storage unavailable"}}
+function pick(parent,field,entry,label){
+ const button=add(parent,"button",label);
+ button.setAttribute("aria-pressed",votes[index][field]===entry);
+ button.disabled=revealed;
+ button.onclick=()=>{votes[index][field]=entry;save();render()};
+}
+function render(){
+ const {source,entries}=review[index];
+ $("mode").textContent=action==="preview"?"Practice · saved copy and a hand-written example":(index+1)+" / "+review.length+"  ·  "+(revealed?"Results":"Blind review");
+ $("heading").textContent=source.company+" · "+source.format;
+ $("source").querySelector("p").textContent=source.transcript;
+ $("cards").replaceChildren();
+ entries.forEach((c,i)=>{
+  const card=add($("cards"),"article","");
+  add(card,"b",revealed?c.model:"Option "+String.fromCharCode(65+i));
+  const pair=add(card,"div","");
+  add(pair,"h2",c.headline);add(pair,"h3",c.subtitle);
+  pick(card,"pair",c.model,"Best title pair");
+  add(card,"hr","");add(card,"p",c.description);
+  const ul=add(card,"ul","");c.highlights.forEach(h=>add(ul,"li",h));
+  pick(card,"description",c.model,"Best description");
+  if(revealed){
+    if(c.flags.length)add(card,"aside",c.flags.join(" · "));
+    if(c.actual)add(card,"small",c.actual+" · "+(c.ms/1000).toFixed(1)+"s · ~$"+c.usd.toFixed(4));
+    if(c.evidence){const d=add(card,"details","");add(d,"summary","Supporting passages");c.evidence.forEach(s=>add(d,"p",s))}
+  }
+ });
+ $("reject").replaceChildren();
+ pick($("reject"),"pair","Reject","Reject all title pairs");
+ pick($("reject"),"description","Reject","Reject all descriptions");
+ $("notes").value=votes[index].notes||"";
+ $("prev").disabled=index===0;$("next").disabled=index===review.length-1;
+ const done=votes.filter(v=>v.pair&&v.description).length;
+ $("progress").textContent=done+" of "+review.length+" reviewed";
+ $("reveal").disabled=done!==review.length||revealed;
+}
+$("notes").oninput=e=>{votes[index].notes=e.target.value;save()};
+function move(step){index+=step;$("source").open=false;render();scrollTo(0,0)}
+$("prev").onclick=()=>move(-1);$("next").onclick=()=>move(1);
+$("reveal").onclick=()=>{
+ revealed=true;render();
+ const table=add($("results"),"table","");
+ const row=table.insertRow();
+ for(const h of ["Source","Title wins","Description wins","Est. total USD","Mean seconds"])add(row,"th",h);
+ for(const name of [...review[0].entries.map(c=>c.model),"Reject"]){
+  const data=review.flatMap(r=>r.entries.filter(e=>e.model===name&&e.actual));
+  const tr=table.insertRow();
+  for(const val of [name,...fields.map(f=>votes.filter(v=>v[f]===name).length),data.length?data.reduce((s,e)=>s+e.usd,0).toFixed(4):"—",data.length?(data.reduce((s,e)=>s+e.ms,0)/1000/data.length).toFixed(1):"—"])add(tr,"td",val);
+ }
+ const download=add($("results"),"button","Save review notes");
+ download.onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(review.map((r,i)=>({id:r.id,...votes[i]})),null,2)],{type:"application/json"}));a.download="pepper-copy-votes.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+};
+render();
+</script>
+</html>

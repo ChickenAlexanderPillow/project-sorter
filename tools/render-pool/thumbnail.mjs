@@ -726,6 +726,41 @@ export async function run(options) {
 	const inbox = path.join(root, pool, 'thumbnail-inbox');
 	opts.exclusions = (await readOptional(path.join(root, pool, 'thumbnail-exclusions.txt'))) ?? '';
 	const counts = { eligible: 0, completed: 0, waiting: 0, errors: [] };
+	const native = await readOptional(path.join(root, '.pepper', 'native-thumbnail.json'));
+	if (native !== undefined) {
+		// Approval commits watcher state last. Recover independently of client refresh.
+		if (dryRun || !JSON.parse(native).fixture) return counts;
+		const url = new URL(import.meta.url.endsWith('/tools/render-pool/thumbnail.mjs')
+			? '../../src-tauri/resources/media-tools/thumbnail.mjs' : '../media-tools/thumbnail.mjs', import.meta.url);
+		const { worker } = await import(url.href);
+		const clients = new Set();
+		const hints = [];
+		const entries = await directory(inbox).then(dir => fs.readdir(dir, { withFileTypes: true })).catch(error => {
+			if (error.code === 'ENOENT') return [];
+			throw error;
+		});
+		for (const entry of entries) {
+			if (!entry.isFile() || !/^(?:native-)?[a-f0-9]{32}\.json$/.test(entry.name)) continue;
+			const signal = path.join(inbox, entry.name);
+			clients.add(await fs.readFile(signal, 'utf8'));
+			hints.push(signal);
+		}
+		if (recovery) for await (const key of discover(root)) clients.add(key);
+		for (const key of clients) {
+			if (!/_(HUDDLE|PRODUCT|EXHIBITOR)$/i.test(key)) continue;
+			try {
+				const client = await clientDirectory(root, key);
+				if (!await readOptional(path.join(client, '03_EXPORTS/_state/approval-watcher.json'))) continue;
+				counts.eligible++;
+				if (worker(client, { action: 'prepare' }).skipped) counts.waiting++;
+				else counts.completed++;
+			} catch (error) {
+				counts.errors.push({ key, reason: error.message });
+			}
+		}
+		for (const signal of hints) await fs.unlink(signal);
+		return counts;
+	}
 	if (!dryRun) {
 		await ensureApiHealthy(api);
 		await directory(inbox);

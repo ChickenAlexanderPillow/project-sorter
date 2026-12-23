@@ -8,7 +8,7 @@
   min-height: 28px;
   border: 0;
   padding: 5px 8px;
-  border-radius: 5px;
+  border-radius: var(--pepper-radius-control);
   background: transparent;
   color: #bcbcbc;
   font: inherit;
@@ -31,7 +31,7 @@ button.ph-link:hover,
   background: #222;
   border: 1px solid #484848;
   box-shadow: 0 16px 72px #0008;
-  border-radius: 9px;
+  border-radius: var(--pepper-radius-control);
   padding: 0;
   overflow: hidden;
   font-size: 13px;
@@ -97,7 +97,7 @@ button.ph-link:focus-visible {
 .ph nav label {
   background: #262626;
   border: 1px solid #484848;
-  border-radius: 5px;
+  border-radius: var(--pepper-radius-control);
   padding: 0 10px;
   color: #aaa;
 }
@@ -186,7 +186,7 @@ button.ph-link:focus-visible {
 .ph aside {
   align-items: flex-start;
   padding: 12px 15px;
-  border-radius: 5px;
+  border-radius: var(--pepper-radius-control);
   background: #2e3033;
   font-size: 13px;
   margin: 16px 0;
@@ -229,7 +229,7 @@ button.ph-link:focus-visible {
   cursor: zoom-in;
   padding: 0;
   border: 1px solid #484848;
-  border-radius: 6px;
+  border-radius: var(--pepper-radius-control);
   max-width: 100%;
   margin: auto;
 }
@@ -249,7 +249,7 @@ button.ph-link:focus-visible {
   height: 27px;
   background: #181818e6;
   border: 1px solid #ffffff42;
-  border-radius: 5px;
+  border-radius: var(--pepper-radius-control);
   color: #eee;
 }
 .ph-picture:is(:hover, :focus-visible) .ph-zoom-icon {

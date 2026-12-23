@@ -1,0 +1,17 @@
+﻿# Implementation prompt for Pepper
+
+Copy the following into a new coding session in C:\Coding\project-sorter.
+
+---
+
+Implement the native Pepper thumbnail editor and publishing workflow. Read THUMBNAIL_EDITOR_PLAN.md and THUMBNAIL_PLAN.md first, then inspect the current checkout, applicable instructions and existing work. Preserve unrelated changes. Use the editor plan for interaction and storage decisions and the master plan for processing, handover, migration and delivery. Implement and test the workflow in stages. Keep a checklist updated with evidence and remaining gaps.
+
+Run node prototypes/thumbnail/serve.mjs and inspect http://127.0.0.1:5198/ and /checks.html. Use the original generator artwork and Pepper UI. Ignore the alternate redesign. Compare C:\Coding\thumbnail_decoupled\frontend\src\App.tsx and its renderer with the prototype and check the existing shared revision work in C:\Coding\thumbnail-render-pool-dev if available. Reuse isolated, tested logic. Avoid importing the monolith, hardcoding sample data or requiring sibling checkouts at runtime.
+
+1. Trace ClientWorkspace, clientIdentity, handlePromoteLatest, signal_thumbnail, approval.mjs and thumbnail.mjs. Build a fixture-backed path from a committed clean approval export to a versioned, reopenable draft before FINAL. Verify WAV provenance or extract once. Keep review available. Handle retries and disable duplicate FINAL ingestion for migrated workspaces. Derive type and Paid or Sponsored from the client and show from its project.
+2. Implement Artwork, Description and Transcript in Pepper. Match the generator, including right-hand title, full feathering and multi-guest lower thirds. Omit half right-edge feather. Make canvas elements highlight on hover and editable text work inline. Put Flip, size and Reset on the hovered or focused portrait only. Remove filename, ratio, history and timestamp rows from Artwork. Keep rewrite icon-only with selection, preview and undo. Defer custom prompts.
+3. Implement structured description variables and protected editing in both modes. Change identity through the source fields in Pepper's existing Advanced mode. Keep company links and ordered guest IDs stable. Resolve copy consistently for clipboard, preview and INFO.txt. Preserve drafts across versions and review timestamp-only changes separately.
+4. Implement the shared NAS library outlined in the editor plan. Confirm the person once and automatically save every accepted new headshot for that person. Retain originals and versioned cutouts. Pin draft assets. Test same names, changed employers, concurrent saves, offline recovery, deduplication and cross-project reuse.
+5. Wire Publish to stage and verify the selected clean video, thumbnail JPEG and INFO.txt as one recoverable FINAL delivery. Preserve prior packages and drafts. Cover stale revisions, handover, failures between replacements, republish and Advanced unpublish. Keep other client types and Clips working.
+
+Use isolated workspaces, sample media and mocked external services for development. Do not change live NAS projects, spend credits, send notifications, release or retire the existing generator in this task. Run relevant frontend and Rust tests and builds, compare rendered outputs and inspect the running Pepper UI. Report the code changed, how to open it, actual checks performed and outstanding physical two-PC, live provider or packaging checks. Continue through all independently testable stages if external equipment is unavailable.

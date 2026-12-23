@@ -1,0 +1,72 @@
+.project-picker {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: min(320px, 37vw);
+}
+.project-picker > button:not(.cf-health-indicator) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  background: #2c2c2c;
+  color: #ddd;
+  border: 1px solid #444;
+  border-radius: var(--pepper-radius-control);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.project-picker > .pp-main { min-width: 0; }
+.project-picker:has(.pp-toggle) > .pp-main { border-radius: var(--pepper-radius-control) 0 0 var(--pepper-radius-control); }
+.project-picker > .cf-health-indicator { flex: 0 0 44px; margin-left: 4px; padding-inline: 3px; }
+.project-picker > button.pp-toggle {
+  border-radius: 0 var(--pepper-radius-control) var(--pepper-radius-control) 0;
+  border-left: 0;
+  padding-inline: 6px;
+}
+.project-picker > button:hover:not(:disabled, .cf-health-indicator),
+.project-picker:has(:popover-open) > .pp-toggle { background: #393939; color: #fff; }
+.pp-main svg, .pp-project small { flex: none; }
+.pp-main span, .pp-project span, .pp-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.pp-error { margin-left: 6px; color: #efaeae; font-size: 11px; max-width: 200px; }
+.pp-menu {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 16px));
+  margin: 0;
+  padding: 4px;
+  background: #282828;
+  border: 1px solid #484848;
+  border-radius: var(--pepper-radius-control);
+  box-shadow: 0 7px 20px #0006;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.pp-row { display: flex; align-items: center; border-radius: var(--pepper-radius-control); }
+.pp-row:hover, .pp-row:focus-within { background: #333; }
+.pp-row .pp-project, .pp-row .pp-reveal {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 5px 8px;
+  color: #ddd;
+  background: transparent;
+  border: 0;
+  border-radius: var(--pepper-radius-control);
+  font-size: 11px;
+  font-weight: 500;
+}
+.pp-row .pp-project { flex: 1; min-width: 0; justify-content: space-between; gap: 8px; }
+.pp-row .pp-project:hover:not(:disabled) { background: transparent; color: #fff; }
+.pp-row .pp-reveal:hover:not(:disabled) { background: #414141; color: #fff; }
+.pp-row small { color: #aaa; font-size: 10px; }

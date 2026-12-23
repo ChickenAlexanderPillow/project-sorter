@@ -54,7 +54,6 @@ export function StudioPanel({ clientPath, clientName, onSettings, refreshKey = 0
       if (request.current !== current) return;
       setRows(saved);
       setConnected(status === 'connected');
-      setRemote([]);
       if (status === 'connected') {
         const events = await invoke<Remote[]>('restream_list_studios').catch(err => {
           if (request.current === current) setConnectionError(String(err));
@@ -74,7 +73,7 @@ export function StudioPanel({ clientPath, clientName, onSettings, refreshKey = 0
             } catch { /* Keep the saved link when a remote session is unavailable. */ }
           }
         }
-      }
+      } else setRemote([]);
     } catch (err) {
       if (request.current === current) setError(String(err));
     } finally {
@@ -83,7 +82,6 @@ export function StudioPanel({ clientPath, clientName, onSettings, refreshKey = 0
   };
 
   useEffect(() => {
-    setRows([]);
     setMailMenu(null);
     setDeleting(null);
     setCreating(false);
@@ -231,7 +229,7 @@ export function StudioPanel({ clientPath, clientName, onSettings, refreshKey = 0
 
   return <section className="studio-panel" aria-label="Studio sessions" aria-busy={busy}>
     <header className="studio-list-heading">
-      <span>Sessions <small>{rows.length}</small></span>
+      <span>{rows.length === 1 ? "Session" : "Sessions"}{rows.length > 1 && <small>{rows.length}</small>}</span>
       <div className="studio-list-actions">
         <button type="button" className="frameio-icon-button" title="Refresh sessions" aria-label="Refresh sessions" onClick={() => void load(true)} disabled={loading || busy}><RefreshCw size={13} className={loading ? 'cf-spin' : ''} /></button>
         <button type="button" className="studio-secondary" disabled={loading || busy || creating} onClick={() => { setCreating(true); setError(''); }}><Plus size={13} />New session</button>
@@ -255,7 +253,7 @@ export function StudioPanel({ clientPath, clientName, onSettings, refreshKey = 0
     <div className="studio-sessions">
       {rows.map((item, index) => <article className="studio-session-row" key={item.event_id}>
         <div className="studio-session-info">
-          <h3><a href={item.url} title="Open Studio" onClick={event => { event.preventDefault(); void open(item.url); }}>Session {index + 1}</a></h3>
+          <h3><a href={item.url} title="Open Studio" onClick={event => { event.preventDefault(); void open(item.url); }}>{item.title || `Session ${index + 1}`}</a></h3>
           <a href={item.url} title={item.url} onClick={event => { event.preventDefault(); void open(item.url); }}>{item.url.replace(/^https?:\/\//, '')}</a>
         </div>
         {item.status && item.status.toLowerCase() !== 'draft' && <span className="studio-status">{item.status.replace(/[_-]/g, ' ')}</span>}
