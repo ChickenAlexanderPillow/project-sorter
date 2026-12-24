@@ -17,7 +17,11 @@ $expected = @{}
 foreach ($item in $manifest.files.PSObject.Properties) {
     $expected["resources\approvals\$($item.Name)"] = $item.Value
 }
-foreach ($name in 'ffprobe.exe','FFmpeg-README.txt','README.md','LICENSE.txt') {
+$mediaTools = @(
+    'ffprobe.exe', 'FFmpeg-README.txt', 'README.md', 'LICENSE.txt',
+    'copy.mjs', 'editorial.mjs', 'exhibitor.txt', 'library.mjs', 'thumbnail.mjs'
+)
+foreach ($name in $mediaTools) {
     $expected["resources\media-tools\$name"] = (Get-FileHash "src-tauri/resources/media-tools/$name").Hash
 }
 foreach ($path in $expected.Keys) {
