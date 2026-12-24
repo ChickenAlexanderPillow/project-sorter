@@ -521,7 +521,33 @@ fn merge_owned_notes(machine: &str, base: &[ClientEditNoteTask], tasks: &[Client
     // Keep protected rows in their original slots even after drag sorting.
     merged.retain(|t| !protected(&t.id));
     for (index, task) in remote.iter().enumerate().filter(|(_, t)| protected(&t.id)) {
-        merged.insert(index.min(merged.len()), task.clone());
+        // Only replay status changes against IDs still present on disk.
+        // A teammate may have edited the note or added markers since load.
+        let mut saved = task.clone();
+        if let (Some(before), Some(local)) = (
+            base.iter().find(|t| t.id == task.id),
+            tasks.iter().find(|t| t.id == task.id),
+        ) {
+            let mut markers = saved.references.iter_mut().filter(|r| !r.timecode.is_empty()).peekable();
+            if markers.peek().is_none() {
+                if local.completed != before.completed {
+                    saved.completed = local.completed;
+                }
+            } else {
+                for marker in markers {
+                    if let (Some(old), Some(new)) = (
+                        before.references.iter().find(|r| r.id == marker.id),
+                        local.references.iter().find(|r| r.id == marker.id),
+                    ) {
+                        if old.completed != new.completed {
+                            marker.completed = new.completed;
+                        }
+                    }
+                }
+                saved.completed = saved.references.iter().filter(|r| !r.timecode.is_empty()).all(|r| r.completed);
+            }
+        }
+        merged.insert(index.min(merged.len()), saved);
     }
     merged
 }
@@ -727,11 +753,34 @@ mod tests {
         forged.owner = "B".into();
         forged.completed = true;
         let both = merge_owned_notes("B", &first, &[forged, note("b","New")], &first);
-        assert_eq!(both[0],first[0]);
+        let mut done = first.clone();
+        done[0].completed = true;
+        assert_eq!(both[0],done[0]);
+        assert_eq!(merge_owned_notes("B",&done,&first,&done),first);
         assert_eq!(both[1].owner,"B");
-        assert_eq!(merge_owned_notes("B",&both,&[],&both),first);
+        assert_eq!(merge_owned_notes("B",&both,&[],&both),done);
         assert_eq!(merge_owned_notes("B", &first, &both, &[]), both[1..]);
         assert_eq!(merge_owned_notes("A",&first,&[note("a","Updated")],&both)[0].text,"Updated");
+    }
+
+    #[test]
+    fn notes_teammate_marker_status_preserves_concurrent_content() {
+        let mut original = note("a","Original");
+        original.owner = "A".into();
+        original.references = ["one", "two"].map(|id| serde_json::from_value(serde_json::json!({
+            "id":id, "relative_path":"a.mp4", "name":"a", "timecode":"00:01", "text":"Instruction"
+        })).unwrap()).to_vec();
+        let mut remote = original.clone();
+        remote.text = "Updated".into();
+        remote.references[1].completed = true;
+        let mut local = original.clone();
+        local.references[0].completed = true;
+        local.references[0].timecode = "00:09".into();
+        local.references.pop();
+        let merged = merge_owned_notes("B", &[original], &[local], &[remote.clone()]);
+        remote.references[0].completed = true;
+        remote.completed = true;
+        assert_eq!(merged, vec![remote]);
     }
 
     #[test]

@@ -11,7 +11,11 @@ required. Keep Pepper running on each participating PC.
 ### Desktop development uses this PC's live worker
 
 Close installed Pepper and wait for its worker to finish. Run `npm run tauri dev` (also available as `npm run dev:pool`)
-from the repository root. This builds and checks the worker, then opens dev
+from the repository root. The first launch builds and checks the worker. Later
+launches reuse it while the worker inputs, checks, manifest and packaged files
+match the verified hashes in `src-tauri/target/pepper-dev-worker.json`. Remove
+that file to force a fresh build and check. Release packaging is independent.
+Dev opens
 with the production identity, settings and **live NAS queue**. Real jobs can be
 claimed and published. The existing thumbnail opt-in also applies. Frontend
 hot reload stays enabled. Restart for Rust or worker edits. Close dev and

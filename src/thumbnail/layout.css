@@ -98,7 +98,7 @@
   position: relative;
 }
 .nt .nt-border {
-  border: 1px solid #444;
+  border: 1px solid transparent;
   background: #262626;
   color: #ddd;
 }
@@ -203,7 +203,7 @@
   padding: 18px 20px;
   background: #222;
   border-radius: var(--pepper-radius-control);
-  border: 1px solid #393939;
+  border: 1px solid transparent;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -226,7 +226,7 @@
 .nt .nt-note + .nt-note,
 .nt details {
   margin-top: 14px;
-  border-top: 1px solid #393939;
+  border-top: 0;
   padding-top: 10px;
 }
 .nt summary {
@@ -255,7 +255,7 @@
   white-space: pre-wrap;
 }
 .nt .nt-description .writing {
-  border-bottom: 1px solid #383838;
+  border-bottom: 0;
   padding-bottom: 16px;
   margin-bottom: 16px;
 }

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Check } from "lucide-react";
 import type { ClientInfo, ClientScanProgress, PublishProgress } from "../App";
-import { projectTitle, type Project } from "./ProjectSwitcher";
+import { projectTitle, type Project } from "./projectTitle";
 import { companyLabel } from "./clientIdentity";
 import { parseClientLabel } from "./ClientLabel";
 import { approvalCandidate } from "./approvalCandidate";

@@ -18,7 +18,22 @@ export function rebaseNotes(base: NoteTask[], local: NoteTask[], remote: NoteTas
     const before = base.find(item => item.id === task.id);
     if (same(task, before)) continue;
     const index = result.findIndex(item => item.id === task.id);
-    if (result[index]?.read_only || task.read_only) continue;
+    if (result[index]?.read_only || task.read_only) {
+      // Reapply only pending checkmarks to the latest owner's content.
+      if (!before || index < 0) continue;
+      const saved = result[index];
+      const references = saved.references.map(ref => {
+        const old = before.references.find(r => r.id === ref.id);
+        const next = task.references.find(r => r.id === ref.id);
+        return ref.timecode && old && next && !!old.completed !== !!next.completed
+          ? { ...ref, completed: !!next.completed } : ref;
+      });
+      const markers = references.filter(ref => ref.timecode);
+      const completed = markers.length ? markers.every(ref => ref.completed)
+        : task.completed !== before.completed ? task.completed : saved.completed;
+      result[index] = { ...saved, references, completed };
+      continue;
+    }
     if (index < 0 || !before) {
       if (index < 0) result.push(task); else result[index] = task;
       continue;

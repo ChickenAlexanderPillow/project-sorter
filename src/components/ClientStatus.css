@@ -17,9 +17,9 @@
 .ps-segments i[data-lit=true] { background: currentColor; }
 .ps-meter i { background: #c2cbd4; transition: width 150ms linear; }
 .ps-meter[data-moving=true] i { animation: ps-sweep 1.3s ease-in-out infinite alternate; }
-.ps-signal.paused .ps-meter { background: repeating-linear-gradient(115deg,#806947 0 3px,#433a2c 3px 6px); }
+:is(.ps-signal,.ps-mini).paused .ps-meter { background: repeating-linear-gradient(115deg,#806947 0 3px,#433a2c 3px 6px); }
 .ps-explain { opacity: 0; transform: translateY(2px); font-size: 11.5px; font-weight: 600; line-height: 1.25; }
-.ps-signal:is(:hover,:focus-visible) .ps-rest { opacity: 0; transform: translateY(-2px); }
+.ps-signal:not(.done):is(:hover,:focus-visible) .ps-rest { opacity: 0; transform: translateY(-2px); }
 .ps-signal:is(:hover,:focus-visible) .ps-explain { opacity: 1; transform: none; }
 @keyframes ps-sweep { to { transform: translateX(212%); } }
 @media (prefers-reduced-motion: reduce) {

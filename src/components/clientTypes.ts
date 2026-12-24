@@ -24,3 +24,17 @@ export const availableClientTypes = (root: string): readonly ClientType[] => {
 export const clientTypeLabel = (type: string, names?: Record<string, string>) =>
   names?.[type.toLowerCase()] ?? (type.toUpperCase() === "MARIYAMEETS" ? "MARIYA MEETS" : type);
 export const isHuddleClientType = (type?: string | null) => type?.toUpperCase() === "HUDDLE";
+
+const productionTypeNames: Record<string, string> = {
+  EXHIBITOR: "Exhibitor",
+  HUDDLE: "Huddle",
+  PRODUCT: "Product",
+  "MARIYA MEETS": "Mariya Meets",
+  SOCIAL: "Social",
+  REPORT: "Report",
+};
+
+export function compactTypeName(type: string, names?: Record<string, string>) {
+  const name = clientTypeLabel(type, names);
+  return productionTypeNames[name] ?? name;
+}

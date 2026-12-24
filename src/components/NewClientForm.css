@@ -1,0 +1,65 @@
+.ig-new-client-card.open { border: 0; background: none; }
+form.nc-form {
+  container-type: inline-size;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 14px 16px;
+  margin-bottom: 6px;
+  background: #1b1b1b;
+  border-radius: 7px;
+  text-align: left;
+  color: #eee;
+  font-size: 12px;
+}
+.nc-form > header, .nc-form > footer, .nc-form .nc-types > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+form.nc-form > header { margin: 0 0 12px; gap: 10px; }
+form.nc-form > header strong { font-size: 14px; font-weight: 600; white-space: nowrap; color: #eee; }
+.nc-form > header span { font-size: 11px; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nc-form > header .ph-link { margin-left: auto; }
+.nc-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.nc-form .nc-options { display: grid; min-width: 0; gap: 14px; }
+.nc-form fieldset.nc-types { border: 0; min-width: 0; padding: 0; margin: 0; }
+.nc-form .identity-editor .identity-line label, .nc-form fieldset legend {
+  padding: 0; color: #bdbdbd; font-size: 11.5px; font-weight: 500;
+}
+.nc-form fieldset legend { margin-bottom: 7px; }
+.nc-form .identity-editor .identity-line input {
+  background: #2a2a2a; padding: 7px 10px; border: 0; min-height: 34px;
+}
+.nc-form .identity-person { margin: 6px 0 0; padding: 0; }
+.nc-form .identity-actions { margin-top: 7px; }
+.nc-form .identity-actions button { padding: 4px 6px; color: #bbb; }
+.nc-form .nc-types > div { flex-wrap: wrap; }
+.nc-form .nc-types button, .nc-form .interview-select label.interview-select-choice,
+.nc-form .sponsorship-chips label.sponsorship-chip, .nc-form > footer button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  background: #282828; border: 0; min-height: 32px; padding: 6px 11px;
+  font: 500 12px var(--pepper-font); color: #bbb; letter-spacing: 0;
+  border-radius: 5px; overflow-wrap: anywhere; min-width: 0;
+}
+.nc-form .nc-types button:hover:enabled, .nc-form .nc-options label:hover { background: #333; color: white; }
+.nc-form .nc-types button[aria-pressed=true], .nc-form .nc-options label:has(input:checked) {
+  background: #414141; color: #fff;
+}
+.nc-form .interview-select label.interview-select-choice { justify-content: start; padding: 9px 10px; gap: 9px; }
+.nc-form .interview-select label input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.nc-form .interview-select-choice small { color: #aaa; }
+.nc-form .interview-select-choice:has(:checked) small { color: #ccc; }
+.nc-form > footer { margin-top: 16px; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.nc-form > footer > span { margin-right: auto; color: #aaa; font-size: 11px; }
+.nc-form > footer > [role=alert] { color: #e4ba81; }
+.nc-form > footer button[type=button] { background: transparent; }
+.nc-form > footer button[type=submit] { background: #e1e1e1; color: #191919; font-weight: 600; }
+.nc-form > footer button[type=submit]:enabled:hover { background: white; }
+.nc-form > footer button:disabled { opacity: .45; }
+@container (max-width: 680px) {
+  .nc-body { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+}
+@container (max-width: 390px) {
+  .nc-form > footer > span:not(:empty) { flex-basis: 100%; }
+  .nc-form .interview-select-options { grid-template-columns: 1fr; }
+}

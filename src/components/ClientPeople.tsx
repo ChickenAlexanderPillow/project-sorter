@@ -71,6 +71,7 @@ export function ClientPeople({ identity, clientPath, onIdentitySaved }: {
 
   return <section className="cen-people-section" aria-label="People">
     <div className="cen-title"><Users size={14}/><strong>People</strong>
+      <span className="cen-count">{identity.people.length}</span>
       {!draft && identity.people.length < 4 && <button type="button" className="cen-add-person"
         onClick={() => setDraft({id:crypto.randomUUID(), company_id:identity.companies[0].id, name:"", title:""})}>
         <Plus size={13}/>Add person

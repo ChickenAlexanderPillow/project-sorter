@@ -1,15 +1,6 @@
 import { companyLabel, type ClientIdentity } from "./clientIdentity";
-import { clientTypeLabel, isHuddleClientType } from "./clientTypes";
+import { clientTypeLabel, compactTypeName, isHuddleClientType } from "./clientTypes";
 import "./ClientLabel.css";
-
-const productionTypeNames: Record<string, string> = {
-  EXHIBITOR: "Exhibitor",
-  HUDDLE: "Huddle",
-  PRODUCT: "Product",
-  "MARIYA MEETS": "Mariya Meets",
-  SOCIAL: "Social",
-  REPORT: "Report",
-};
 
 /** Presentation only: the stored client token and its casing are never changed. */
 export function parseClientLabel(raw:string) {
@@ -35,7 +26,7 @@ export function bookingLabel(type?: string | null, sponsored?: boolean): Booking
   return sponsored ? "Sponsored" : "Paid";
 }
 
-export function ClientLabel({stacked=false,onFilterType,onFilterBooking,videoNumber,identity,name,season,type,typeNames,sponsored}:{stacked?:boolean;onFilterType?:(type:string)=>void;onFilterBooking?:(booking:Booking)=>void;videoNumber?:number;identity?:ClientIdentity|null;sponsored?:boolean;name:string;season?:string|null;type?:string|null;typeNames?:Record<string,string>}) {
+export function ClientLabel({stacked=false,grouped=false,onFilterType,onFilterBooking,videoNumber,identity,name,season,type,typeNames,sponsored}:{stacked?:boolean;grouped?:boolean;onFilterType?:(type:string)=>void;onFilterBooking?:(booking:Booking)=>void;videoNumber?:number;identity?:ClientIdentity|null;sponsored?:boolean;name:string;season?:string|null;type?:string|null;typeNames?:Record<string,string>}) {
   const parsed = parseClientLabel(name);
   const label = {...parsed, type: type?.trim() || parsed.type};
   const seasonNumber = season?.match(/^SEASON\s+(\d+)$/i)?.[1];
@@ -49,11 +40,11 @@ export function ClientLabel({stacked=false,onFilterType,onFilterBooking,videoNum
   const booking = bookingLabel(label.type, sponsored);
   if (stacked) {
     const detail = guests || (videoNumber ? `${onFilterType ? "" : "Video "}${videoLabel(null, videoNumber)}` : "");
-    const typeText = productionTypeNames[displayName] ?? displayName;
+    const typeText = label.type ? compactTypeName(label.type, typeNames) : "";
     return <span className="pepper-client-label client-stacked">
       <span className="client-identity">
-        <span className="pepper-client-label-name" title={company}>{company}</span>
-        {detail && <span className="client-detail" title={detail}>{detail}</span>}
+        <span className="pepper-client-label-name" title={[company, detail].filter(Boolean).join(" · ")}>{grouped ? detail || visibleName : company}</span>
+        {!grouped && videoNumber && detail && <span className="client-detail" title={detail}>{detail}</span>}
       </span>
       <span className="client-metadata">
         {onFilterType && label.type ? (

@@ -219,8 +219,19 @@ test('a copied instruction is displayed once without losing distinct marker text
 test('an ownership change during a request wins over stale edits or deletion', () => {
   const old = task('legacy');
   const claimed = {...old, text:'Saved elsewhere', owner:'PC-B', read_only:true};
-  assert.deepEqual(rebaseNotes([old], [{...old,completed:true}], [claimed]), [claimed]);
+  assert.deepEqual(rebaseNotes([old], [{...old,text:'stale',completed:true}], [claimed]), [{...claimed,completed:true}]);
   assert.deepEqual(rebaseNotes([old], [], [claimed]), [claimed]);
+});
+
+test('teammates can complete and reopen without replacing the owner’s markers', () => {
+  const ref = {id:'one', relative_path:'a', name:'a', timecode:'00:01', completed:false};
+  const base = {...task('locked'), owner:'A', read_only:true, references:[ref,{...ref,id:'two'}]};
+  const remote = {...patchMarker(base,'two',{completed:true}),text:'Updated'};
+  const local = patchMarker(base,'one',{completed:true,text:'not allowed'});
+  const done = setTaskDone(remote,true);
+  assert.deepEqual(rebaseNotes([base],[local],[remote]),[done]);
+  assert.deepEqual(rebaseNotes([done],[setTaskDone(done,false)],[done]),[setTaskDone(remote,false)]);
+  assert.deepEqual(rebaseNotes([base],[local],[]),[]);
 });
 
 test('rejected saves still show remote updates without losing the draft', async () => {

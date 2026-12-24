@@ -6,7 +6,7 @@
   margin: auto;
   padding: 22px;
   overflow: hidden;
-  border: 1px solid var(--pepper-line, #3c3c3c);
+  border: 1px solid transparent;
   border-radius: var(--pepper-radius-control);
   background: var(--pepper-surface-raised, #262626);
   color: var(--pepper-text, #e3e3e3);
@@ -32,7 +32,7 @@
 .pepper-update-version { display: flex; align-items: center; gap: 7px; color: var(--pepper-muted, #999); font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
 .pepper-update-version strong { color: var(--pepper-text, #ddd); font-weight: 500; }
 .pepper-update-version > svg { opacity: .6; }
-.pepper-update-preview { margin-left: 3px; padding: 3px 5px; border: 1px solid #444; border-radius: var(--pepper-radius-control); color: #aaa; font-size: 9px; }
+.pepper-update-preview { margin-left: 3px; padding: 3px 5px; border: 1px solid transparent; border-radius: var(--pepper-radius-control); color: #aaa; font-size: 9px; }
 .pepper-update-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 .pepper-update-actions button {
   display: inline-flex;

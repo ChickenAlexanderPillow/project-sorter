@@ -1,6 +1,6 @@
 export const CLIENT_SCROLL_DURATION = 240;
 
-/** One fixed-duration motion for both disclosure directions; never updates React. */
+/** Align an opening client without updating React during the animation. */
 export function animateClientScroll(viewport: HTMLElement, target: number, complete: () => void = () => {}) {
   const start = viewport.scrollTop;
   const end = Math.max(0, target);

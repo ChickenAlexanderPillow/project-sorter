@@ -19,8 +19,8 @@ import { ClientRowTransfer } from "./components/ClientRowTransfer";
 import { ClientMediaDrop } from "./components/ClientMediaDrop";
 import { mediaDropTarget } from "./components/clientMediaDropTarget";
 import { clientTypeLabel, isHuddleClientType } from "./components/clientTypes";
-import { SponsoredOption } from "./components/SponsoredOption";
-import { InterviewTypeSelect, type HuddleTemplate } from "./components/InterviewTypeSelect";
+import { NewClientForm } from "./components/NewClientForm";
+import { type HuddleTemplate } from "./components/InterviewTypeSelect";
 import { memo, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, MouseEvent, RefObject, Dispatch, SetStateAction } from "react";
 import { createPortal } from "react-dom";
@@ -39,7 +39,7 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { InlineVideoPlayer } from "./components/InlineVideoPlayer";
 import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
 import { ArrowUpDown, ArrowUpRight, Bell, Columns3, List, Clapperboard, CloudUpload, Copy, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Settings2, Square, Trash2, TriangleAlert, X } from "lucide-react";
-import { ProjectSeasonSelect, useProjectSeasons } from "./components/MariyaSeasonSelect";
+import { useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
 import { isNativeFileDragActive } from "./components/nativeFileDrag";
 import { approvalCandidate } from "./components/approvalCandidate";
@@ -58,10 +58,12 @@ import pepperIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
 import { PublishHeading, PublishDestination } from "./components/PublishReview";
 import "./components/ClientStatus.css";
-import { ProjectSwitcher, projectTitle } from "./components/ProjectSwitcher";
+import { ProjectSwitcher } from "./components/ProjectSwitcher";
+import { projectTitle } from "./components/projectTitle";
 import { WorkspaceBoard } from "./components/WorkspaceBoard";
 import "./components/WorkspaceBoard.css";
 import "./components/ClientCompact.css";
+import { ClientGroup, type ReportStatus } from "./components/ClientGroup";
 import { ClientSteps, ClientProgress, ExportStatusTooltip } from "./components/ClientStatus";
 import { IntegrationBrand } from "./components/IntegrationBrand";
 import { ApprovalWorker, useApprovalPool } from "./components/ApprovalWorker";
@@ -261,6 +263,9 @@ const DEBUG_ENABLED = false;
 const normalizeClientInput = (value: string) =>
   value.trim().replace(/\s+/g, "_");
 
+const companyKey = (row: ClientInfo) =>
+  normalizeClientInput(companyLabel(row.identity) || parseClientLabel(row.name).name).toLowerCase();
+
 const formatProjectName = (name: string) => {
   const match = name.match(/^(\d+)[_\s-]+(.+)$/);
   return match ? `${match[1]} · ${match[2].replace(/_/g, " ")}` : name.replace(/_/g, " ");
@@ -378,6 +383,7 @@ function useClientRowActions(actions: ClientRowActions): ClientRowActions {
 }
 
 type ClientListRowProps = {
+  reportStatus?: ReportStatus;
   onFilterType: (type: string) => void;
   onFilterBooking: (booking: Booking) => void;
   client: ClientInfo;
@@ -417,7 +423,7 @@ type ClientListRowProps = {
 };
 
 const ClientListRow = memo(function ClientListRow({
-  client, index, onFilterType, onFilterBooking, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, waitReason, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, projectTemplates, actions,
+  client, index, reportStatus, onFilterType, onFilterBooking, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, waitReason, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, projectTemplates, actions,
 }: ClientListRowProps) {
   const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
 
@@ -553,28 +559,25 @@ const ClientListRow = memo(function ClientListRow({
   const exportDisplayVersion = exports.approval_in_progress
     ? exports.approval_progress_version ?? version
     : latestApprovalVersion?.version ?? version;
-  const statusLabel = workflowStage === "Delivery" ? "Approved for delivery"
-    : workflowStage === "Approval" && exportLabel === "Shared" ? "Shared for approval"
-    : workflowStage === "Approval" && exportLabel === "Approval ready" ? "Ready for approval"
-    : workflowStage;
-  const visibleVersion = workflowStage === "Published" || exportLabel === "Awaiting export" ? null : exportDisplayVersion;
-  const versionCreatedAt = exports.versions
-    .map((item) => Date.parse(item.added_at))
-    .filter(Number.isFinite);
-  const firstVersionAt = versionCreatedAt.length ? Math.min(...versionCreatedAt) : null;
-  const finalPublishedAt = exports.final_published_at ? Date.parse(exports.final_published_at) : Number.NaN;
-  const timeToFinal = firstVersionAt !== null
-    && Number.isFinite(finalPublishedAt)
-    && finalPublishedAt >= firstVersionAt
-    ? formatAverageDuration(finalPublishedAt - firstVersionAt)
-    : null;
-  const exportTooltipDetails = [published && !manuallyPublished && exports.final_version != null
-    ? 'Published V' + exports.final_version : statusLabel];
-  if (manuallyPublished) exportTooltipDetails.push("Marked as published manually");
-  else if (published && timeToFinal) exportTooltipDetails.push(`First version to final · ${timeToFinal}`);
-  else if (exports.approval_in_progress && exports.approval_progress_phase) {
-    exportTooltipDetails.push(exports.approval_progress_phase);
-  }
+  const visibleVersion = workflowStage === "Published"
+    ? manuallyPublished ? null : exports.final_version ?? null
+    : exportLabel === "Awaiting export" ? null : exportDisplayVersion;
+  const progressKind = publishingThisClient ? "Publishing" : latestFrameIoBusy ? "Uploading" : cleanExportInProgress ? "Exporting" : "Rendering";
+  const progressPercent = publishingThisClient ? publishingProgressPercent : latestFrameIoBusy ? approvalProgressPercent : copyPercent;
+  const progressVersion = publishingThisClient || latestFrameIoBusy ? version : exportDisplayVersion;
+  const shared = exportLabel === "Shared";
+  const warning = publishFailed ? "Publish failed" : issues.length && !warningsSuppressed ? "Needs attention" : "";
+  useEffect(() => {
+    if (!reportStatus) return;
+    if (operationProgressActive) {
+      reportStatus(client.path, { kind: progressKind, percent: progressPercent, paused: pausedReason, version: progressVersion });
+    } else if (clientIsCached || client.exportStatusLoading) {
+      reportStatus(client.path, { loading: true });
+    } else {
+      reportStatus(client.path, { stage: workflowStage, shared, version: visibleVersion, manuallyPublished, warning });
+    }
+  }, [reportStatus, client.path, operationProgressActive, progressKind, progressPercent, pausedReason, progressVersion,
+    clientIsCached, client.exportStatusLoading, workflowStage, shared, visibleVersion, manuallyPublished, warning]);
   const lastApprovalVersion = latestApprovalVersion;
   const pendingVersion = exports.approval_progress_version;
   const playableApprovalVersions = sortedApprovalVersions.filter((approval) =>
@@ -734,16 +737,12 @@ const ClientListRow = memo(function ClientListRow({
               <path d="M1 0 7 4 1 8Z" />
             </svg>
           </span>
-          <ClientLabel stacked onFilterType={onFilterType} onFilterBooking={onFilterBooking} videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored}/>
+          <ClientLabel stacked grouped={!!reportStatus} onFilterType={onFilterType} onFilterBooking={onFilterBooking} videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored}/>
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
         {operationProgressActive ? (
-          <ClientProgress
-            kind={publishingThisClient ? "Publishing" : latestFrameIoBusy ? "Uploading" : cleanExportInProgress ? "Exporting" : "Rendering"}
-            version={publishingThisClient || latestFrameIoBusy ? version : exportDisplayVersion}
-            percent={publishingThisClient ? publishingProgressPercent : latestFrameIoBusy ? approvalProgressPercent : copyPercent}
-            paused={pausedReason} />
+          <ClientProgress kind={progressKind} version={progressVersion} percent={progressPercent} paused={pausedReason} />
         ) : <>
         {!clientIsCached && client.status === "Not a client" && <span className="badge not-a-client">Not a client</span>}
         {!clientIsCached && client.status !== "Not a client" && (!exportNeedsAttention || exports.approval_in_progress) && (
@@ -752,7 +751,7 @@ const ClientListRow = memo(function ClientListRow({
               <span className="client-status-space" aria-hidden="true" />
             ) : (
               <ClientSteps stage={workflowStage}
-                shared={exportLabel === "Shared"} version={visibleVersion} details={exportTooltipDetails} />
+                shared={shared} version={visibleVersion} manuallyPublished={manuallyPublished} />
             )}
           </>
         )}
@@ -1058,8 +1057,6 @@ export default function App() {
   const [clientRows, setClients] = useState<ClientInfo[]>([]);
   const clients = useMemo(() => {
     // Count the whole project, including videos hidden by filters or status.
-    const companyKey = (row: ClientInfo) =>
-      normalizeClientInput(companyLabel(row.identity) || parseClientLabel(row.name).name).toLowerCase();
     const counts = new Map<string, number>();
     for (const row of clientRows) {
       if (row.status === "Not a client") continue;
@@ -1202,7 +1199,9 @@ export default function App() {
   const [scanProgress, setScanProgress] = useState<{ phase: "clients" | "exports"; completed: number; total: number } | null>(null);
   const [lastClientsCheckedAt, setLastClientsCheckedAt] = useState<Date | null>(null);
   const [search, setSearch] = useState("");
+  const clientSearch = useRef<HTMLInputElement>(null);
   const [showNonClients, setShowNonClients] = useState(false);
+  const [showProjectStats, setShowProjectStats] = useState(false);
   const [mode] = useState<string>("AUTO");
   const [progress, setProgress] = useState<SortProgress | null>(null);
   const [sortingClientPath, setSortingClientPath] = useState<string | null>(null);
@@ -1415,6 +1414,7 @@ export default function App() {
       const savedRoot = await CONFIG_STORE.get<string>("projectRoot");
       const savedWorkspaceRoot = await CONFIG_STORE.get<string>("workspaceRoot");
       const savedShowNonClients = await CONFIG_STORE.get<boolean>("showNonClients");
+      const savedShowProjectStats = await CONFIG_STORE.get<boolean>("showProjectStats");
       const savedMode = await CONFIG_STORE.get<string>("lastMode");
       const savedAlwaysOnTop = await CONFIG_STORE.get<boolean>("alwaysOnTop");
       const savedFrameIo = await CONFIG_STORE.get<typeof frameIoConfig>("frameIoConfig");
@@ -1538,6 +1538,7 @@ export default function App() {
       if (typeof savedShowNonClients === "boolean") {
         setShowNonClients(savedShowNonClients);
       }
+      setShowProjectStats(savedShowProjectStats === true);
       if (typeof savedMode === "string" && savedMode !== "AUTO") {
         await CONFIG_STORE.set("lastMode", "AUTO");
       }
@@ -2170,15 +2171,16 @@ export default function App() {
   const defaultProjectClientType = projectClientTypes.find((type) => type.id.toLowerCase() === projectProfile?.defaultClientTypeId.toLowerCase())?.id ?? "";
   const selectedWorkspaceClientType = projectClientTypes.find((type) => type.id.toLowerCase() === newClientType.toLowerCase());
   const workspaceTypeNames = useMemo(() => Object.fromEntries((workspaceConfig?.clientTypes ?? []).map((type) => [type.id.toLowerCase(), type.name])), [workspaceConfig?.clientTypes]);
-  const clientSections = useMemo(() => {
-    const sections: { season: string | null; start: number; clients: ClientInfo[] }[] = [];
+  const clientGroups = useMemo(() => {
+    const groups = new Map<string, { key: string; company: string; start: number; videos: ClientInfo[] }>();
     visibleClients.forEach((client, index) => {
-      const season = client.season ?? null;
-      const last = sections[sections.length - 1];
-      if (last && last.season === season) last.clients.push(client);
-      else sections.push({ season, start: index, clients: [client] });
+      const company = companyLabel(client.identity) || parseClientLabel(client.name).name;
+      const key = client.status === "Not a client" ? client.path : companyKey(client);
+      const group = groups.get(key);
+      if (group) group.videos.push(client);
+      else groups.set(key, { key, company, start: index, videos: [client] });
     });
-    return sections;
+    return Array.from(groups.values());
   }, [visibleClients]);
   useEffect(() => {
     setShowNewClientForm(false);
@@ -2191,6 +2193,7 @@ export default function App() {
   const projectSeasons = useProjectSeasons(projectRoot, showNewClientForm && needsProjectSeason);
 
   const advancedStats = useMemo(() => {
+    if (!advancedMode || !showProjectStats) return null;
     const clientsWithExports = clients.filter((client) =>
       client.status !== "Not a client" && !client.export_status.issue && client.export_status.versions.length > 0
     );
@@ -2232,7 +2235,7 @@ export default function App() {
         : null,
       approvalPublishSampleCount: approvalToPublishMs.length,
     };
-  }, [clients, manualPublishedPaths, loading, statsRefreshing]);
+  }, [advancedMode, showProjectStats, clients, manualPublishedPaths, loading, statsRefreshing]);
 
   const toggleClientSort = (column: ClientSort["column"]) => {
     setClientSort((current) => ({
@@ -2558,7 +2561,6 @@ export default function App() {
     const scanSequence = ++clientsScanSequenceRef.current;
     clientsScansInFlightRef.current += 1;
     setStatsRefreshing(true);
-    const scrollTop = tableScrollRef.current?.scrollTop ?? 0;
     if (showLoading) {
       setLoading(true);
     }
@@ -2574,11 +2576,6 @@ export default function App() {
       });
       if (scanSequence === clientsScanSequenceRef.current && root === projectRootRef.current) {
         setClientRefreshFailedRoot(null);
-      }
-      if (scanSequence === clientsScanSequenceRef.current && root === projectRootRef.current) {
-        window.requestAnimationFrame(() => {
-          if (tableScrollRef.current) tableScrollRef.current.scrollTop = scrollTop;
-        });
       }
     } catch (err) {
       if (scanSequence === clientsScanSequenceRef.current && root === projectRootRef.current) {
@@ -3507,7 +3504,6 @@ export default function App() {
               </section>
             )}
           </div>
-          <span className="window-control-divider" aria-hidden="true" />
           <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showUndoConfirm ? "status" : showNewClientForm || showProjectMenu || showProjectCreate || identityClient ? "projects" : "overview"} />
           <button
             type="button"
@@ -3524,10 +3520,9 @@ export default function App() {
           >
             <Settings size={17} aria-hidden="true" />
           </button>
-          <span className="window-control-divider" aria-hidden="true" />
           <button
             type="button"
-            className="window-control"
+            className="window-control minimize"
             aria-label="Minimize Pepper"
             title="Minimize"
             onClick={() => void getCurrentWindow().minimize()}
@@ -3565,7 +3560,7 @@ export default function App() {
           computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
       {!ingestOpen && <div className="app-content">
         <section className="panel">
-          <div className="panel-project-root">
+          <div className={`panel-project-root ${boardOpen ? "" : "client-toolbar"}`}>
             {boardOpen ? (
               <div className="wb-search">
                 <Search size={15} aria-hidden="true"/>
@@ -3576,6 +3571,12 @@ export default function App() {
               </div>
             ) : (
               <ProjectSwitcher projects={availableProjectRoots} current={activeProject}
+                onProjectMenu={(event, project) => {
+                  setShowProjectMenu(false);
+                  openPepperContextMenu(event, projectTitle(project.name), [
+                    { icon: FolderOpen, label: "Open project folder", action: () => void handleOpenFolder(project.path) },
+                  ]);
+                }}
                 open={showProjectMenu} onOpen={setShowProjectMenu}
                 choose={path => { setBoardTarget(null); setSearch(""); void changeProjectRoot(path); }}
                 create={() => {
@@ -3586,6 +3587,56 @@ export default function App() {
                   setCustomProjectShow("");
                   setShowProjectCreate(true);
                 }}/>
+            )}
+            {!boardOpen && (
+              <div className="client-tools">
+                <div className="client-search" data-active={!!search}>
+                  <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <input ref={clientSearch} type="search" aria-label="Find a client or guest"
+                    placeholder="Find a client or guest" value={search}
+                    onChange={event => setSearch(event.target.value)}
+                    onKeyDown={event => {
+                      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                      event.preventDefault();
+                      setSearch("");
+                      event.currentTarget.blur();
+                    }}/>
+                  {search && <button type="button" className="client-search-clear" aria-label="Clear client search"
+                    onClick={() => { setSearch(""); clientSearch.current?.focus(); }}><X size={14}/></button>}
+                </div>
+                {typeFilter && <button className="compact-filter" onClick={() => setVideoTypeFilter("")} title="Clear video type filter">
+                  {clientTypeLabel(typeFilter, workspaceTypeNames)} <X size={13}/>
+                </button>}
+                {booking && <button type="button" className="compact-filter" onClick={() => setBookingFilter(null)}
+                  aria-label={`Clear ${booking} filter`} title={`Clear ${booking} filter`}>
+                  {booking} <X size={13}/>
+                </button>}
+                <div className="client-toolbar-actions">
+                  {clientRefreshFailedRoot === projectRoot && cachedClientNames.size > 0 &&
+                    <span className="client-cache-warning" role="status">Cached · refresh failed</span>}
+                  {advancedMode && <button
+                    type="button"
+                    className="ghost icon-button refresh-button"
+                    onClick={() => void refreshClients()}
+                    disabled={!projectRoot || loading}
+                    aria-label="Refresh clients"
+                    title={lastClientsCheckedAt ? `Last updated ${formatUiDateTime(lastClientsCheckedAt)}` : "Refresh clients"}
+                  >
+                    <RefreshCw size={16} strokeWidth={1.9} aria-hidden="true" />
+                  </button>}
+                  <button
+                    type="button"
+                    className="ghost new-client-button"
+                    disabled={!projectRoot}
+                    aria-expanded={showNewClientForm}
+                    aria-label="New client"
+                    title="New client"
+                    onClick={() => { setShowNewClientForm((current) => !current); setNewClientSponsored(null); }}
+                  >
+                    <Plus size={18} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
             )}
             <div className="ps-tabs" aria-label="Workspace view">
               <button aria-label="Clients" data-pepper-tooltip="Clients" aria-pressed={!boardOpen} onClick={() => setBoardOpen(false)}><List size={15} strokeWidth={1.75}/></button>
@@ -3612,7 +3663,7 @@ export default function App() {
               void changeProjectRoot(project.path);
             }}/>
           <div className="ps-clients-view" hidden={boardOpen}>
-          {advancedMode && (
+          {advancedStats && (
             <details className="advanced-stats-disclosure">
               <summary>Project stats</summary>
               <div className="advanced-stats" aria-label="Project process statistics">
@@ -3703,124 +3754,31 @@ export default function App() {
               </button>
             </div>
           )}
-          <div className="panel-tools">
-            <div className="tool-row single">
-              <div className="client-search">
-                <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-                <input
-                  type="search"
-                  placeholder="Find a client"
-                  aria-label="Find a client"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-                {search && (
-                  <button type="button" className="client-search-clear" onClick={() => setSearch("")} aria-label="Clear client search" title="Clear search">
-                    <X size={14} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-              {typeFilter && <button className="compact-filter" onClick={() => setVideoTypeFilter("")} title="Clear video type filter">
-                {clientTypeLabel(typeFilter, workspaceTypeNames)} <X size={13}/>
-              </button>}
-              {booking && <button type="button" className="compact-filter" onClick={() => setBookingFilter(null)}
-                aria-label={`Clear ${booking} filter`} title={`Clear ${booking} filter`}>
-                {booking} <X size={13}/>
-              </button>}
-              <div className="client-toolbar-actions">
-                <span className="client-result-count" aria-live="polite">
-                  {clientRefreshFailedRoot === projectRoot && cachedClientNames.size > 0
-                      ? "Cached · refresh failed"
-                    : `${visibleClients.length} ${visibleClients.length === 1 ? "client" : "clients"}`}
-                </span>
-                {advancedMode && <button
-                  type="button"
-                  className="ghost icon-button refresh-button"
-                  onClick={() => void refreshClients()}
-                  disabled={!projectRoot || loading}
-                  aria-label="Refresh clients"
-                  title={lastClientsCheckedAt ? `Last updated ${formatUiDateTime(lastClientsCheckedAt)}` : "Refresh clients"}
-                >
-                  <RefreshCw size={16} strokeWidth={1.9} aria-hidden="true" />
-                </button>}
-                <button
-                  type="button"
-                  className="ghost new-client-button"
-                  disabled={!projectRoot}
-                  aria-expanded={showNewClientForm}
-                  aria-label="New client"
-                  title="New client"
-                  onClick={() => { setShowNewClientForm((current) => !current); setNewClientSponsored(null); }}
-                >
-                  <Plus size={16} aria-hidden="true" />
-                </button>
-
-            </div>
-          </div>
-          </div>
           <ClientScrollArea
             onDragOver={screen === "sort" ? handleSortDragOver : undefined}
             scrollRef={tableScrollRef}
           >
             <div className={`table client-list client-compact ${advancedMode ? "client-list-advanced" : ""}`}>
-              {showNewClientForm && <form className="table-row add-client-inline" aria-label="Create client" aria-busy={creatingClient} onSubmit={(event) => { event.preventDefault(); void handleAddClient(); }}>
-                <ClientIdentityEditor autoFocus value={newIdentity} disabled={creatingClient} onChange={setNewIdentity} />
-                <fieldset className="new-client-types" disabled={creatingClient}><legend>Client type</legend>
-                <div className="inline-types">
-                  {projectClientTypes.map((type) => (
-                    <button
-                      key={type.id}
-                      type="button"
-                      className={`type-chip ${
-                        newClientType === type.id ? "selected" : ""
-                      } ${type.id.toLowerCase()}`}
-                      aria-pressed={newClientType === type.id}
-                      onClick={() => setNewClientType(type.id)}
-                    >
-                      {clientTypeLabel(type.id, workspaceTypeNames)}
-                    </button>
-                  ))}
-                </div>
-                {workspaceConfig && !currentWorkspaceProject && <p className="client-type-config-message" role="alert">This project is missing from the shared project catalog.</p>}
-                {currentWorkspaceProject && !projectProfile && <p className="client-type-config-message" role="alert">Assign this project to a profile in Workspace settings.</p>}
-                {projectProfile && !projectClientTypes.length && <p className="client-type-config-message" role="alert">This profile has no valid client types assigned.</p>}
-                </fieldset>
-                <div className={`client-extra ${needsProjectSeason || isHuddleClientType(newClientType) || (selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 ? "has-options" : ""} ${needsProjectSeason ? "has-season" : ""}`}>
-                {needsProjectSeason && <ProjectSeasonSelect selection={projectSeasons} />}
-                {(selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 && (
-                  <InterviewTypeSelect value={huddleTemplate} onChange={setHuddleTemplate} disabled={creatingClient} />
-                )}
-                {isHuddleClientType(newClientType) && <SponsoredOption value={newClientSponsored} onChange={setNewClientSponsored} disabled={creatingClient} />}
-                </div>
-                <div className="inline-actions">
-                  <HelpLink topic="projects" />
-                  <button
-                    type="button"
-                    className="ghost new-client-cancel"
-                    disabled={creatingClient}
-                    aria-label="Cancel adding client"
-                    title="Cancel"
-                    onClick={() => {
-                      setNewIdentity(identityFromName(""));
-                      setNewClientSponsored(null);
-                      setNewClientType(defaultProjectClientType);
-                      setHuddleTemplate("VIDEO_CALL");
-                      setShowNewClientForm(false);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="primary new-client-submit"
-                    aria-label="Create client"
-                    title="Create client"
-                    disabled={creatingClient || (isHuddleClientType(newClientType) && newClientSponsored === null) || !newClientName.trim() || !workspaceConfig || workspaceDiscovery?.status !== "valid" || !currentWorkspaceProject || !projectProfile || !projectClientTypes.length || (needsProjectSeason && (projectSeasons.loading || projectSeasons.creating || !projectSeasons.season))}
-                  >
-                    {creatingClient ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} {creatingClient ? "Creating?" : "Create client"}
-                  </button>
-                </div>
-              </form>}
+              {showNewClientForm && <NewClientForm
+                project={activeProject && projectTitle(activeProject.name)}
+                identity={newIdentity} onIdentity={setNewIdentity}
+                types={projectClientTypes} mode={newClientType} onMode={setNewClientType}
+                template={huddleTemplate} onTemplate={setHuddleTemplate}
+                sponsored={newClientSponsored} onSponsored={setNewClientSponsored}
+                seasons={projectSeasons} creating={creatingClient}
+                disabled={!workspaceConfig || workspaceDiscovery?.status !== "valid" || !projectProfile}
+                error={workspaceConfig && !currentWorkspaceProject ? "This project is missing from the shared project catalog."
+                  : currentWorkspaceProject && !projectProfile ? "Assign this project to a profile in Workspace settings."
+                  : projectProfile && !projectClientTypes.length ? "This profile has no valid client types assigned." : ""}
+                onSubmit={() => void handleAddClient()}
+                onCancel={() => {
+                  setNewIdentity(identityFromName(""));
+                  setNewClientSponsored(null);
+                  setNewClientType(defaultProjectClientType);
+                  setHuddleTemplate("VIDEO_CALL");
+                  setShowNewClientForm(false);
+                }}
+              />}
             <div className="table-row table-head">
               <div className="client-column-heading">
                 <button
@@ -3831,7 +3789,6 @@ export default function App() {
                 >
                   Client {sortIcon("name")}
                 </button>
-                <span className="column-label">Guest</span>
                 <span className="column-label client-type-heading">Video type</span>
               </div>
               <div className="status-column-heading">
@@ -3855,13 +3812,13 @@ export default function App() {
                 {projectRoot ? "No clients found." : "Select a numbered project to view clients."}
               </div>
             )}
-            {clientListReady && clientSections.map(section => (
-              <section key={section.clients[0].path} className={`client-section ${section.season ? "client-season-group" : ""}`} aria-label={section.season?.replace(/^SEASON\s+/i, "Season ") || "Clients"}>
-              {section.clients.map((client, sectionIndex) => (
+            {clientListReady && clientGroups.map(({key, company, start, videos}) => {
+              const renderRows = (reportStatus?: ReportStatus) => videos.map((client, index) => (
                 <ClientListRow
                   key={client.path}
                   client={client}
-                  index={section.start + sectionIndex}
+                  index={start + index}
+                  reportStatus={reportStatus}
                   onFilterType={setVideoTypeFilter}
                   onFilterBooking={setBookingFilter}
                   screen={screen}
@@ -3903,9 +3860,15 @@ export default function App() {
                     ? workspaceLocalMappings : undefined}
                   actions={clientRowActions}
                 />
-              ))}
-              </section>
-            ))}
+              ));
+              if (videos.length === 1) return renderRows()[0];
+              return <ClientGroup key={projectRoot + "/" + key} company={company} videos={videos} typeNames={workspaceTypeNames}
+                workspaceOpen={videos.some(video => expandedClients.has(video.name))}
+                activeTransfer={videos.some(video => pendingClientDrops[video.path] || sortingClientPath === video.path)}
+                onCollapse={() => setExpandedClients(new Set())}>
+                {renderRows}
+              </ClientGroup>;
+            })}
             </div>
           </ClientScrollArea>
           {projectRoot && clientRefreshFailedRoot === projectRoot && (
@@ -3992,6 +3955,18 @@ export default function App() {
                     }}
                   />
                   <span><strong>Show non-client folders</strong><small>Include other folders in the client list.</small></span>
+                </label>
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showProjectStats}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setShowProjectStats(checked);
+                      saveConfigValue("showProjectStats", checked);
+                    }}
+                  />
+                  <span><strong>Show project stats</strong><small>Show a collapsible summary above the client list.</small></span>
                 </label>
 
             </section>}

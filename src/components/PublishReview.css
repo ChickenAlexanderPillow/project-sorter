@@ -138,7 +138,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-left: 1px solid var(--pepper-line);
+  border-left: 0;
   padding-left: 22px;
 }
 .publish-text {
@@ -208,7 +208,7 @@
   color: #aaa;
 }
 .publish-destination small {
-  border-left: 1px solid #484848;
+  border-left: 0;
   padding-left: 10px;
   margin-left: 3px;
 }
@@ -219,7 +219,7 @@
   }
   .publish-copy {
     border-left: 0;
-    border-top: 1px solid var(--pepper-line);
+    border-top: 0;
     padding: 14px 0 0;
   }
   .publish-text {

@@ -1,11 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Pin, Plus, Search, X } from "lucide-react";
-
-export type Project = { name: string; path: string; number: number };
-
-export function projectTitle(name: string) {
-  return name.replace(/^\d+[_\s-]+/, "").replace(/_/g, " ");
-}
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { ChevronDown, Pin, Plus, Search, X } from "lucide-react";
+import { projectTitle, type Project } from "./projectTitle";
 
 const pinKey = "pepper.pinnedProjects.v1";
 function readPins(): string[] {
@@ -22,9 +17,10 @@ type Props = {
   onOpen: (open: boolean) => void;
   choose: (root: string) => void;
   create: () => void;
+  onProjectMenu: (event: MouseEvent, project: Project) => void;
 };
 
-export function ProjectSwitcher({projects, current, open, onOpen, choose, create}: Props) {
+export function ProjectSwitcher({projects, current, open, onOpen, choose, create, onProjectMenu}: Props) {
   const [pins, setPins] = useState(readPins);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState("");
@@ -39,8 +35,10 @@ export function ProjectSwitcher({projects, current, open, onOpen, choose, create
   const select = (p: Project) => { close(); choose(p.path); };
 
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
+    if (!open) {
+      setQuery("");
+      return;
+    }
     setCursor(current?.path ?? "");
     input.current?.focus();
     function outside(event: Event) {
@@ -62,8 +60,9 @@ export function ProjectSwitcher({projects, current, open, onOpen, choose, create
     if (event.key === "Escape") { event.preventDefault(); close(); }
   }}>
     <button ref={trigger} className="ps-trigger" aria-haspopup="listbox" aria-expanded={open}
+      onContextMenu={current ? event => onProjectMenu(event, current) : undefined}
       onClick={() => onOpen(!open)}>
-      <strong>{current ? projectTitle(current.name) : "Choose a project"}</strong>
+      <strong>{current ? current.name.replace(/^(\d+)[_\s-]+/, "$1 · ").replace(/_/g, " ") : "Choose a project"}</strong>
       <ChevronDown size={15} aria-hidden="true"/>
     </button>
     {open && <div className="ps-menu">
@@ -87,7 +86,7 @@ export function ProjectSwitcher({projects, current, open, onOpen, choose, create
       </div>
       <div className="ps-list" id="ps-projects" role="listbox" aria-label="Projects">
         {matches.map((p,i) => (
-          <div key={p.path} className="ps-option" data-cursor={i === index} onMouseMove={() => setCursor(p.path)}>
+          <div key={p.path} className="ps-option" data-cursor={i === index} onContextMenu={event => onProjectMenu(event, p)} onMouseMove={() => setCursor(p.path)}>
             <button className="ps-pin" aria-pressed={pinned(p)} title={pinned(p) ? "Unpin project" : "Pin project to top"}
               aria-label={(pinned(p) ? "Unpin " : "Pin ") + projectTitle(p.name)} onClick={() => {
                 const next = pinned(p) ? pins.filter(path => path !== p.path) : [...pins,p.path];
@@ -96,7 +95,7 @@ export function ProjectSwitcher({projects, current, open, onOpen, choose, create
               }}><Pin size={13} aria-hidden="true"/></button>
             <button role="option" id={"project-choice-" + i} tabIndex={-1} aria-selected={current?.path === p.path} onClick={() => select(p)}>
               <span>{p.number === Number.MAX_SAFE_INTEGER ? null : p.number}</span>
-              <strong title={projectTitle(p.name)}>{projectTitle(p.name)}</strong>{current?.path === p.path && <Check size={14}/>}
+              <strong title={projectTitle(p.name)}>{projectTitle(p.name)}</strong>
             </button>
           </div>
         ))}

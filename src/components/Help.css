@@ -1,4 +1,4 @@
-﻿button.ph-link,
+button.ph-link,
 .ph button,
 .ph-zoom button {
   display: inline-flex;
@@ -29,7 +29,7 @@ button.ph-link:hover,
   color-scheme: dark;
   color: #e7e7e7;
   background: #222;
-  border: 1px solid #484848;
+  border: 1px solid transparent;
   box-shadow: 0 16px 72px #0008;
   border-radius: var(--pepper-radius-control);
   padding: 0;
@@ -70,7 +70,7 @@ button.ph-link:focus-visible {
 .ph > header {
   height: 54px;
   padding: 0 14px 0 21px;
-  border-bottom: 1px solid #393939;
+  border-bottom: 0;
   background: #202020;
   font-size: 15px;
 }
@@ -92,7 +92,7 @@ button.ph-link:focus-visible {
 .ph nav {
   padding: 16px 12px 24px;
   background: #1c1c1c;
-  border-right: 1px solid #393939;
+  border-right: 0;
 }
 .ph nav label {
   background: #262626;
@@ -208,7 +208,7 @@ button.ph-link:focus-visible {
   color: #eec487;
 }
 .ph footer {
-  border-top: 1px solid #414141;
+  border-top: 0;
   padding: 14px 0;
   margin-top: 26px;
 }
@@ -326,7 +326,7 @@ button.ph-link:focus-visible {
   margin-left: auto;
 }
 .ph details {
-  border-top: 1px solid #404040;
+  border-top: 0;
   padding: 12px 0;
 }
 .ph summary {
@@ -448,7 +448,7 @@ button.ph-link:focus-visible {
   }
   .ph aside {
     background: white !important;
-    border: 1px solid #999;
+    border: 1px solid transparent;
   }
   .ph-picture img {
     max-height: 90mm;

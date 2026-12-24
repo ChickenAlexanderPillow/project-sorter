@@ -476,7 +476,7 @@ export function Help({ context }: { context: Topic }) {
       return "import";
     if (
       context === "import" &&
-      document.querySelector(".ig-new-client-heading")
+      document.querySelector(".ig-new-client-card .nc-form")
     )
       return "projects";
     if (context === "import" && document.querySelector(".ig-confirm-dialog"))

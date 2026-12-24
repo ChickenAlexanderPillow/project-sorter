@@ -1,18 +1,15 @@
 .nt .nt-description-input {
   background: #1b1b1b;
   color: #ddd;
-  border: 1px solid #424242;
+  border: 1px solid transparent;
   border-radius: var(--pepper-radius-control);
   font: 500 13px/2 Manrope, sans-serif;
   letter-spacing: 0.01em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 10px 11px;
-  height: clamp(130px, 26vh, 265px);
-  min-height: 100px;
-  overflow: auto;
-  scrollbar-width: thin;
-  resize: vertical;
+  /* Let the surrounding Delivery pane own scrolling, including long copy. */
+  min-height: 130px;
   cursor: text;
   user-select: text;
 }
@@ -26,8 +23,8 @@
   max-width: 100%;
   vertical-align: baseline;
   padding: 2px 5px;
-  background: transparent;
-  border: 1px solid #4a4a4a;
+  background: #2d2d2d;
+  border: 1px solid transparent;
   border-radius: var(--pepper-radius-control);
   color: #c9c9c9;
   font: 700 10px/1.35 Manrope, sans-serif;
@@ -56,7 +53,7 @@
   flex: none;
   width: 15px;
   margin-left: 3px;
-  border-left: 1px solid #646464;
+  border-left: 0;
   border-radius: 0;
 }
 .nt .nt-field-chip:focus-within .nt-remove-field { display: inline-flex; }
@@ -106,7 +103,7 @@
 .nt .nt-guest-fields {
   padding-block: 6px;
   margin-block: 6px;
-  border-block: 1px solid #404040;
+  border-block: 0;
 }
 .nt .nt-description .nt-chapter > button:first-child {
   flex: none;

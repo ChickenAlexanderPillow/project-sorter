@@ -1,31 +1,139 @@
-/* One set of tracks aligns the header and client content inside the existing status grid. */
+/* Flat client workspace. Keep Board and the project dropdown independent. */
+.app.sort-mode .panel:has(> .client-toolbar) {
+  margin: 0;
+  padding: 0 10px 10px;
+  border: 0;
+  border-radius: 0;
+  background: #212121;
+}
+.app .panel-project-root.client-toolbar {
+  flex: none;
+  height: 68px;
+  gap: 10px;
+  padding: 0 14px;
+  border: 0;
+}
+.client-toolbar .ps-switch { flex: 0 1 auto; min-width: 90px; }
+.client-toolbar .ps-menu { width: min(420px, 60vw); }
+.app .client-toolbar .ps-switch .ps-trigger {
+  padding: 0;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+}
+.client-toolbar .ps-trigger strong { font-size: 16px; font-weight: 650; }
+.client-toolbar .ps-trigger svg { flex: none; }
+.client-toolbar > .ps-tabs {
+  margin: 0;
+  gap: 0;
+  padding: 2px;
+  border: 0;
+  background: #191919;
+  border-radius: 6px;
+}
+.app .client-toolbar .ps-tabs button { width: 32px; height: 28px; border-radius: 4px; }
+.app .client-toolbar .ps-tabs button[aria-pressed=true] { background: #393939; }
+.client-tools, .client-tools .client-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.client-tools { margin-left: auto; }
+.client-cache-warning { font-size: 11px; color: #e4ba81; }
+.app .client-toolbar .client-toolbar-actions button.ghost {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  color: #bbb;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: 5px;
+}
+.app .client-toolbar .client-toolbar-actions button.ghost:hover:not(:disabled) { background: #303030; color: white; }
+
+/* The collapsed target is the input itself, so click and Tab both focus it immediately. */
+.client-tools .client-search {
+  position: relative;
+  min-width: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  color: #bbb;
+  background: transparent;
+  border: 0;
+  transition: width 190ms cubic-bezier(.2,.7,.25,1), background-color 160ms ease;
+}
+.client-tools .client-search > svg { position: absolute; left: 8px; pointer-events: none; }
+.client-tools .client-search:hover { background: #303030; }
+.client-tools .client-search:is(:focus-within,[data-active=true]) {
+  width: clamp(206px, 26vw, 360px);
+  background: #181818;
+}
+.client-tools .client-search input {
+  box-sizing: border-box;
+  width: 100%;
+  padding-left: 32px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+.client-tools .client-search:is(:focus-within,[data-active=true]) input {
+  cursor: text;
+  opacity: 1;
+}
+.client-tools .client-search-clear { flex: none; margin-right: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .client-tools .client-search, .client-tools .client-search input { transition: none; }
+}
+
 .app .client-list.client-compact {
-  --client-status-width: clamp(195px, 25vw, 340px);
-  --compact-columns: minmax(0, 1fr) minmax(0, 26%) clamp(166px, 15.5vw, 218px);
+  --client-status-width: 34%;
+  --compact-columns: minmax(0, 1fr) max(180px, 34%);
+  grid-template-columns: minmax(0, 1fr) var(--client-status-width);
 }
-.app.sort-mode .client-compact .table-row.client-row {
-  height: 55px;
-  min-height: 55px;
-  max-height: 55px;
-  padding-block: 4px;
+.app.sort-mode .client-compact .table-row.client-row,
+.app .client-compact .client-group-toggle {
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+  padding: 4px 16px;
+  border: 0;
 }
-.app.sort-mode .client-compact .table-head { min-height: 36px; }
+.app.sort-mode .client-scroll-area .client-compact > .table-head {
+  min-height: 34px;
+  border: 0;
+  background: #212121;
+  margin-bottom: 2px;
+}
+.client-compact .table-head :is(.column-sort,.column-label) {
+  color: #999;
+  font-size: 11.5px;
+  font-weight: 550;
+}
 .client-compact .table-head .client-column-heading,
-.client-compact .client-title .client-stacked {
+.client-compact .client-title .client-stacked,
+.client-compact .group-heading {
   display: grid;
   grid-template-columns: var(--compact-columns);
   align-items: center;
   gap: 12px;
 }
 .client-compact .client-column-heading .client-type-heading { margin-left: 0; }
-.client-compact .client-stacked .client-identity { display: contents; }
-.client-compact .client-stacked .pepper-client-label-name { font-size: 12.5px; }
-.client-compact .client-stacked .client-metadata {
-  grid-column: 3;
-  margin-left: 0;
-  gap: 6px;
+.client-compact .client-stacked .client-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.client-compact .client-detail { position: relative; min-width: 0; }
+.client-compact .client-detail::before { content: "·"; margin-right: 8px; }
+.client-compact .client-stacked .pepper-client-label-name { font-size: 13px; }
+.client-compact .client-stacked .client-metadata { margin-left: 0; gap: 6px; }
 .client-compact .compact-booking { flex: none; }
 .client-compact .client-row .compact-type, .app .compact-filter {
   position: relative;
@@ -34,21 +142,74 @@
   gap: 6px;
   min-width: 0;
   min-height: 21px;
-  padding: 2px 6px;
-  background: #292929;
-  border: 1px solid #404040;
+  padding: 2px 4px;
+  background: transparent;
+  border: 0;
   border-radius: var(--pepper-radius-control);
   box-shadow: none;
-  color: #ccc;
-  font-size: 11.5px;
+  color: #ddd;
+  font-size: 12px;
   font-weight: 500;
   line-height: 15px;
 }
-.client-compact .client-row .compact-type:hover, .app .compact-filter:hover {
-  background: #383838;
-  color: #eee;
+.client-compact .client-metadata > .compact-type:first-child { margin-left: -4px; }
+.client-compact .client-row .compact-booking { color: #aaa; font-size: 11px; }
+.app .compact-filter { background: #333; max-width: 125px; }
+.client-compact .client-row .compact-type:hover, .app .compact-filter:hover { background: #383838; color: #eee; }
+.client-compact .ps-signal { flex: 0 1 260px; width: 260px; }
+.client-compact .ps-rest { grid-template-columns: 20px minmax(0, 1fr); gap: 14px; }
+.client-compact .ps-rest svg { width: 18px; height: 18px; }
+.client-compact .ps-segments { gap: 5px; }
+.client-compact :is(.ps-segments i, .ps-meter, .ps-meter i) { height: 6px; }
+.client-compact .ps-explain { font-size: 13px; }
+
+.client-group, .group-videos:not([hidden]), .app .client-group-toggle {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  column-gap: 16px;
+  min-width: 0;
 }
-@media (max-width: 720px) {
-  .app .client-list.client-compact { --compact-columns: minmax(0, 1fr) minmax(0, .85fr) 143px; }
-  .client-compact .client-metadata .client-season { display: none; }
+.group-videos > * { grid-column: 1 / -1; }
+.app .client-group-toggle {
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  box-shadow: none;
+  color: #aaa;
+  font-size: 11.5px;
+  font-weight: 400;
 }
+.app .client-group-toggle[aria-expanded=true] { background: var(--client-expanded-bg); }
+.app .client-group-toggle:hover:not(:disabled) { background: var(--client-hover); }
+.group-heading { padding-left: 36px; min-width: 0; }
+.group-heading > span { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.group-name { position: relative; }
+.group-name > svg:first-child { position: absolute; left: -29px; }
+.client-group-toggle[aria-expanded=true] .group-name > svg:first-child { transform: rotate(90deg); }
+.group-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-name strong { color: #eee; font-size: 13px; font-weight: 600; }
+.group-name small { background: #393939; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+.client-compact .group-videos .client-identity { padding-left: 16px; }
+.client-compact .group-videos { background: #1e1e1e; }
+
+/* One icon per video, in the same order as the expanded rows. */
+.group-heading > .group-types {
+  display: block;
+  color: #ddd;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-status { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ps-mini { display: grid; place-items: center; width: 20px; height: 32px; color: #c4c4c4; }
+.group-status .ps-rest { display: contents; }
+.ps-mini svg { width: 18px; height: 18px; stroke-width: 1.85; }
+.ps-mini.ready { color: #a1d8bc; }
+.ps-mini.done { color: #929292; }
+.ps-mini.paused, .mini-warning { color: #e4ba81; }
+.group-more { font-size: 11px; color: #bbb; }
+.client-compact .ps-signal.done .ps-explain { padding-left: 34px; color: #bbb; font-size: 12px; }

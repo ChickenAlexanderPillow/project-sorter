@@ -8,7 +8,7 @@
 .gang-preview button:hover:not(:disabled){background:#333;color:#eee}
 .gang-preview button:focus-visible,.gang-controls input:focus-visible{outline:2px solid #999;outline-offset:1px}
 .gang-grid button[aria-pressed=true]{color:#eee;background:#333}
-.gang-controls{display:flex;align-items:center;gap:7px;flex-shrink:0;padding:6px;border-top:1px solid #363636}
+.gang-controls{display:flex;align-items:center;gap:7px;flex-shrink:0;padding:6px;border-top:0}
 .gang-controls input{flex:1;min-width:30px;accent-color:#bbb}
 .gang-time{color:#aaa;white-space:nowrap;font-size:10px;font-variant-numeric:tabular-nums}
 .gang-status,.gang-error{display:flex;align-items:center;justify-content:center;gap:8px;padding:18px;color:#aaa;font-size:11px}

@@ -25,24 +25,16 @@ export function useClientScrollPosition(tableScrollRef: RefObject<HTMLDivElement
         content.style.removeProperty("min-height");
         return;
       }
-      // Keep the same row under the sticky header even near the end of
-      // the list. Release spare space as the user scrolls back up.
-      const offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - headerHeight;
-      const target = Math.max(0, container.scrollTop + offset);
-      let reserved = Math.max(target, container.scrollTop);
+      // Collapse in place. Keep just enough trailing space for the current
+      // viewport, releasing it as the user scrolls toward the beginning.
+      let reserved = container.scrollTop;
       const trim = () => {
         reserved = Math.min(reserved, container.scrollTop);
-        content.style.minHeight = `${Math.ceil(reserved + container.clientHeight)}px`;
+        content.style.minHeight = Math.ceil(reserved + container.clientHeight) + "px";
       };
-      content.style.minHeight = `${Math.ceil(reserved + container.clientHeight)}px`;
-      const cancel = animateClientScroll(container, target, () => {
-        trim();
-        container.addEventListener("scroll", trim);
-      });
-      return () => {
-        cancel();
-        container.removeEventListener("scroll", trim);
-      };
+      trim();
+      container.addEventListener("scroll", trim);
+      return () => container.removeEventListener("scroll", trim);
     }
     const row = Array.from(container?.querySelectorAll<HTMLElement>(".client-row") ?? [])
       .find((candidate) => candidate.dataset.clientName === expandedName);
