@@ -11,7 +11,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
-mod thumbnail;
+pub mod thumbnail;
 use walkdir::WalkDir;
 
 mod audio_preview;

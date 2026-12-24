@@ -1,8 +1,5 @@
 //! Local WebView2 fixture harness. No production plugins, stores or startup.
-use std::path::Path;
-use tauri::Manager;
-#[path = "../src/thumbnail.rs"]
-mod thumbnail;
+use pepper_lib::thumbnail;
 
 fn main() {
     let mut context = tauri::generate_context!();
