@@ -181,6 +181,11 @@
 .cf-open-project{display:flex;align-items:center;justify-content:center;gap:7px;padding:8px 12px;min-height:33px;border:1px solid transparent;border-radius:var(--pepper-radius-control);background:#3b3b3b;color:#eee;font-size:11px;font-weight:500}
 .cf-open-project:hover:not(:disabled){background:#484848;border-color:#888}
 .cf-loading,.cf-empty{display:flex;align-items:center;justify-content:center;gap:10px;flex:1;min-height:0;color:#777;font-size:11px}
+/* Avoid a one-frame spinner on fast directory reads. */
+.cf-layout[aria-busy] .cf-loading,
+.cf-preview-content > .cf-loading,
+.cw-stage-loading { animation: workspace-loading-delay 200ms step-end backwards; }
+@keyframes workspace-loading-delay { from { opacity: 0 } to { opacity: 1 } }
 .cf-empty{flex-direction:column;gap:14px}
 .cf-empty strong{font-size:12px;font-weight:400;color:#999}
 .cf-error{display:flex;align-items:flex-start;gap:8px;margin:0 0 10px;padding:10px 12px;border:1px solid #5d4440;border-radius:var(--pepper-radius-control);background:#302625;color:#d3aaa2;font-size:11px;line-height:1.5}

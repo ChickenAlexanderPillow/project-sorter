@@ -439,11 +439,11 @@ export function worker(client, q) {
     );
     return rows[0];
   }
-  function commit(d) {
+  function commit(d, savedMs) {
     const rev = randomUUID(),
       value = { ...d, rev, parent: d.rev ?? null };
     put(store("revisions", rev + ".json"), value);
-    put(head, { rev });
+    put(head, { rev, savedMs });
     return value;
   }
   return locked(dir, () => {
@@ -455,8 +455,9 @@ export function worker(client, q) {
       { file, approvalHash, ...snapshot } = source;
     const approval = store("approved.json");
     const token = hash(JSON.stringify([source.id, approvalHash]));
-    const approved = read(approval, null)?.token === token;
-    if (q.action === "approvalStatus") return { approved, token, version: source.version };
+    const decision = read(approval, null);
+    const approved = decision?.token === token;
+    if (q.action === "approvalStatus") return { approved, approvedAt: approved ? decision.at : null, token, version: source.version };
     if (q.action === "approve") {
       check(q.token === token && q.version === source.version, "Approval changed. Reopen the latest version.");
       put(approval, { token, version: source.version, at: new Date().toISOString() });
@@ -540,7 +541,7 @@ export function worker(client, q) {
           segments: same ? d.segments : (mock.segments ?? []),
           review: (!!d && (!same || d.review)) || !!imported?.ambiguous,
           upstream: d?.upstream ?? identity,
-        });
+        }, pointer?.savedMs);
       }
       if (q.action === "prepare") return {};
       if (mine) put(owner, { ...lock, session: q.session, time: Date.now() });
@@ -642,6 +643,7 @@ export function worker(client, q) {
         "sub",
         "manualSubtitle",
         "body",
+        "highlights",
         "chapters",
         "review",
         "photos",
@@ -658,7 +660,8 @@ export function worker(client, q) {
         .filter((k) => k in q.d)
         .map((k) => [k, q.d[k]]),
     );
-    return { d: commit({ ...d, ...patch }) };
+    const savedMs = Date.now();
+    return { d: commit({ ...d, ...patch }, savedMs), savedMs };
   });
 }
 if (

@@ -16,17 +16,33 @@ test("Help articles have unique, stable destinations", () => {
   assert.equal(new Set(ids).size, topics.length);
   for (const key of [
     "overview",
+    "production",
+    "projects",
+    "client",
+    "files",
     "import",
     "organise",
     "review",
     "frameio",
     "publish",
     "thumbnail",
+    "generator",
     "drive",
     "faq",
     "status",
   ])
     assert.ok(ids.includes(key));
+});
+
+test("New client and Delivery have their own current examples", () => {
+  const article = key => guide.split(`<!-- ${key} -->`)[1].split(/^## /m)[0];
+  assert.match(article("client"), /docs\/screenshots\/client\.jpg/);
+  for (const field of ["Video type", "Booking", "Paid", "Sponsored"])
+    assert.ok(article("client").includes(field));
+  assert.match(article("production"), /docs\/screenshots\/board\.jpg/);
+  assert.match(article("thumbnail"), /docs\/screenshots\/delivery-copy\.jpg/);
+  assert.doesNotMatch(article("thumbnail"), /Link Folder/);
+  assert.match(article("generator"), /Link Folder/);
 });
 
 test("Frequently Asked Questions contains grouped, expandable answers", () => {

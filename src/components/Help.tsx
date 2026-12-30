@@ -13,6 +13,7 @@ import {
   FileVideo,
   FolderInput,
   Folders,
+  UserPlus,
   Images,
   Info,
   ListChecks,
@@ -36,6 +37,7 @@ const icons = {
   overview: BookOpen,
   production: MousePointer2,
   projects: Folders,
+  client: UserPlus,
   import: FolderInput,
   organise: Tags,
   files: FileVideo,
@@ -45,16 +47,25 @@ const icons = {
   frameio: Link2,
   publish: CloudUpload,
   thumbnail: Images,
+  generator: Images,
   status: ListChecks,
   settings: Settings,
   faq: LifeBuoy,
 };
 type Topic = keyof typeof icons;
 const groups: [string, Topic[]][] = [
-  ["Getting started", ["overview", "production", "projects"]],
+  ["Getting started", ["overview", "production", "projects", "client"]],
   ["Production", ["import", "organise", "studio", "files", "drive"]],
-  ["Approval & delivery", ["review", "frameio", "publish", "thumbnail"]],
-  ["Reference", ["status", "settings", "faq"]],
+  ["Approval & delivery", ["review", "frameio", "thumbnail", "publish"]],
+  ["Reference", ["status", "settings", "generator", "faq"]],
+];
+const shortcuts: [Topic, string, string][] = [
+  ["client", "New client", "Companies, guests and bookings"],
+  ["import", "Import media", "Choose files and check the transfer"],
+  ["files", "Editing", "Projects, media and shared notes"],
+  ["frameio", "Send for review", "Share a version through Frame.io"],
+  ["thumbnail", "Delivery", "Artwork, description and transcript"],
+  ["publish", "Publish the final", "Check the video, clips and destination"],
 ];
 const illustrations = import.meta.glob<string>(
   ["../../docs/screenshots/*.jpg", "../../docs/*.svg"],
@@ -73,10 +84,12 @@ const articles = guide
       title,
       blocks: lines.join("\n").trim().split(/\n\n+/),
       search:
-        section.toLowerCase().replace(/[*_]/g, " ") +
+        section.toLowerCase().replace(/!\[([^\]]+)\]\(.+?\)/g, "$1").replace(/[*_]/g, " ") +
         (key === "faq" ? " faqs troubleshooting" : ""),
     };
   });
+const readingOrder = groups.flatMap(([, keys]) => keys);
+articles.sort((a, b) => readingOrder.indexOf(a.key) - readingOrder.indexOf(b.key));
 function inline(text: string) {
   return text
     .split(/\*\*(.*?)\*\*/g)
@@ -192,7 +205,6 @@ function Block({ block }: { block: string }) {
       />
     );
   }
-  if (block.startsWith("### ")) return <h3>{block.slice(4)}</h3>;
   if (block.startsWith("> ")) {
     const warning = block.startsWith("> **Check"),
       done = block.startsWith("> **Done");
@@ -230,9 +242,15 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
     .trim()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
-  const results = articles.filter((a) =>
-    words.every((word) => a.search.includes(word)),
-  );
+  const results = articles.filter(a => words.every(word => a.search.includes(word)));
+  const titleMatch = words.length && results.find(a =>
+    words.every(word => a.title.toLowerCase().includes(word)));
+  const sections = words.length ? results.flatMap(a => {
+    if (a.key === "faq") return [];
+    return a.blocks.flatMap((block, id) =>
+      block.startsWith("### ") && words.every(word => block.toLowerCase().includes(word))
+        ? [{ key: a.key, id, title: block.slice(4) }] : []);
+  }) : [];
   const questions = words.length
     ? (articles
         .find((a) => a.key === "faq")
@@ -246,11 +264,16 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
           return [{ id, title: block.slice(4, block.indexOf("\n")) }];
         }) ?? [])
     : [];
-  function go(key: Topic, question?: number) {
+  function go(key: Topic, question?: number, section?: number) {
     setTopic(key);
     setQuery("");
     scroll.current?.scrollTo(0, 0);
     scroll.current?.focus();
+    if (section !== undefined) {
+      requestAnimationFrame(() => scroll.current?.querySelector(
+        `article[data-topic="${key}"] [data-section="${section}"]`
+      )?.scrollIntoView({ block: "start" }));
+    }
     if (question !== undefined) {
       requestAnimationFrame(() => {
         const detail = scroll.current?.querySelector<HTMLDetailsElement>(
@@ -321,7 +344,9 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key !== "Enter") return;
-                if (
+                if (titleMatch) go(titleMatch.key);
+                else if (sections.length) go(sections[0].key, undefined, sections[0].id);
+                else if (
                   questions.length &&
                   (results.length === 1 ||
                     questions[0].title
@@ -333,11 +358,16 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
               }}
             />
           </label>
+          {sections.length > 0 && <section>
+            <h2>Matching sections</h2>
+            {sections.map(item => <button type="button" key={item.key + item.id}
+              onClick={() => go(item.key, undefined, item.id)}><ChevronRight size={14}/>{item.title}</button>)}
+          </section>}
           {!results.length && (
             <p role="status">No matches. Try “link”, “media” or “final”.</p>
           )}
           {groups.map(([name, keys]) => {
-            const matches = results.filter((a) => keys.includes(a.key));
+            const matches = results.filter(a => keys.includes(a.key));
             return matches.length ? (
               <section key={name}>
                 <h2>{name}</h2>
@@ -377,7 +407,16 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
         <div className="ph-scroll" ref={scroll} tabIndex={-1}>
           {articles.map((a, i) => (
             <article key={a.key} data-topic={a.key} hidden={i !== index}>
+              <div className="ph-category">{groups.find(([,keys]) => keys.includes(a.key))?.[0]}</div>
               <h1>{a.title}</h1>
+              {a.key === "overview" && <div className="ph-flow">
+                {shortcuts.map(([key, title, detail]) => {
+                  const Icon = icons[key];
+                  return <button type="button" key={key} onClick={() => go(key)}>
+                    <Icon size={17}/><span><strong>{title}</strong><small>{detail}</small></span><ChevronRight size={14}/>
+                  </button>;
+                })}
+              </div>}
               {a.blocks.map((block, j) => {
                 if (
                   a.key === "faq" &&
@@ -390,39 +429,9 @@ function Handbook({ start, close }: { start: Topic; close: () => void }) {
                       <p>{inline(block.slice(block.indexOf("\n") + 1))}</p>
                     </details>
                   );
+                if (block.startsWith("### ")) return <h3 key={j} data-section={j}>{block.slice(4)}</h3>;
                 return <Block key={j} block={block} />;
               })}
-              {a.key === "overview" && (
-                <div className="ph-flow">
-                  {articles
-                    .filter((x) =>
-                      [
-                        "projects",
-                        "import",
-                        "organise",
-                        "files",
-                        "review",
-                        "frameio",
-                        "publish",
-                        "thumbnail",
-                      ].includes(x.key),
-                    )
-                    .map((x) => {
-                      const Icon = icons[x.key];
-                      return (
-                        <button
-                          type="button"
-                          key={x.key}
-                          onClick={() => go(x.key)}
-                        >
-                          <Icon size={18} />
-                          {x.title}
-                          <ChevronRight size={14} />
-                        </button>
-                      );
-                    })}
-                </div>
-              )}
             </article>
           ))}
           <footer>
@@ -474,11 +483,8 @@ export function Help({ context }: { context: Topic }) {
     if (document.querySelector(".client-issues-dialog[open]")) return "status";
     if (context === "import" && document.querySelector(".ig-browser"))
       return "import";
-    if (
-      context === "import" &&
-      document.querySelector(".ig-new-client-card .nc-form")
-    )
-      return "projects";
+    if ((context === "import" || context === "projects") && document.querySelector(".nc-form"))
+      return "client";
     if (context === "import" && document.querySelector(".ig-confirm-dialog"))
       return "organise";
     if (context !== "overview") return context;

@@ -10,7 +10,7 @@
   border-radius: var(--pepper-radius-control);
   background: var(--pepper-surface-raised, #262626);
   color: var(--pepper-text, #e3e3e3);
-  box-shadow: 0 20px 65px rgb(0 0 0 / 30%);
+  box-shadow: none;
   font-family: inherit;
 }
 

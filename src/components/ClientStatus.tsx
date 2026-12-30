@@ -1,5 +1,23 @@
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { ArrowUpRight, Check, Clapperboard, CloudUpload, Film, HardDriveUpload, Link, Pause, Scissors, Send } from "lucide-react";
+import { age, type Activity } from "./activity";
+
+const ticks = new Set<() => void>();
+let clock: number;
+let now = Date.now();
+function subscribe(fn: () => void) {
+  if (!ticks.size) {
+    now = Date.now();
+    clock = window.setInterval(() => { now = Date.now(); ticks.forEach(tick => tick()); }, 60000);
+  }
+  ticks.add(fn);
+  return () => { ticks.delete(fn); if (!ticks.size) window.clearInterval(clock); };
+}
+export function ActivityTime({ activity }: { activity: Activity }) {
+  const time = useSyncExternalStore(subscribe, () => now);
+  return <span className="activity-time"><time dateTime={new Date(activity.at).toISOString()}
+    title={activity.event + " \u00b7 " + new Date(activity.at).toLocaleString()}>{age(activity.at, time)}</time></span>;
+}
 
 export function ExportStatusTooltip({ id, details, label, children }: {
   id: string; details: string[]; label?: string; children: ReactNode;
@@ -23,6 +41,10 @@ function Signal({ text, children, tone = "", guest }: { text: string; children: 
   </span>;
 }
 
+function StatusSegments({ step }: { step: number }) {
+  return <span className="ps-segments" aria-hidden="true">{[1,2,3].map(i => <i key={i} data-lit={step >= i}/>)}</span>;
+}
+
 export function ClientSteps({ stage, shared, version, manuallyPublished, guest }: {
   guest?: string;
   stage: Stage; shared: boolean; version: number | null; manuallyPublished?: boolean;
@@ -40,7 +62,7 @@ export function ClientSteps({ stage, shared, version, manuallyPublished, guest }
     : shared ? (cut.trim() + " with client").trim() : "Send" + cut + " for review";
   return <Signal guest={guest} text={text} tone={step === 3 || (step === 2 && !shared) ? "ready" : ""}>
     <Icon size={16} strokeWidth={1.85}/>
-    {!guest && <span className="ps-segments">{[1,2,3].map(i => <i key={i} data-lit={step >= i}/>)}</span>}
+    {!guest && <StatusSegments step={step}/>}
   </Signal>;
 }
 
@@ -53,8 +75,10 @@ export function ClientProgress({ kind, version, percent, paused, guest }: {
     : kind === "Exporting" ? Film : Clapperboard;
   const text = (paused || kind) + (version == null ? "" : " V" + version)
     + (percent == null || paused ? "" : " · " + percent + "%");
-  return <Signal guest={guest} text={text} tone={paused ? "paused" : ""}>
+  const publishing = kind === "Publishing" && !paused && !guest;
+  return <Signal guest={guest} text={text} tone={paused ? "paused" : publishing ? "publishing" : ""}>
     <Icon size={16} strokeWidth={1.85}/>
+    {publishing && percent != null && <span className="ps-percent">{percent}%</span>}
     {!guest && <span className="ps-meter" data-moving={percent == null && !paused}>
       <i style={{width: (paused ? 0 : percent ?? 32) + "%"}}/>
     </span>}

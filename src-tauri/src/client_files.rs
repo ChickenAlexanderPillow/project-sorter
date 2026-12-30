@@ -45,7 +45,7 @@ fn category_roots(client_path: &Path, category: &str) -> Result<Vec<(String, Str
         Ok((label.to_string(), path))
     }).collect()
 }
-fn project_file(path: &Path) -> bool {
+pub(crate) fn project_file(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|ext| ext.to_str())
@@ -94,6 +94,61 @@ pub(crate) fn category_drag_paths(client_path: &Path, category: &str) -> Result<
 }
 pub(crate) fn has_edit_project(client: &Path) -> Result<bool, String> {
     Ok(!list_assets(client, "edit")?.files.is_empty())
+}
+
+// Only inspect metadata, excluding previews, caches and automatic backups.
+pub(crate) fn production_activity(client: &Path) -> (Option<u64>, Option<u64>, Option<u64>) {
+    let millis = |t: std::time::SystemTime| t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64);
+    let mut added = None;
+    let edit = walkdir::WalkDir::new(client.join("02_EDIT")).follow_root_links(false)
+        .into_iter().filter_entry(|entry| !entry.file_type().is_dir() ||
+            !excluded_folder(&entry.file_name().to_string_lossy()))
+        .flatten().filter(|entry| entry.file_type().is_file() && project_file(entry.path()))
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            let saved = metadata.modified().ok().and_then(millis);
+            let created = metadata.created().ok().and_then(millis);
+            // Copied templates retain their original modification time.
+            if created > saved {
+                added = added.max(created);
+                None
+            } else {
+                saved
+            }
+        }).max();
+    // Imports retain camera modification dates. Use destination creation time.
+    let media = ["020_VIDEO_RAW", "040_AUDIO_RAW", "050_STILLS"].iter()
+        .flat_map(|folder| std::fs::read_dir(client.join("01_MEDIA").join(folder)).into_iter().flatten().flatten())
+        .filter_map(|entry| {
+            if !entry.file_type().ok()?.is_file() || crate::media_browser::media_kind(&entry.path()).is_none() { return None; }
+            millis(entry.metadata().ok()?.created().ok()?)
+        }).max();
+    (edit, media, added)
+}
+
+#[test]
+fn production_activity_ignores_backups_and_scans() {
+    let root = tempfile::tempdir().unwrap();
+    let client = root.path();
+    std::fs::create_dir_all(client.join("02_EDIT/Adobe Premiere Pro Auto-Save")).unwrap();
+    std::fs::write(client.join("02_EDIT/Adobe Premiere Pro Auto-Save/backup.prproj"), b"x").unwrap();
+    assert_eq!(production_activity(client), (None, None, None));
+    std::fs::write(client.join("02_EDIT/Main.prproj"), b"x").unwrap();
+    std::fs::create_dir_all(client.join("01_MEDIA/020_VIDEO_RAW")).unwrap();
+    std::fs::write(client.join("01_MEDIA/020_VIDEO_RAW/test.mov"), b"x").unwrap();
+    let activity = production_activity(client);
+    assert!(activity.0.is_some() && activity.1.is_some());
+    assert_eq!(production_activity(client), activity);
+    let saved = UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_123);
+    std::fs::File::options().write(true).open(client.join("02_EDIT/Main.prproj"))
+        .unwrap().set_modified(saved).unwrap();
+    let copied = production_activity(client);
+    let created = std::fs::metadata(client.join("02_EDIT/Main.prproj")).unwrap().created().unwrap();
+    assert_eq!(copied.0, None);
+    assert_eq!(copied.2, Some(created.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64));
+    std::fs::create_dir_all(client.join("02_EDIT/Cuts")).unwrap();
+    std::fs::write(client.join("02_EDIT/Cuts/New.PRPROJ"), b"new cut").unwrap();
+    assert!(production_activity(client).0.unwrap() > 1_700_000_000_123);
 }
 
 fn list_assets(client_path: &Path, category: &str) -> Result<ClientAssets, String> {

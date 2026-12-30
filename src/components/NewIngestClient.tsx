@@ -1,4 +1,3 @@
-import { ClientIdentityEditor } from "./ClientIdentityEditor";
 import { companyLabel, identityError, identityFromName, type ClientIdentity } from "./clientIdentity";
 import { NewClientForm } from "./NewClientForm";
 import { isHuddleClientType } from "./clientTypes";

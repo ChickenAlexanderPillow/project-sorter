@@ -28,8 +28,8 @@ button.ph-link:hover,
 .ph-zoom {
   color-scheme: dark;
   color: #e7e7e7;
-  background: #222;
-  border: 1px solid transparent;
+  background: #202020;
+  border: 0;
   box-shadow: 0 16px 72px #0008;
   border-radius: var(--pepper-radius-control);
   padding: 0;
@@ -39,8 +39,8 @@ button.ph-link:hover,
   user-select: text;
 }
 .ph {
-  width: min(1160px, 96vw);
-  height: min(900px, 94dvh);
+  width: min(1080px, 96vw);
+  height: min(820px, 94dvh);
   max-width: none;
   max-height: none;
 }
@@ -71,7 +71,7 @@ button.ph-link:focus-visible {
   height: 54px;
   padding: 0 14px 0 21px;
   border-bottom: 0;
-  background: #202020;
+  background: #191919;
   font-size: 15px;
 }
 .ph > header strong {
@@ -79,7 +79,7 @@ button.ph-link:focus-visible {
 }
 .ph-body {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 225px minmax(0, 1fr);
   height: calc(100% - 54px);
 }
 .ph nav,
@@ -91,12 +91,16 @@ button.ph-link:focus-visible {
 }
 .ph nav {
   padding: 16px 12px 24px;
-  background: #1c1c1c;
+  background: #191919;
   border-right: 0;
 }
 .ph nav label {
-  background: #262626;
-  border: 1px solid #484848;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #292929;
+  box-shadow: 0 -12px 0 8px #191919;
+  border: 1px solid transparent;
   border-radius: var(--pepper-radius-control);
   padding: 0 10px;
   color: #aaa;
@@ -116,7 +120,7 @@ button.ph-link:focus-visible {
   outline: 0 !important;
 }
 .ph nav h2 {
-  margin: 22px 10px 6px;
+  margin: 18px 10px 6px;
   color: #999;
   font-size: 10px;
   letter-spacing: 1px;
@@ -127,7 +131,7 @@ button.ph-link:focus-visible {
   justify-content: flex-start;
   text-align: left;
   font-size: 12px;
-  padding: 9px 10px;
+  padding: 7px 10px;
   gap: 10px;
 }
 .ph nav [aria-current] {
@@ -139,7 +143,16 @@ button.ph-link:focus-visible {
   color: #e2e2e2;
 }
 .ph-scroll {
-  padding: 30px clamp(20px, 4vw, 60px);
+  padding: 26px clamp(20px, 3vw, 42px);
+  scroll-padding-top: 18px;
+}
+.ph-category {
+  color: #aaa;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-size: 10px;
+  font-weight: 600;
+  margin-bottom: 6px;
 }
 .ph article,
 .ph footer {
@@ -147,7 +160,7 @@ button.ph-link:focus-visible {
   margin: auto;
 }
 .ph article {
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.65;
   color: #cacaca;
 }
@@ -158,13 +171,13 @@ button.ph-link:focus-visible {
   font-weight: 650;
 }
 .ph h1 {
-  font-size: 26px;
+  font-size: 23px;
   letter-spacing: -0.65px;
   line-height: 1.3;
   margin: 0 0 10px;
 }
 .ph h3 {
-  font-size: 17px;
+  font-size: 15px;
   margin: 28px 0 8px;
 }
 .ph p {
@@ -187,7 +200,7 @@ button.ph-link:focus-visible {
   align-items: flex-start;
   padding: 12px 15px;
   border-radius: var(--pepper-radius-control);
-  background: #2e3033;
+  background: #292929;
   font-size: 13px;
   margin: 16px 0;
 }
@@ -228,7 +241,7 @@ button.ph-link:focus-visible {
   overflow: hidden;
   cursor: zoom-in;
   padding: 0;
-  border: 1px solid #484848;
+  border: 0;
   border-radius: var(--pepper-radius-control);
   max-width: 100%;
   margin: auto;
@@ -312,23 +325,33 @@ button.ph-link:focus-visible {
 }
 .ph-flow {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 20px;
+  margin: 16px 0 20px;
 }
-.ph-flow button {
-  border: 1px solid #424242;
+.ph .ph-flow button {
+  background: #2a2a2a;
   justify-content: flex-start;
-  font-size: 13px;
-  padding: 10px;
+  font-size: 12px;
+  gap: 12px;
+  padding: 14px;
+  text-align: left;
 }
+.ph .ph-flow button:hover { background: #363636; }
+.ph-flow button span { display: grid; gap: 2px; }
+.ph-flow button small { color: #aaa; font-size: 11px; }
+.ph-flow button svg { flex: none; }
 .ph-flow button svg:last-child {
   margin-left: auto;
 }
 .ph details {
-  border-top: 0;
-  padding: 12px 0;
+  padding: 10px 13px;
+  background: #292929;
+  margin: 5px 0;
+  border-radius: 6px;
 }
+.ph details[open] { background: #303030; }
+.ph summary:hover { color: white; }
 .ph summary {
   cursor: pointer;
   color: #eee;
@@ -369,6 +392,7 @@ button.ph-link:focus-visible {
   }
 }
 @media (max-width: 760px) {
+  .ph-flow { grid-template-columns: minmax(0,1fr); }
   .ph-body {
     grid-template-columns: 185px minmax(0, 1fr);
   }
@@ -392,6 +416,7 @@ button.ph-link:focus-visible {
   }
 }
 @media print {
+  .ph-category { display: none; }
   body:has(.ph) {
     overflow: visible;
     background: white;
@@ -554,13 +579,7 @@ button.ph-link:focus-visible {
 .settings-header .ph-link {
   margin-right: 6px;
 }
-.project-create-modal > .ph-link {
-  position: absolute;
-  top: 13px;
-  right: 48px;
-}
 .identity-dialog footer .ph-link,
-.add-client-inline .inline-actions .ph-link,
 .modal-actions .ph-link {
   margin: 0 auto 0 0;
 }

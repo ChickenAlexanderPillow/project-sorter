@@ -1,59 +1,67 @@
 # Pepper User Guide
 
-## Production workflow
+## Pepper guide
 <!-- overview -->
 
-Follow a video from recording to delivery. If the client asks for changes, return to the edit and share the revised version for review.
+Choose a task or search for a control, a status or a question. Press **F1** in Pepper to open Help for the screen you're using.
 
-![The whole production, including revisions and approval](docs/production-flow.svg)
-
-> **Tip** Share the review copy for feedback. Once the client approves the edit, publish the clean video and prepare the thumbnail and description.
-
-### The usual Pepper workflow
+### From footage to final
 
 ![The nine steps from opening Pepper to checking the final video](docs/pepper-flow.svg)
 
-Open **Thumbnail Generator** after publishing if the video needs artwork.
+If the client requests changes, edit the source project and send the new version for review. After sign-off, approve that version in Pepper and check **Delivery** before publishing.
 
-## Finding your way
+![Where revisions and approval fit into production](docs/production-flow.svg)
+
+## Clients & board
 <!-- production -->
 
-Use **Current project** to check the production before adding footage. The example below follows Northline through Design Week. Your client types and folders depend on the workspace.
+Use **Clients** to work in one project. Use **Board** to see work across the workspace.
 
-![Northline in Design Week with the guest name and Sponsored booking visible](docs/screenshots/production.jpg "44,11 91,11 44,42 64,42 88,85")
+![Design Week with a pinned client and videos at different stages](docs/screenshots/production.jpg "20,17 78,17 91,17 59,38 70,54")
 
-1. **Current project** switches productions. Search for a client in the field below it.
-2. **Import media** opens the project inbox. The **+** beside the search field creates a client.
-3. **Video type** shows the format. Hover over a Huddle row or open it to see **Sponsored** or **Paid**.
-4. **Status** shows which files are ready. Click the client name to open its workspace.
-5. **Open FINAL folder** takes you to a published delivery. Check the file before you share it.
+1. Open the **project name** to switch productions.
+2. Select the **magnifying glass** to search. Clear filters if a client seems to be missing.
+3. Use **+** for a new client. The buttons to its right switch between **Clients** and **Board**.
+4. Select a company to expand it. A count beside the name means there are several videos. Choose the guest or video number you need.
+5. Hover over **Status** to see the next action or version. Hover over a client to reveal its pin.
 
-Open **Jobs** in the top bar to see renders across the workspace and audio jobs started on this PC. Both queues are visible with Advanced mode off. The number counts running and waiting jobs. Expand **Completed** to find recent outputs.
+### Find work across projects
 
-Expand an audio job to see its recordings and controls. Render retries require Advanced mode.
+![Board groups work by stage and shows the project under each client](docs/screenshots/board.jpg)
 
-> **Tip** Press **F1** from the screen you need help with. Click an image or its top-right icon to enlarge it. Press **Esc** to go back.
+Look under **Editing**, **Review** or **Delivery**. Select an entry to open the client in its project. Check **Published** for finished work. Empty stages may be hidden.
 
-## Projects & clients
+### Check jobs
+
+Use **Import media** in the title bar to bring in recordings. **Jobs** shows workspace renders and audio jobs started on this PC. Expand an audio job to see its recordings, or expand **Completed** for recent outputs. Render retries require Advanced mode.
+
+## Projects
 <!-- projects -->
 
-Open **Current project** at the top of Production. Search by project name and choose the matching show. Check the number as well as the name when several productions cover the same event.
+Select the project name above the client list. Use **Find a project** to search by name. Check the number when shows have similar names.
 
-![The tick identifies the open production](docs/screenshots/projects.jpg)
+![The current project is highlighted. Hover over a row to pin a project.](docs/screenshots/projects.jpg)
 
-Choose **New Project** if you need a new production. Select the relevant show and follow the prompts.
+Choose **New project** at the bottom of the menu to set up a production.
 
-### Add a client
+## New client
+<!-- client -->
 
-Search the production list first. If the client is missing, choose **+** beside the search field.
+Check the client list first. Choose **+** above the list or **New client** in Organise. Both forms use the video types available for the destination project.
 
-![New client form in the production list](docs/screenshots/client.jpg "45,17 22,52 81,90")
+![New client with a guest, a video call and a sponsored booking](docs/screenshots/client.jpg "49,37 95,24 95,52 84,87")
 
-1. Enter the **Company name**. Use **Add person** for the guest and **Add company** for another organisation in the same video.
-2. Choose the **Client type** and any session, sponsorship or season options. The type controls which folders and features Pepper creates.
-3. Select **Create client**. Check the guest name under the company and the **Video type** before importing. If there are several videos without guest names, use the video number to tell them apart.
+1. Enter **Company name**. Use **Add person** for a guest and optional job title. For a joint interview, choose **Add company** and put each person under the right company.
+2. Choose **Video type**. This determines which folders and tools Pepper sets up.
+3. Choose **Video call** or **In person** when offered. For Huddle, choose **Paid** or **Sponsored** under **Booking**. Select a season if the project requires one.
+4. Select **Create client**. Check the name and video type in the list before assigning files.
 
-> **Tip** If an existing client is missing expected folders, use **Fix client** when offered. It adds missing folders and preserves existing media. Ask the workspace owner if a type is missing.
+> **Tip** You can add up to four people. To change the company order, drag the grip or focus it and use the up and down arrow keys.
+
+### Missing options or folders
+
+If a video type is missing, check the selected project and ask the workspace owner to check its profile. For an existing client, open the warning triangle and use **Create missing folders** when offered.
 
 ## Import media
 <!-- import -->
@@ -115,7 +123,7 @@ If there are no projects and the client type supports Premiere, choose **Create 
 
 Choose **Media**. The Stills and Stock filters appear when those folders contain supported media.
 
-![Video files and the selected recording](docs/screenshots/files.jpg "15,16 19,34 73,78")
+![Video files and the selected recording](docs/screenshots/files.jpg "24,20 20,33 44,90")
 
 1. Choose **Video**, **Audio** or **All**. Use search to narrow a long list.
 2. Select the filename and check its group. A proxy and the camera original can have similar names.
@@ -125,24 +133,26 @@ Choose **Media**. The Stills and Stock filters appear when those folders contain
 
 ![People and shared notes in Editing → People & Notes](docs/screenshots/notes.jpg)
 
-Open **People & Notes** to check the people listed for the video and review shared editing instructions. Use **Add a note** for a specific instruction, such as “Trim the opening pause”. Review any linked timestamps and tick the task when complete. Expand **Completed** to revisit finished notes.
+1. Check the guest's name, role and company under **People**. Use the pencil to correct a person or **Add person** for another guest.
+2. Choose **Add a note** and write one instruction per row. Use **@** to attach media. Open a linked recording to add a timestamp or range.
+3. Tick an instruction when the change is complete. With several timestamps, the note completes when all are ticked. Open **Completed** and untick a note to reopen it.
 
-> **Tip** Other editors can see shared client notes. Keep media in its assigned folders so their projects can still find it.
+> **Tip** A lock protects the author's text and attachments. Other editors can still complete or reopen the note and its timestamps. Changes sync through the shared client folder.
 
 ## Studio sessions
 <!-- studio -->
 
 Open **Studio** for a supported video-call session. If prompted, connect Restream in **Settings → Integrations**. Other client types may have no Studio tab.
 
-![A linked video-call session in the client workspace](docs/screenshots/studio.jpg "84,44 28,73 89,73")
+![A linked video-call session in the client workspace](docs/screenshots/studio.jpg "86,45 20,78 90,57")
 
 1. Check existing sessions before choosing **New session**. Enter a title and choose **Create session**, or link an existing studio if offered.
-2. Open the numbered session to check the room. Use refresh if a new session has not appeared.
+2. Open the session to check the room. Use refresh if a new session has not appeared.
 3. Copy the link or choose the envelope, check the recipient or enter a custom address, then choose **Send link**. This sends the invitation directly.
 
 When recordings are available, open the recordings control, choose **Download** for the file you need and select a save location. Import the saved recording into the correct client.
 
-> **Check the session number** The bin starts deletion. Read the confirmation before continuing.
+> **Check the session name** The bin starts deletion. Read the confirmation before continuing.
 
 ## Drive transfers
 <!-- drive -->
@@ -170,7 +180,7 @@ In Advanced mode, right-click the client and choose **Drive transfers** to take 
 
 Export the clean video to the client's **03_EXPORTS** folder. Wait for the review copy to appear in Pepper. It includes a watermark and timecode so the client can point to a specific moment.
 
-![Approval with the latest version selected](docs/screenshots/review.jpg "18,12 93,25 17,92")
+![Approval with the latest version selected](docs/screenshots/review.jpg "35,4 89,22 9,94")
 
 1. Expand the client and choose **Approval → Main video**. Choose **Clips** to inspect available short edits.
 2. Check **Latest** and the version number. Select an older version to compare edits. When no approvals exist, Approval may display a published final instead.
@@ -193,12 +203,12 @@ Choose **Send for review**. If Pepper asks you to create a new link, check the c
 
 ### Open and copy the created link
 
-![The link is ready when Shared appears](docs/screenshots/link-ready.jpg "76,23 91,23")
+![The link is ready when Shared appears](docs/screenshots/link-ready.jpg "56,22 72,22")
 
 1. Choose the **chain** to open the review. Play the video and check the version.
 2. Choose the **two squares** to copy the link. Paste it into your message to the client.
 
-![A tick confirms the link was copied](docs/screenshots/copied.jpg)
+![The copy icon briefly changes to a tick. The separate circled tick approves a version.](docs/screenshots/copied.jpg)
 
 > **Tip** A new version can use the same link. If an older version has no link buttons, look beside **Latest**.
 
@@ -221,15 +231,20 @@ Confirm the client approved the **latest clean export**. If an edit changed afte
 ## Delivery
 <!-- thumbnail -->
 
+### Prepare artwork and copy
+
 If the client has a **Delivery** tab, check the latest version in **Approval**. Once the client approves it, choose **Approve V1** (or the current version number). Pepper opens **Delivery** and prepares missing copy. Each new cut needs approval. Advanced mode can open Delivery early without marking the cut approved. When the transcript is empty and you have editing control, Pepper starts paid OpenAI transcription automatically. The **Transcript** icon shows progress. Select a timestamp to jump to the passage or use the search icon beside Copy.
+
+![Linked guest and company fields in Delivery / Description](docs/screenshots/delivery-copy.jpg)
 
 In **Description**, type around linked names, titles and companies. Select a chip and click **×** to remove that occurrence. The source value stays intact. In Advanced mode, open the braces menu beside Description to update source values or insert a field at the cursor. Use **Add chapter** to add a title and time. Select the clock to edit minutes and seconds. The headline and subtitle form the exported title.
 
 For Product Spotlight, choose **Use frame** in Artwork. Pick a sample from the video or pause the player and capture the current frame.
 
-### Standalone Thumbnail Generator
+## Standalone Thumbnail Generator
+<!-- generator -->
 
-Once the video is published, open **AI Thumbnail Generator**. Huddle, Exhibitor and Product videos usually appear automatically. Give the generator a few minutes to prepare the transcript.
+Use this section only if your team uses the separate **AI Thumbnail Generator**. Open it after publishing the video. Huddle, Exhibitor and Product videos usually appear automatically. Give the generator a few minutes to prepare the transcript.
 
 ### Find the right video
 
@@ -271,39 +286,35 @@ If **Link Folder** appears, choose the client's **04_FINAL** folder. Check both 
 ## Status & actions
 <!-- status -->
 
-Hover a status icon in Production for its meaning. The number beside it identifies the version. Open **Approval → Main video** for a closer look at an export.
+Hover over a status in **Clients** to see its meaning and version. Three segments show the stage of a video. A continuous bar shows an operation in progress.
 
-### While the video exports
+### Read the client row
 
-![Production status icons during export and when a file needs attention](docs/screenshots/active-status.jpg "13,29 13,50 13,72 13,93")
+![The same video from editing through publication](docs/screenshots/status.jpg)
 
-1. **Single ring · Clean export in progress** — the editing software is still writing the video. Let it finish.
-2. **Ring with a centre dot · Approval export in progress** — Pepper is preparing the watermarked review copy.
-3. **Document with a tick · Export ready** — the clean file is available. Wait for **Approval ready** before sending a review.
-4. **Warning triangle · Client issues** — click the triangle to see what needs attention.
+- **Scissors** show a video in Editing.
+- **Paper plane** means you can open Approval to check the cut and send it for review.
+- **Link** means the cut has been shared. Check the client's feedback before approving.
+- **Arrow** means the approved version is ready to publish.
+- **Tick** means published. Check the files in **04_FINAL**.
 
-![Exporting · The clean video is being made](docs/screenshots/clean-export.jpg)
-![Rendering · The review copy is being made](docs/screenshots/approval-export.jpg)
+### Follow a transfer or render
 
-> **Check the version** In both examples, V3 is still in progress. V2 is the latest playable copy. Wait until V3 is ready before checking and sharing the new edit.
+![Progress indicators for exports, review copies, uploads and publishing](docs/screenshots/active-status.jpg)
 
-### Ready, shared and published
+![Exporting the clean video](docs/screenshots/clean-export.jpg)
+![Rendering the review copy](docs/screenshots/approval-export.jpg)
 
-![Production status icons and their available actions](docs/screenshots/status.jpg "7,19 7,33 7,47 7,89")
+Wait for the new version in **Approval / Main video**. The previous version can remain playable while the new cut is being prepared.
 
-1. **Play icon · Approval ready** — open Approval and check the version.
-2. **Link · Shared** — open the Frame.io link and verify the cut.
-3. **Clapperboard · Awaiting export** — finish the edit and export to the client folder.
-4. **Tick · Published** — choose the folder icon to check the current delivery.
+![Uploading the review to Frame.io](docs/screenshots/uploading.jpg)
+![Publishing the approved files to FINAL](docs/screenshots/publishing.jpg)
 
-### Uploading and publishing
-
-![Frame.io upload in Approval](docs/screenshots/uploading.jpg)
-![Publishing in Production](docs/screenshots/publishing.jpg)
-
-During a Frame.io upload, wait for **Shared** before copying the link. When publishing, the progress bar replaces the status icon and **Publish** is disabled. Keep Pepper open until the transfer finishes.
+Wait for **Shared** before copying the review link. During publishing, keep Pepper open until the transfer finishes. You can continue working on other clients.
 
 ### When a warning appears
+
+Select the **warning triangle** to see the issue and available actions.
 
 ![A newer export is available](docs/screenshots/outdated.jpg)
 ![Pepper cannot match the final to the latest export](docs/screenshots/unverified.jpg)
@@ -326,7 +337,7 @@ Choose the cog next to Help in the title bar. Check which workspace you are usin
 
 ![Settings with General selected](docs/screenshots/settings.jpg "23,16 23,23 23,30")
 
-1. **General** controls floating above other windows, showing non-client folders and checking for updates.
+1. **General** lets you check for updates. In Advanced mode, **Display** also includes **Float on top**, **Show non-client folders** and **Show project stats**. Stats are off by default.
 2. **Workspace** controls which projects, client types and folders your team sees. Ask the workspace owner about missing options.
 3. **Integrations** is where you check connections for review and recording services. Confirm the intended account and project before sharing.
 
@@ -337,8 +348,11 @@ Choose a question to see the answer. You can also search Help for a word such as
 
 ### Projects and importing
 
+### Why is Create client disabled?
+Enter each company and person name, select a video type and check the required options. Huddle needs a Paid or Sponsored booking. Some projects also require a season.
+
 ### Where is my client or destination?
-Check **Current project** and refresh. If the client is still missing, ask the workspace owner to check the project before creating another client.
+Check the project name above the list, clear search and filters, then refresh. If the client is still missing, ask the workspace owner to check the project before creating another client.
 
 ### Can I import a card that contains several clients?
 Yes. Leave **Assign to** set to **Unassigned**. In **Import media**, select the recordings for one client, drag them to that client and repeat for the next one.
@@ -368,6 +382,9 @@ Another file at the destination has the same name. Compare the files. If you nee
 
 ### Why is a video missing from Media?
 Check whether it is still in the inbox. Expand the assigned client in **Import media**, finish **Review and organise**, then look under **Editing → Media → Video** or **All**. Clear any search filter.
+
+### Can I complete a locked note?
+Yes. Tick the circle beside the note or timestamp. To reopen it, expand **Completed** and clear the tick. The author retains control of the content.
 
 ### Who can see my edit notes?
 Notes are shared with other editors working on the same client. Add a timestamp to make the moment easy to find. Tick the note when done and look under **Completed** to find it again.

@@ -6,5 +6,4 @@
 .sponsorship-chip:has(input:checked),.ig-new-client-card label.sponsorship-chip:has(input:checked){background:#3b3b3b;border-color:#a0a0a0;color:#eee}
 .sponsorship-chip:has(input:focus-visible){outline:2px solid #ddd;outline-offset:2px}
 .sponsorship-chip:has(input:disabled){opacity:.5;cursor:default}
-.add-client-inline .client-extra.has-options{flex-direction:column;align-items:stretch;gap:10px}
 @media(prefers-reduced-motion:reduce){.sponsorship-chip{transition:none}}

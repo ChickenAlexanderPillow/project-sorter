@@ -62,47 +62,49 @@ export function ProjectSwitcher({projects, current, open, onOpen, choose, create
     <button ref={trigger} className="ps-trigger" aria-haspopup="listbox" aria-expanded={open}
       onContextMenu={current ? event => onProjectMenu(event, current) : undefined}
       onClick={() => onOpen(!open)}>
-      <strong>{current ? current.name.replace(/^(\d+)[_\s-]+/, "$1 · ").replace(/_/g, " ") : "Choose a project"}</strong>
+      <strong>{current ? current.name.replace(/^(\d+)[_\s-]+/, "$1 \u00b7 ").replace(/_/g, " ") : "Choose a project"}</strong>
       <ChevronDown size={15} aria-hidden="true"/>
     </button>
     {open && <div className="ps-menu">
-      <div className="ps-search">
-        <Search size={15}/>
-        <input ref={input} role="combobox" aria-label="Find a project" aria-expanded="true" aria-controls="ps-projects"
-          aria-activedescendant={matches.length ? "project-choice-" + index : undefined}
-          placeholder="Find a project" value={query}
-          onChange={e => { setQuery(e.target.value); setCursor(""); }}
-          onKeyDown={e => {
-            if (e.nativeEvent.isComposing || !matches.length) return;
-            if (e.key === "Enter") { e.preventDefault(); select(matches[index]); }
-            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-              e.preventDefault();
-              setCursor(matches[(index + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length].path);
-            }
-          }}/>
-        {query && <button aria-label="Clear project search" onClick={() => {
-          setQuery(""); setCursor(""); input.current?.focus();
-        }}><X size={14}/></button>}
+      <div className="ps-actions">
+        <div className="ps-search">
+          <Search size={15}/>
+          <input ref={input} role="combobox" aria-label="Find a project" aria-expanded="true" aria-controls="ps-projects"
+            aria-activedescendant={matches.length ? "project-choice-" + index : undefined}
+            placeholder="Find a project" value={query}
+            onChange={e => { setQuery(e.target.value); setCursor(""); }}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing || !matches.length) return;
+              if (e.key === "Enter") { e.preventDefault(); select(matches[index]); }
+              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                setCursor(matches[(index + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length].path);
+              }
+            }}/>
+          {query && <button aria-label="Clear project search" onClick={() => {
+            setQuery(""); setCursor(""); input.current?.focus();
+          }}><X size={14}/></button>}
+        </div>
+        <button type="button" className="ps-create" aria-label="New project" title="New project" aria-haspopup="dialog" onClick={() => { close(); create(); }}>
+          <Plus size={17} aria-hidden="true"/>
+        </button>
       </div>
       <div className="ps-list" id="ps-projects" role="listbox" aria-label="Projects">
         {matches.map((p,i) => (
           <div key={p.path} className="ps-option" data-cursor={i === index} onContextMenu={event => onProjectMenu(event, p)} onMouseMove={() => setCursor(p.path)}>
+            <button role="option" id={"project-choice-" + i} tabIndex={-1} aria-selected={current?.path === p.path} onClick={() => select(p)}>
+              <span>{p.number === Number.MAX_SAFE_INTEGER ? null : p.number}</span>
+              <strong title={projectTitle(p.name)}>{projectTitle(p.name)}</strong>
+            </button>
             <button className="ps-pin" aria-pressed={pinned(p)} title={pinned(p) ? "Unpin project" : "Pin project to top"}
               aria-label={(pinned(p) ? "Unpin " : "Pin ") + projectTitle(p.name)} onClick={() => {
                 const next = pinned(p) ? pins.filter(path => path !== p.path) : [...pins,p.path];
                 setPins(next); setCursor(p.path); input.current?.focus();
                 try { localStorage.setItem(pinKey, JSON.stringify(next)); } catch { /* Keep session pins. */ }
               }}><Pin size={13} aria-hidden="true"/></button>
-            <button role="option" id={"project-choice-" + i} tabIndex={-1} aria-selected={current?.path === p.path} onClick={() => select(p)}>
-              <span>{p.number === Number.MAX_SAFE_INTEGER ? null : p.number}</span>
-              <strong title={projectTitle(p.name)}>{projectTitle(p.name)}</strong>
-            </button>
           </div>
         ))}
         {!matches.length && <div className="ps-empty">No matching projects</div>}
-      </div>
-      <div className="ps-foot">
-        <button onClick={() => { close(); create(); }}><Plus size={15}/> New project</button>
       </div>
     </div>}
   </div>;

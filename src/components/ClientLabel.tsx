@@ -1,3 +1,4 @@
+import type { ClientInfo } from "../App";
 import { companyLabel, type ClientIdentity } from "./clientIdentity";
 import { clientTypeLabel, compactTypeName, isHuddleClientType } from "./clientTypes";
 import "./ClientLabel.css";
@@ -9,6 +10,21 @@ export function parseClientLabel(raw:string) {
   const candidate = parts[parts.length - 1]?.toUpperCase();
   const type = parts.length > 1 && ["EXHIBITOR", "HUDDLE", "PRODUCT", "MARIYAMEETS", "SOCIAL", "REPORT"].includes(candidate) ? candidate : null;
   return {name:(type ? parts.slice(0, -1) : parts).join(" "), type, normalized};
+}
+
+export const companyKey = (row: ClientInfo) =>
+  (companyLabel(row.identity) || parseClientLabel(row.name).name).trim().replace(/\s+/g, "_").toLowerCase();
+
+export function withVideoNumbers(clientRows: ClientInfo[]) {
+  // Count the whole project, including videos hidden by filters or status.
+  const counts = new Map<string, number>();
+  for (const row of clientRows) {
+    if (row.status === "Not a client") continue;
+    const key = companyKey(row);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return clientRows.map(row => row.status !== "Not a client" && (counts.get(companyKey(row)) || 0) > 1
+    ? { ...row, displayNumber: row.video_number || 1 } : row);
 }
 
 function guestNames(identity?: ClientIdentity | null) {

@@ -30,6 +30,9 @@ import { gangPreviewFiles } from './gangPreview';
 import { GangVideoPreview } from './GangVideoPreview';
 type Folder={label:string;path:string;available:boolean};
 type Listing={files:Asset[];folders:Folder[];truncated:boolean};
+// Reuse recent video rows while reopening a client. Always re-read the folder
+// and keep the cached rows non-interactive until that read completes.
+const recentVideos = new Map<string, { listing: Listing; time: number }>();
 const SECTIONS=[{id:'video',name:'Video',Icon:FileVideo},{id:'audio',name:'Audio',Icon:Headphones},{id:'stills',name:'Stills',Icon:Image},{id:'stock',name:'Stock',Icon:Package},{id:'all',name:'All',Icon:Files}] as const;
 export type FileContextMenu=(event:MouseEvent,title:string,items:{icon?:import('lucide-react').LucideIcon;label:string;action:()=>void;disabled?:boolean;separatorBefore?:boolean}[])=>void;
 type Section=typeof SECTIONS[number]['id'];
@@ -200,14 +203,18 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
   const [gangMetadata,setGangMetadata]=useState<{key:string;data:Record<string,RecordingMetadata|null>}|null>(null);
   const [intervals,setIntervals]=useState<{key:string;data:Record<string,RecordingMetadata|null>}|null>(null);
   const [intervalsLoading,setIntervalsLoading]=useState(false);
-  const [listing,setListing]=useState<Listing|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
-  const [selectedPath,setSelectedPath]=useState<string|null>(null),[query,setQuery]=useState(''),[searchOpen,setSearchOpen]=useState(false);
+  const [listing,setListing]=useState<Listing|null>(() => {
+    const recent = recentVideos.get(clientPath);
+    return recent && Date.now() - recent.time < 60_000 ? recent.listing : null;
+  }),[loading,setLoading]=useState(true),[error,setError]=useState('');
+  const [cached,setCached]=useState(!!listing);
+  const [selectedPath,setSelectedPath]=useState<string|null>(listing?.files[0]?.path ?? null),[query,setQuery]=useState(''),[searchOpen,setSearchOpen]=useState(false);
   const [revision,setRevision]=useState(0),[opening,setOpening]=useState(false);
   const [hoveredPath,setHoveredPath]=useState<string|null>(null);
   const fileList=useRef<HTMLDivElement>(null);
   const request=useRef(0);
   const selection=useRef(new Map<Section,string>());
-  const [selectedPaths,setSelectedPaths]=useState<string[]>([]);
+  const [selectedPaths,setSelectedPaths]=useState<string[]>(selectedPath ? [selectedPath] : []);
   const anchor=useRef<string|null>(null);
   const selections=useRef(new Map<Section,string[]>());
   const pointer=useRef<{id:number;x:number;y:number;paths:string[];category?:'video'|'audio'|'all'}|null>(null);
@@ -224,6 +231,13 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
     const id=++request.current;let active=true;setError('');
     const accept=(next:Listing)=>{
       if(!active||id!==request.current)return;
+      if(section==='video'){
+        recentVideos.delete(clientPath);
+        if(next.files.length)recentVideos.set(clientPath,{listing:next,time:Date.now()});
+        const oldest=recentVideos.keys().next();
+        if(recentVideos.size>8&&!oldest.done)recentVideos.delete(oldest.value);
+      }
+      setCached(false);
       setListing(next);setDisplaySection(section);
       const previous=selection.current.get(section);
       const restored=previous && next.files.find(file=>mediaPathKey(file.path)===mediaPathKey(previous));
@@ -236,7 +250,11 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
     };
     setLoading(true);
     void invoke<Listing>('client_files_list',{clientPath,category:section}).then(accept).catch(error=>{
-      if(active&&id===request.current){setError(String(error));setLoading(false);}
+      if(active&&id===request.current){
+        if(section==='video')recentVideos.delete(clientPath);
+        if(cached){setListing(null);setCached(false);}
+        setError(String(error));setLoading(false);
+      }
     });
     return()=>{active=false;};
   },[clientPath,section,revision]);
@@ -362,10 +380,15 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
 
       </div>
     </header>
-    <div className="cf-body">
+    <div className="cf-body" inert={cached}>
     {displaySection==='audio'&&audio.feedback}
     {error&&<div className="cf-error" role="alert"><CircleAlert size={15}/><span>{error}</span></div>}
-    {loading&&!listing?<div className="cf-loading" role="status"><LoaderCircle size={19} className="cf-spin"/><span>Opening {category.name.toLowerCase()}…</span></div>:!listing?null:!listing.files.length?<div className="cf-empty"><category.Icon size={29}/><strong>No {category.name.toLowerCase()} yet</strong></div>:<div className="cf-layout">
+    {loading&&!listing?<div className="cf-layout" aria-busy="true">
+      <div className="cf-list-pane">
+        <div className="cf-loading" role="status"><LoaderCircle size={19} className="cf-spin"/><span>Opening {category.name.toLowerCase()}…</span></div>
+      </div>
+      <div className="cf-preview" aria-hidden="true"/>
+    </div>:!listing?null:!listing.files.length?<div className="cf-empty"><category.Icon size={29}/><strong>No {category.name.toLowerCase()} yet</strong></div>:<div className="cf-layout">
       <div className="cf-list-pane" aria-busy={loading}>
         <div className="cf-list" ref={fileList} tabIndex={0} onKeyDown={event=>{
           if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){event.preventDefault();setSelectedPaths(ordered);selections.current.set(displaySection,ordered);}
@@ -387,6 +410,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
     </div>
   </section>
   {moving&&<MoveClientMedia file={moving} projectRoot={projectRoot} onClose={()=>setMoving(null)} onMoved={(role,path)=>{
+    recentVideos.delete(clientPath);
     const target:Section=role==='Stock'?'stock':role==='Miscellaneous'?'all':moving.kind==='image'?'stills':moving.kind==='audio'?'audio':'video';
     selection.current.set(target,path);
     selections.current.set(target,[path]);

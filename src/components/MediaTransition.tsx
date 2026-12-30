@@ -5,13 +5,13 @@ import './MediaTransition.css';
 const FADE_MS=150;
 
 /** Keep the painted frame until its replacement is ready, including type changes. */
-export function MediaTransition({source,render,onError}:{source:string;render:(source:string,onReady:()=>void,onError:()=>void)=>ReactNode;onError?:()=>void}) {
-  const [layers,dispatch]=useReducer(previewLayers,[{id:0,source,ready:false,failed:false}]);
+export function MediaTransition({source,render,onError,initialReady=false}:{source:string;initialReady?:boolean;render:(source:string,onReady:()=>void,onError:()=>void)=>ReactNode;onError?:()=>void}) {
+  const [layers,dispatch]=useReducer(previewLayers,[{id:0,source,ready:initialReady,failed:false}]);
   const current=useRef({source,id:0}),root=useRef<HTMLDivElement>(null);
   const sequence=useRef(0);
   const timers=useRef(new Set<ReturnType<typeof setTimeout>>());
   const animations=useRef(new Map<HTMLElement,Animation>());
-  const revealing=useRef(new Set<number>());
+  const revealing=useRef(new Set<number>(initialReady?[0]:[]));
   const freeze=()=>{
     // Preserve the actual blended frame if a click interrupts a crossfade.
     animations.current.forEach((animation,element)=>{
@@ -48,6 +48,12 @@ export function MediaTransition({source,render,onError}:{source:string;render:(s
     const incoming=root.current?.querySelector<HTMLElement>(`[data-preview-layer="${id}"]`);
     if(!incoming)return;
     const outgoing=Array.from(root.current!.querySelectorAll<HTMLElement>('.pepper-media-layer.ready'));
+    // During client expansion, show the first frame and controls together.
+    // Keep the crossfade when replacing an already visible preview.
+    if(!failed && !outgoing.length && incoming.closest('.client-details')){
+      dispatch({type:'ready',id});
+      return;
+    }
     const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:FADE_MS;
     // A failed load renders its replacement after dispatch, so animate its
     // wrapper instead of the media element that is about to be removed.

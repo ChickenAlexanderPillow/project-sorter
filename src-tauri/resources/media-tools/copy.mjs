@@ -1,4 +1,31 @@
-﻿export function resolveCopy(d) {
+﻿// Split a trailing emoji list from older drafts without flattening linked fields.
+export function splitDescription(d) {
+  if (d.highlights) return d;
+  const lines = [[]];
+  for (const part of d.body) {
+    if (typeof part !== "string") {
+      lines.at(-1).push(part);
+      continue;
+    }
+    part.split(/\r?\n/).forEach((text, i) => {
+      if (i) lines.push([]);
+      if (text) lines.at(-1).push(text);
+    });
+  }
+  const highlights = [];
+  while (lines.length) {
+    const [first, ...rest] = lines.at(-1);
+    if (!first && !rest.length) { lines.pop(); continue; }
+    const match = typeof first === "string" && first.match(/^\s*(\p{Extended_Pictographic}\S*|\p{Regional_Indicator}{2})[ \t]+/u);
+    if (!match) break;
+    highlights.unshift({ emoji: match[1], body: [first.slice(match[0].length), ...rest] });
+    lines.pop();
+  }
+  if (!highlights.length) return { ...d, highlights };
+  return { ...d, highlights, body: lines.flatMap((line, i) => i ? ["\n", ...line] : line) };
+}
+
+export function resolveCopy(d) {
   const company = d.identity.companies.map((c) => c.name.trim()).join(" & ");
   const subtitle = d.manualSubtitle
     ? d.sub
@@ -9,7 +36,7 @@
           ? company + " at " + d.event.trim()
           : ""
         : d.sub;
-  const values = d.body.map((p) => {
+  const resolvePart = (p) => {
     if (typeof p === "string") return p;
     const person = d.identity.people.find((g) => g.id === p.id);
     return (
@@ -21,7 +48,15 @@
         Product: d.product || d.title,
       }[p.field]?.trim() || "{" + p.field + "}"
     );
-  });
+  };
+  const { body, highlights } = splitDescription(d);
+  const introValues = body.map(resolvePart);
+  const highlightValues = highlights.map(row => row.body.map(resolvePart));
+  const highlightText = highlights.map((row, i) => {
+    const text = highlightValues[i].join("").trim();
+    return text ? [row.emoji.trim(), text].filter(Boolean).join(" ") : "";
+  }).filter(Boolean).join("\n");
+  const values = highlightText ? [...introValues, "\n\n", highlightText] : introValues;
   const stem =
     company
       .replace(/['‘’\x60]/g, "")
@@ -47,6 +82,9 @@
     company,
     subtitle,
     values,
+    introValues,
+    highlightValues,
+    highlightText,
     stem,
     info:
       "#TITLE\n" +

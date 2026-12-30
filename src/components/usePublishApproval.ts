@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { approvalCandidate } from "./approvalCandidate";
+import { recordApproval } from "./approvalTimes";
 
 type Decision = { key: string; native: boolean; approved: boolean; token?: string };
 type Candidate = ReturnType<typeof approvalCandidate>;
@@ -41,17 +42,20 @@ export function usePublishApproval(
       setEnabled(native);
       if (!key) return;
       if (!native) {
-        setDecision({ key, native, approved: localStorage.getItem(localKey) === key });
+        const approved = localStorage.getItem(localKey) === key;
+        recordApproval(key, approved ? Number(localStorage.getItem(localKey + ".at")) : 0);
+        setDecision({ key, native, approved });
         return;
       }
       const readStatus = async () => {
         if (!active) return;
-        const status = await invoke<{ approved: boolean; token: string; version: number }>(
+        const status = await invoke<{ approved: boolean; approvedAt?: string; token: string; version: number }>(
           "thumbnail_editor",
           { clientPath, request: { action: "approvalStatus" } },
         );
         if (!active) return;
         if (status.version !== version) throw Error("Waiting for the latest clean export.");
+        if (!status.approved || status.approvedAt) recordApproval(key, Date.parse(status.approvedAt || ""));
         setDecision({ key, native, approved: status.approved, token: status.token });
       };
       if (expanded) return readStatus();
@@ -79,6 +83,11 @@ export function usePublishApproval(
           request: { action: "approve", token: current.token, version },
         });
       else localStorage.setItem(localKey, current.key);
+      const at = Date.now();
+      recordApproval(current.key, at);
+      if (!current.native) {
+        try { localStorage.setItem(localKey + ".at", String(at)); } catch { /* Optional display metadata. */ }
+      }
       setDecision((previous) => (previous === current ? { ...current, approved: true } : previous));
       return true;
     } catch (e) {

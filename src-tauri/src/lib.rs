@@ -93,6 +93,18 @@ impl ClientIdentity {
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 struct ExportStatus {
+    #[serde(default)]
+    edit_ms: Option<u64>,
+    #[serde(default)]
+    project_added_ms: Option<u64>,
+    #[serde(default)]
+    draft_ms: Option<u64>,
+    #[serde(default)]
+    details_ms: Option<u64>,
+    #[serde(default)]
+    import_ms: Option<u64>,
+    #[serde(default)]
+    publish_attempt_ms: Option<u64>,
     versions: Vec<ExportVersion>,
     approval_versions: Vec<ExportVersion>,
     latest_version: Option<u32>,
@@ -1146,6 +1158,15 @@ fn scan_export_status(client_path: &Path) -> ExportStatus {
     let latest_version = latest.map(|export| export.version);
     let latest_filename = latest.map(|export| export.filename.clone());
     ExportStatus {
+        edit_ms: None,
+        project_added_ms: None,
+        draft_ms: None,
+        details_ms: None,
+        import_ms: None,
+        publish_attempt_ms: if publish_failed {
+            fs::metadata(&attempt_path).and_then(|m| m.modified()).ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64)
+        } else { None },
         versions: display_versions,
         approval_company: approval_versions.first().and_then(|v| approval_company(&exports_dir, v)),
         approval_versions,
@@ -2042,6 +2063,8 @@ fn affected_clients(event: &Event, root: &Path) -> (bool, HashSet<String>) {
             .iter()
             .any(|template| template.eq_ignore_ascii_case(&template_relative));
         if template_path_changed
+            || (section.eq_ignore_ascii_case("02_EDIT") && client_files::project_file(&path))
+            || (section.eq_ignore_ascii_case("01_MEDIA") && crate::media_browser::media_kind(&path).is_some())
             || section.eq_ignore_ascii_case("03_EXPORTS")
             || section.eq_ignore_ascii_case("04_FINAL")
             || section.eq_ignore_ascii_case(".pepper-client.json")
@@ -2050,6 +2073,20 @@ fn affected_clients(event: &Event, root: &Path) -> (bool, HashSet<String>) {
         }
     }
     (all_clients, clients)
+}
+
+fn modified_ms(path: &Path) -> Option<u64> {
+    let time = fs::metadata(path).ok()?.modified().ok()?;
+    Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
+// Older manifests with a pin have an ambiguous mtime. Never attribute it to an edit.
+fn client_details_ms(metadata: &serde_json::Value, path: &Path) -> Option<u64> {
+    if let Some(saved) = metadata.get("details_updated_ms") {
+        return saved.as_u64();
+    }
+    if metadata.get("pinned").is_some() { return None; }
+    modified_ms(path)
 }
 
 fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
@@ -2148,7 +2185,10 @@ fn scan_client_folders(name: &str, path: &Path) -> ClientInfo {
         season,
         status: status.to_string(),
         missing,
-        export_status: ExportStatus::default(),
+        export_status: ExportStatus {
+            details_ms: metadata.as_ref().and_then(|m| client_details_ms(m, &path.join(".pepper-client.json"))),
+            ..ExportStatus::default()
+        },
     }
 }
 
@@ -2269,13 +2309,23 @@ async fn scan_project_root(
                 .map_err(|error| error.to_string())?;
         }
 
+        let draft_config = root.parent().and_then(|dir| fs::read(dir.join(".pepper/native-thumbnail.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
         // Export status is more expensive. Inspect one client, publish that result,
         // then move on to the next client to avoid a burst of NAS activity.
         for (index, client) in clients.iter().enumerate() {
             if client.status != "Not a client" {
+                let path = Path::new(&client.path);
+                let mut export_status = scan_export_status(path);
+                (export_status.edit_ms, export_status.import_ms, export_status.project_added_ms) =
+                    client_files::production_activity(path);
+                export_status.draft_ms = draft_config.as_ref().and_then(|config| config.get("id"))
+                    .and_then(|id| thumbnail::draft_saved_ms(path, id));
+                export_status.details_ms = client.export_status.details_ms
+                    .max(modified_ms(&path.join(client_files::EDIT_NOTES_FILE)));
                 let update = ClientExportStatusUpdate {
                     name: client.name.clone(),
-                    export_status: scan_export_status(Path::new(&client.path)),
+                    export_status,
                 };
                 app_handle
                     .emit(
@@ -2907,6 +2957,7 @@ fn set_client_huddle_template_sync(client_path:String,huddle_template:String)->R
         object.insert("schema_version".into(),serde_json::json!(1));
         object.insert("client_type".into(),serde_json::json!("HUDDLE"));
         object.insert("huddle_template".into(),serde_json::json!(huddle_template));
+        object.insert("details_updated_ms".into(), chrono::Utc::now().timestamp_millis().into());
         let temp=root.join(format!(".pepper-client-{}.tmp",uuid::Uuid::new_v4()));
         fs::write(&temp,serde_json::to_vec_pretty(&metadata).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         replace_client_metadata(&temp,&metadata_path)?;
@@ -3026,7 +3077,9 @@ async fn update_client_identity(client_path: String, mut identity: ClientIdentit
                     metadata["video_number"] = serde_json::json!(n);
                 }
             }
-            metadata.as_object_mut().ok_or("Client metadata must be an object")?.insert("identity".into(), serde_json::to_value(&identity).map_err(|e|e.to_string())?);
+            let object = metadata.as_object_mut().ok_or("Client metadata must be an object")?;
+            object.insert("identity".into(), serde_json::to_value(&identity).map_err(|e|e.to_string())?);
+            object.insert("details_updated_ms".into(), chrono::Utc::now().timestamp_millis().into());
             let temp=root.join(format!(".pepper-client-{}.tmp",uuid::Uuid::new_v4()));
             let result=(|| {
                 let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e|e.to_string())?;
@@ -3067,8 +3120,14 @@ fn set_client_flag_sync(client_path: String, flag: &str, value: bool, only_if_un
             Err(error) if error.kind() == io::ErrorKind::NotFound => serde_json::json!({"schema_version": 1}),
             Err(error) => return Err(format!("Could not read client metadata: {error}")),
         };
+        if only_if_unset && metadata.get(flag).is_some() { return Ok(()); }
+        let details = if flag == "pinned" {
+            serde_json::json!(client_details_ms(&metadata, &metadata_path))
+        } else {
+            chrono::Utc::now().timestamp_millis().into()
+        };
         let object = metadata.as_object_mut().ok_or("Client metadata must be a JSON object")?;
-        if only_if_unset && object.contains_key(flag) { return Ok(()); }
+        object.insert("details_updated_ms".into(), details);
         object.insert(flag.into(), serde_json::json!(value));
         let temp = root.join(format!(".pepper-client-{}.tmp", uuid::Uuid::new_v4()));
         let result = (|| {
@@ -4008,8 +4067,31 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&metadata).unwrap()).unwrap();
         set_client_sponsored_sync(client.to_string_lossy().into_owned(), false).unwrap();
         metadata["sponsored"] = serde_json::json!(false);
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap(), metadata);
+        let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let updated = saved.as_object_mut().unwrap().remove("details_updated_ms").unwrap();
+        assert!(updated.as_u64().unwrap() > 0);
+        assert_eq!(saved, metadata);
         assert!(!scan_client_folders("Example_SOCIAL", &client).sponsored);
+    }
+
+    #[test]
+    fn production_activity_refreshes_the_client_after_premiere_replaces_a_project() {
+        use notify::{EventKind, event::{ModifyKind, RenameMode}};
+        let root = tempfile::tempdir().unwrap();
+        let client = root.path().join("Client_HUDDLE");
+        let cuts = client.join("02_EDIT/Cuts");
+        fs::create_dir_all(&cuts).unwrap();
+        let temp = cuts.join("save.tmp");
+        let project = cuts.join("Main.prproj");
+        fs::write(&temp, b"updated").unwrap();
+        fs::rename(&temp, &project).unwrap();
+        let event = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+            .add_path(temp).add_path(project.clone());
+        assert_eq!(affected_clients(&event, root.path()),
+            (false, HashSet::from(["Client_HUDDLE".to_owned()])));
+        let saved = fs::metadata(project).unwrap().modified().unwrap()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        assert_eq!(client_files::production_activity(&client).0, Some(saved));
     }
 
     #[test]
@@ -4049,17 +4131,29 @@ mod tests {
         fs::create_dir(&client).unwrap();
         let path = client.join(".pepper-client.json");
         fs::write(&path, br#"{"sponsored":true,"custom":"preserve"}"#).unwrap();
+        fs::File::options().write(true).open(&path).unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
         let client_path = client.to_string_lossy().into_owned();
+        let details = || scan_client_folders("Example_HUDDLE", &client).export_status.details_ms;
+        let initial = details().unwrap();
         assert!(!scan_client_folders("Example_HUDDLE", &client).pinned);
         set_client_flag_sync(client_path.clone(), "pinned", true, true).unwrap();
         assert!(scan_client_folders("Example_HUDDLE", &client).pinned);
+        assert_eq!(details(), Some(initial));
         set_client_sponsored_sync(client_path.clone(), false).unwrap();
+        let updated = details().unwrap();
+        assert!(updated > initial);
         assert!(scan_client_folders("Example_HUDDLE", &client).pinned);
         set_client_flag_sync(client_path.clone(), "pinned", false, false).unwrap();
         set_client_flag_sync(client_path.clone(), "pinned", true, true).unwrap();
         assert!(!scan_client_folders("Example_HUDDLE", &client).pinned);
         let metadata: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(metadata["custom"], "preserve");
+        assert_eq!(details(), Some(updated));
+        fs::write(&path, br#"{"pinned":false}"#).unwrap();
+        assert_eq!(details(), None);
+        set_client_flag_sync(client_path.clone(), "pinned", true, false).unwrap();
+        assert_eq!(details(), None);
         let event = Event::new(notify::EventKind::Any).add_path(path.clone());
         assert!(affected_clients(&event, temp.path()).1.contains("Example_HUDDLE"));
         fs::write(client.join(".pepper-client-metadata.lock"), b"other writer").unwrap();

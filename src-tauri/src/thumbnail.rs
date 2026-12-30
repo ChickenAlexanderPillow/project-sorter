@@ -1,6 +1,37 @@
 use super::*;
 use std::process::{Command, Stdio};
 
+// Match thumbnail.mjs. Opening or preparing a draft also creates a revision,
+// so only use the timestamp committed by an explicit save.
+pub(super) fn draft_saved_ms(client: &Path, config_id: &serde_json::Value) -> Option<u64> {
+    let project = client.parent()?;
+    let name = client.file_name()?.to_str()?;
+    let metadata = fs::read(client.join(".pepper-client.json")).ok()
+        .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok()).unwrap_or_default();
+    let id = metadata["id"].as_str().filter(|s| !s.is_empty()).unwrap_or(name);
+    let key = serde_json::json!([config_id, project.file_name()?.to_str()?, id]);
+    let hash = format!("{:x}", Sha256::digest(key.to_string().as_bytes()));
+    let head = project.parent()?.join(".pepper/thumbnail-projects/v1/native").join(hash).join("head.json");
+    let pointer: serde_json::Value = serde_json::from_slice(&fs::read(head).ok()?).ok()?;
+    pointer["savedMs"].as_u64()
+}
+
+#[test]
+fn production_activity_reads_the_native_draft_pointer() {
+    let root = tempfile::tempdir().unwrap();
+    let client = root.path().join("Project/Sample_HUDDLE");
+    fs::create_dir_all(&client).unwrap();
+    // SHA-256 of JSON.stringify(["fixture","Project","Sample_HUDDLE"]) in Node.
+    let dir = root.path().join(".pepper/thumbnail-projects/v1/native")
+        .join("8f43085b1b27fd436c3404b55a505d319ab49413ae94bf020966d4205c104dce");
+    fs::create_dir_all(&dir).unwrap();
+    let read = || draft_saved_ms(&client, &serde_json::json!("fixture"));
+    fs::write(dir.join("head.json"), br#"{"rev":"initial"}"#).unwrap();
+    assert_eq!(read(), None);
+    fs::write(dir.join("head.json"), br#"{"rev":"edited","savedMs":1700000000123}"#).unwrap();
+    assert_eq!(read(), Some(1700000000123));
+}
+
 pub(super) fn enabled(client: &Path) -> bool {
     let name = client
         .file_name()

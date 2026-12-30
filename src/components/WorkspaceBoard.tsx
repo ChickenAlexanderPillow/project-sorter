@@ -1,17 +1,29 @@
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDraftTimes } from "./draftTimes";
+import { useEditTimes } from "./useEditTimes";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Check } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Clapperboard, CloudUpload, Film, HardDriveUpload, History, Link, LoaderCircle, Pause, Scissors, Send, TriangleAlert } from "lucide-react";
 import type { ClientInfo, ClientScanProgress, PublishProgress } from "../App";
 import { projectTitle, type Project } from "./projectTitle";
 import { companyLabel } from "./clientIdentity";
-import { parseClientLabel } from "./ClientLabel";
+import { compactTypeName } from "./clientTypes";
+import { parseClientLabel, videoLabel, withVideoNumbers } from "./ClientLabel";
+import { PublishMotion } from "./PublishMotion";
+import { ActivityTime } from "./ClientStatus";
+import { compareActivity, latestActivity, manualPublication, oldestFirst, type Activity, type BoardOrder } from "./activity";
+import { useApprovalTimes } from "./approvalTimes";
 import { approvalCandidate } from "./approvalCandidate";
 import { usePublishApproval } from "./usePublishApproval";
 import { approvalCopyProgress, approvalWaitReason } from "./approvalCopyProgress";
 
 type Props = {
+  order?: BoardOrder;
   active: boolean;
+  opening?: string;
+  typeNames: Record<string, string>;
+  currentRoot: string;
+  currentClients?: ClientInfo[];
   query: string;
   workspace: string;
   projects: Project[];
@@ -27,12 +39,17 @@ type Props = {
   visit: (project: Project, client: ClientInfo) => void;
 };
 type Snapshot = { scanId: number; clients: ClientInfo[] };
-type Row = { project: Project; client: ClientInfo; label: string; version: number | null; percent: number | null; detail: string };
+type Row = { project: Project; client: ClientInfo; label: string; metadata: string; version: number | null; percent: number | null; detail: string; activity?: Activity; sortTime?: Activity };
 const columns = [
-  ["Editing", ["Exporting", "In edit"]],
-  ["Review", ["Needs attention", "Send for review", "Waiting for worker", "In progress", "With client"]],
+  ["Editing", ["Editing", "Exporting"]],
+  ["Approval", ["Needs attention", "Send for review", "Waiting for worker", "Rendering", "Uploading", "Checking approval", "With client"]],
   ["Delivery", ["Ready to publish", "Publishing"]],
 ] as const;
+const groupIcons: Record<string, typeof Film | undefined> = {
+  Exporting: Film, "Needs attention": TriangleAlert, "Waiting for worker": Pause,
+  Rendering: Clapperboard, Uploading: CloudUpload, "Checking approval": LoaderCircle,
+  "With client": Link, Publishing: HardDriveUpload,
+};
 const BOARD_REFRESH_INTERVAL = 60_000;
 const BOARD_REOPEN_CACHE_AGE = 15_000;
 const BOARD_BATCH_INTERVAL = 120;
@@ -82,7 +99,7 @@ async function scanBoardProject(projectRoot: string, showBatch?: (snapshot: Snap
   }
 }
 
-function useBoardScan(projects: Project[], enabled: boolean) {
+function useBoardScan(projects: Project[], enabled: boolean, seededRoot: string) {
   // Project discovery may return a new array for the same set of roots.
   const roots = JSON.stringify(projects.map(({name,path}) => ({name,path})));
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
@@ -96,24 +113,31 @@ function useBoardScan(projects: Project[], enabled: boolean) {
     let stopped = false;
     let timer: number;
     function save(path: string, snapshot: Snapshot) {
-      setSnapshots(previous => ({...previous, [path]: snapshot}));
+      const clients = withVideoNumbers(snapshot.clients);
+      setSnapshots(previous => ({...previous, [path]: {...snapshot, clients}}));
     }
     async function run() {
       const failures: string[] = [];
-      for (const {name, path} of targets) {
-        if (stopped) return;
-        const lastScan = lastCompleted.current.get(path);
-        if (lastScan !== undefined && Date.now() - lastScan < BOARD_REOPEN_CACHE_AGE) continue;
-        try {
-          // Keep complete results visible during refresh. On first load, reveal rows
-          // once their export status is known so they enter the correct column.
-          const snapshot = await scanBoardProject(path, lastScan === undefined ? batch => save(path, batch) : undefined);
-          lastCompleted.current.set(path, Date.now());
-          save(path, snapshot);
-        } catch {
-          failures.push(projectTitle(name));
+      // Share the queue between two readers. Leave the already visible project until last.
+      const queue = targets.slice().sort((a,b) => Number(a.path === seededRoot) - Number(b.path === seededRoot));
+      const queueIterator = queue.values();
+      async function readNext() {
+        for (const {name, path} of queueIterator) {
+          if (stopped) return;
+          const lastScan = lastCompleted.current.get(path);
+          if (lastScan !== undefined && Date.now() - lastScan < BOARD_REOPEN_CACHE_AGE) continue;
+          try {
+            // Keep complete results visible during refresh. On first load, reveal rows
+            // once their export status is known so they enter the correct column.
+            const snapshot = await scanBoardProject(path, lastScan === undefined && path !== seededRoot ? batch => save(path, batch) : undefined);
+            lastCompleted.current.set(path, Date.now());
+            save(path, snapshot);
+          } catch {
+            failures.push(projectTitle(name));
+          }
         }
       }
+      await Promise.all([readNext(), readNext()]);
       if (stopped) return;
       setErrors(failures);
       setSettledRoots(roots);
@@ -125,7 +149,7 @@ function useBoardScan(projects: Project[], enabled: boolean) {
     }
     timer = window.setTimeout(schedule, 0);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [enabled, roots]);
+  }, [enabled, roots, seededRoot]);
   return { snapshots, errors, loaded: settledRoots === roots };
 }
 
@@ -139,42 +163,63 @@ function Decision({client, report}: {client: ClientInfo; report:(key:string,valu
   return null;
 }
 
-export function WorkspaceBoard({active, query, workspace, projects, manual, published, publishing, progress, pool, review, onClientMenu, visit}: Props) {
-  const {snapshots, errors, loaded} = useBoardScan(projects, active);
+export function WorkspaceBoard({order = "priority", active, opening, typeNames, currentRoot, currentClients, query, workspace, projects, manual, published, publishing, progress, pool, review, onClientMenu, visit}: Props) {
+  const approvalTimes = useApprovalTimes();
+  const {snapshots, errors, loaded} = useBoardScan(projects, active, currentClients?.length ? currentRoot : "");
+  const legacyRows = useMemo(() => import.meta.env.DEV && active
+    ? Object.values(snapshots).flatMap(snapshot => snapshot.clients) : [], [active, snapshots]);
+  const draftTime = useDraftTimes();
+  const editTimes = useEditTimes(legacyRows);
+  const [expanded, setExpanded] = useState(false);
+  const searching = !!query.trim();
+  useEffect(() => setExpanded(searching), [searching]);
   const [decisions, setDecisions] = useState<Record<string,string>>({});
   const report = useCallback((key:string, value:string) => {
     setDecisions(prev => prev[key] === value ? prev : {...prev,[key]:value});
   }, []);
+  if (!active) return null;
   const term = query.trim().toLowerCase();
   const groups = new Map<string,Row[]>();
   const checks = [];
   for (const project of projects) {
-    for (const client of snapshots[project.path]?.clients ?? []) {
+    const snapshot = snapshots[project.path];
+    const rows = snapshot?.clients ?? (project.path === currentRoot ? currentClients : undefined);
+    for (const client of rows ?? []) {
+      if (client.status === "Not a client" || client.exportStatusLoading) continue;
       const path = client.path;
       const status = client.export_status;
       const pair = approvalCandidate(path,status);
       const done = manual[path] || (!status.publish_failed && published(client));
-      if (pair && !done) checks.push(<Decision key={snapshots[project.path].scanId + pair.key} client={client} report={report}/>);
-      if (!active) continue;
-      const name = companyLabel(client.identity) || parseClientLabel(client.name).name;
-      const label = client.video_number && client.video_number > 1 ? name + " #" + client.video_number : name;
-      if (term && ![label, client.name, projectTitle(project.name), client.season].join(" ").toLowerCase().includes(term)) continue;
-      const version = status.approval_progress_version ?? status.latest_version ?? status.final_version;
+      if (pair && !done) checks.push(<Decision key={(snapshot?.scanId ?? 0) + pair.key} client={client} report={report}/>);
+      const parsed = parseClientLabel(client.name);
+      const type = client.client_type?.trim() || parsed.type;
+      const name = companyLabel(client.identity) || parsed.name;
+      const guest = videoLabel(client.identity, client.displayNumber);
+      const label = [name, guest].filter(Boolean).join(" · ");
+      const season = client.season?.replace(/^SEASON\s+(\d+)$/i, "S$1");
+      const metadata = [projectTitle(project.name), season, type && compactTypeName(type, typeNames)].filter(Boolean).join(" · ");
+      if (term) {
+        const people = client.identity?.people.map(person => person.name + " " + person.title) ?? [];
+        const fields = [label, metadata, client.name, client.season, videoLabel(null, client.displayNumber), ...people];
+        if (!fields.join(" ").toLowerCase().includes(term)) continue;
+      }
+      const version = manual[path] ? null : done ? status.final_version
+        : status.approval_progress_version ?? status.latest_version ?? status.final_version;
       let percent = approvalCopyProgress(workspace,path,pool);
-      let group = "In edit";
+      let group = "Editing";
       let detail = "";
       if (publishing === path) {
         group = "Publishing";
         percent = progress?.client_path === path && progress.total ? Math.floor(100 * progress.completed / progress.total) : null;
       } else if (manual[path]) {
         group = "Published";
-        detail = "Marked as published";
+        detail = "Published manually";
         percent = null;
       } else if (status.approval_in_progress || percent !== null) {
         const waiting = status.approval_progress_phase === "Waiting for approval" && percent === null;
         const reason = waiting ? approvalWaitReason(workspace,path,pool) : null;
         group = status.approval_progress_phase === "Clean export in progress" ? "Exporting"
-          : reason === "Needs attention" ? "Needs attention" : reason ? "Waiting for worker" : "In progress";
+          : reason === "Needs attention" ? "Needs attention" : reason ? "Waiting for worker" : "Rendering";
         detail = reason ?? status.approval_progress_phase ?? "";
       } else if (status.issue || status.publish_failed) {
         group = "Needs attention";
@@ -183,59 +228,84 @@ export function WorkspaceBoard({active, query, workspace, projects, manual, publ
       else if (pair) {
         const decision = decisions[pair.key];
         const upload = review(client, pair.copy);
-        group = upload.latestFrameIoBusy ? "In progress" : decision === "approved" ? "Ready to publish"
+        group = upload.latestFrameIoBusy ? "Uploading" : decision === "approved" ? "Ready to publish"
           : decision === "error" ? "Needs attention"
           : upload.latestFrameIoState === "ready" ? "With client"
-          : decision ? "Send for review" : "In progress";
+          : decision ? "Send for review" : "Checking approval";
         if (upload.latestFrameIoBusy) {
           percent = upload.approvalProgressPercent;
           detail = "Uploading";
         } else if (!decision) detail = "Checking approval";
       } else if (status.approval_versions.length) group = "Needs attention";
       const target = groups.get(group) ?? [];
-      target.push({project,client,label,version,percent,detail:detail || group});
+      const timed = {...status, ...(status.edit_ms === undefined && editTimes.get(path)), draft_ms: draftTime(path, status.draft_ms)};
+      const approved = pair && approvalTimes.get(pair.key);
+      const mark = manual[path] ? manualPublication(path) : undefined;
+      const activity = latestActivity(timed, approved, "", mark) ?? client.activity;
+      const sortTime = order === "priority" ? mark ?? latestActivity(timed, approved, group) : activity;
+      target.push({project,client,label,metadata,version,percent,detail:detail || group, activity, sortTime});
       groups.set(group,target);
     }
   }
+  const publishedCount = groups.get("Published")?.length ?? 0;
+
   function section(group: string) {
     const rows = groups.get(group);
     if (!rows?.length) return null;
+    const Icon = groupIcons[group];
     const archive = group === "Published";
-    const Heading = archive ? "h3" : "h4";
+    const oldest = order === "priority" && oldestFirst(group);
+    rows.sort((a,b) => (order === "name" ? 0 : compareActivity(a.sortTime,b.sortTime,oldest))
+      || a.label.localeCompare(b.label, undefined, {numeric:true}) || a.client.path.localeCompare(b.client.path));
+    const hint = order === "name" ? "A–Z" : !oldest ? "Newest first"
+      : group === "Ready to publish" ? "Oldest approval first" : "Longest waiting first";
     return <div key={group} className={archive ? "wb-archive" : "wb-group"} data-group={group}>
-      <Heading className="wb-group-heading">
-        {archive && <Check size={15} aria-hidden="true"/>}{group}<small>{rows.length}</small>
-      </Heading>
-      <div className="wb-items">{rows.map(({project,client,label,version,percent,detail}) =>
-        <button key={client.path} className="wb-entry" onClick={() => visit(project,client)}
+      {archive ? (
+        <button className="wb-disclosure client-section-heading" aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}>
+          Published <small>{publishedCount}</small><span className="wb-order">{hint}</span>
+          <ChevronDown size={16} aria-hidden="true"/>
+        </button>
+      ) : group !== "Editing" && <h4 className="wb-group-heading">
+        {Icon && <Icon size={14} aria-hidden="true"/>}{group}<span className="wb-order">{hint}</span><small>{rows.length}</small></h4>}
+      {(!archive || expanded) &&
+      <div className="wb-items">{rows.map(({project,client,label,metadata,version,percent,detail,activity}) =>
+        <button key={client.path} className="wb-entry" data-publish-path={client.path} aria-busy={opening === client.path} disabled={!!opening} onClick={() => visit(project,client)}
           onContextMenu={onClientMenu && group !== "Publishing" && (!archive || manual[client.path])
             ? event => onClientMenu(event, client, [label, projectTitle(project.name)].join(" / "))
             : undefined}
-          title={[label,projectTitle(project.name),client.season,detail,percent===null ? "" : percent+"%"].filter(Boolean).join("\n")}>
-          <span><strong>{label}</strong><small>{projectTitle(project.name)}{client.season && " / " + client.season}</small></span>
-          {["In progress","Exporting","Publishing"].includes(group)
+          title={[label,metadata,detail,activity && activity.event + " · " + new Date(activity.at).toLocaleString(),percent===null ? "" : percent+"%"].filter(Boolean).join("\n")}>
+          <span><strong>{label}</strong><small>{metadata}</small></span>
+          {activity && <span className="wb-activity"><History size={13} aria-hidden="true"/><span>{activity.event}</span><ActivityTime activity={activity}/></span>}
+          {opening === client.path ? <LoaderCircle className="spin" size={15} aria-label="Opening client"/>
+            : ["Rendering","Uploading","Exporting","Publishing","Checking approval"].includes(group)
             ? <span className="ps-meter" data-moving={percent===null}><i style={{width:(percent??32)+"%"}}/></span>
+            : archive ? <small className="wb-published-status" aria-label={version == null ? detail : "Published V" + version}>
+                <Check size={16} aria-hidden="true"/>
+                <span>{manual[client.path] ? "Manual" : version != null ? "V" + version : "Published"}</span>
+              </small>
             : version !== null && <small>V{version}</small>}
-        </button>)}</div>
+        </button>)}</div>}
     </div>;
   }
   return <>
     {checks}
-    {active && <div className="wb">
+    <PublishMotion className="wb" enabled published={new Set(groups.get("Published")?.map(row => row.client.path))}>
       {errors.length > 0 && <div role="alert">Could not refresh {errors.join(", ")}. Previous results may be stale.</div>}
-      {!groups.size && (loaded
-        ? <div className="wb-empty">{term ? "No matching clients or projects" : "No clients"}</div>
-        : <div className="wb-empty" role="status">Loading board&hellip;</div>)}
-      {[...groups.keys()].some(group => group !== "Published") && <div className="wb-columns">
+      <div className="wb-columns">
         {columns.map(([name, sections]) => {
           const total = sections.reduce((sum, group) => sum + (groups.get(group)?.length ?? 0), 0);
-          if (!total) return null;
-          return <section key={name}><h3>{name}<small>{total}</small></h3>
+          const Icon = { Editing: Scissors, Approval: Send, Delivery: ArrowUpRight }[name];
+          return <section key={name}>
+            <h3><Icon size={15} aria-hidden="true"/>{name}<small>{total}</small>
+              {name === "Editing" && <span className="wb-order">{order === "name" ? "A–Z" : "Newest first"}</span>}
+            </h3>
             {sections.map(section)}
+            {!total && <div className="wb-empty">{!loaded ? "Loading…" : term ? "No matches" : "No clients"}</div>}
           </section>;
         })}
-      </div>}
+      </div>
       {section("Published")}
-    </div>}
+    </PublishMotion>
   </>;
 }

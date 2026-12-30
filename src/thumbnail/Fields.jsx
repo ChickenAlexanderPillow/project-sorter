@@ -15,9 +15,12 @@ import {
   Plus,
   Braces,
   RotateCcw,
+  Trash2,
 } from "lucide-react";
 import { insertField, removeField } from "./literal.mjs";
 import "./fields.css";
+import { useDismiss } from "./useDismiss";
+const EmojiPicker = React.lazy(() => import("./EmojiPicker"));
 export function Icon({ title, children, ...props }) {
   return (
     <button
@@ -54,7 +57,7 @@ export function CopyButton({ text, title = "Copy", disabled = false }) {
     </Icon>
   );
 }
-function SourceMenu({ source, insert, close }) {
+function SourceMenu({ source, insert, close, panel }) {
   const { identity, event, product, edit, person } = source;
   function row(field, id, label, value, update) {
     return (
@@ -75,6 +78,7 @@ function SourceMenu({ source, insert, close }) {
   return (
     <div
       className="nt-field-menu"
+      ref={panel}
       role="group"
       aria-label="Source fields"
       onKeyDown={(e) => {
@@ -157,9 +161,32 @@ function placeCaret(editor, offset) {
   selection.collapse(editor, editor.childNodes.length);
 }
 
+export function Highlight({ row, index, values, locked, change, remove }) {
+  const input = useRef(), caret = useRef();
+  const [open, setOpen] = useState(false);
+  const popup = useDismiss(open, setOpen);
+  return (
+    <div className="nt-highlight">
+      <button type="button" ref={popup.trigger} className="nt-emoji"
+        title="Choose emoji" aria-label={"Choose emoji for highlight " + (index + 1)}
+        aria-expanded={open} aria-haspopup="dialog" disabled={locked}
+        onClick={() => setOpen(!open)}>{row.emoji || "+"}</button>
+      {open && !locked && <React.Suspense fallback={null}>
+        <EmojiPicker popup={popup} value={row.emoji} select={emoji => {
+          setOpen(false);
+          change({ emoji });
+        }} />
+      </React.Suspense>}
+      <Description input={input} caret={caret} label={"Highlight " + (index + 1)}
+        body={row.body} values={values} locked={locked} change={body => change({ body })} />
+      {!locked && <Icon title={"Remove highlight " + (index + 1)} onClick={remove}><Trash2 /></Icon>}
+    </div>
+  );
+}
+
 // Keep DOM ownership with the browser while typing, including IME composition.
 // Only rebuild on an external change, or to restore a protected reference.
-function Description({ input, caret, body, values, locked = false, change }) {
+function Description({ input, caret, body, values, locked = false, change, label = "Intro" }) {
   const restore = useRef(null);
   const fields = body.flatMap((part, i) => typeof part === "string" ? [] : [i]);
   function draw() {
@@ -224,7 +251,7 @@ function Description({ input, caret, body, values, locked = false, change }) {
   return (
     <div
       role="textbox"
-      aria-label="Description"
+      aria-label={label}
       aria-multiline="true"
       aria-readonly={locked}
       className="nt-description-input"
@@ -287,6 +314,7 @@ export function Writing({
     caret = useRef(),
     [menu, showMenu] = useState(false),
     [proposal, set] = useState();
+  const sourcePopup = useDismiss(menu, showMenu);
   const value = values.join(""),
     linked = part === "body";
   const options = useRef([...new Set([value, ...ideas])]).current;
@@ -348,6 +376,7 @@ export function Writing({
         {linked && fields && !locked && (
           <Icon
             title="Source fields and linked inserts"
+            ref={sourcePopup.trigger}
             aria-expanded={menu}
             onClick={() => showMenu(!menu)}
           >
@@ -376,10 +405,11 @@ export function Writing({
             <WandSparkles />
           </Icon>
         )}
-        {linked && <CopyButton text={value} title="Copy description" disabled={loading} />}
+        {linked && <CopyButton text={value} title="Copy intro" disabled={loading} />}
       </div>
       {menu && fields && !locked && (
         <SourceMenu
+          panel={sourcePopup.panel}
           source={fields}
           close={() => showMenu(false)}
           insert={(field) => {
@@ -479,6 +509,7 @@ export function Guest({
 }) {
   const picker = useRef(),
     [controls, toggle] = useState(false);
+  const lowerPopup = useDismiss(controls, toggle);
   const visible = photo.showHeadshot !== false;
   return (
     <div
@@ -493,6 +524,7 @@ export function Guest({
         {!product && (
           <Icon
             title="Lower third and order"
+            ref={lowerPopup.trigger}
             aria-expanded={controls}
             onClick={() => toggle(!controls)}
           >
@@ -578,7 +610,7 @@ export function Guest({
         </button>}
       </div>
       {controls && (
-        <div className="nt-lower">
+        <div className="nt-lower" ref={lowerPopup.panel}>
           {["Name", "Title", "Company"].map((k) => (
             <label key={k}>
               <input

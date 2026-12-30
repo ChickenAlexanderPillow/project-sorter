@@ -1,5 +1,5 @@
 import type { NoteTimelineMarker, NoteTimelineProps } from './TimelineNotes';
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Headphones, FileVideo, Image as ImageIcon } from "lucide-react";
 import { InlineVideoPlayer } from "./InlineVideoPlayer";
@@ -22,11 +22,13 @@ export function SourceMediaPreview({path,preloadPath,preloadPaths,name,showHeadi
   const kind=mediaKind(path),Icon=kind==='audio'?Headphones:kind==='image'?ImageIcon:FileVideo;
   return <>
     {showHeading&&<header className="ig-inspector-heading"><span><Icon size={15}/><strong title={name}>{name||path.split(/[\\/]/).pop()}</strong></span></header>}
-    <div className="ig-preview-media"><MediaTransition source={path} render={(source,onReady,onError)=><PreparedMedia path={source} onReady={onReady} onError={onError} seekTo={seekTo} onPlaybackTimeChange={onPlaybackTimeChange} timelineMarkers={timelineMarkers} onScrub={onScrub} markerFocusRequest={markerFocusRequest} onAddTimestamp={onAddTimestamp} expanded={expanded} onToggleExpanded={onToggleExpanded}/>} /></div>
+    <div className="ig-preview-media"><MediaTransition source={path} initialReady={kind==='video' && previewPreparation.isPrepared(path) && !!videoPosters.get(path)} render={(source,onReady,onError)=><PreparedMedia path={source} onReady={onReady} onError={onError} seekTo={seekTo} onPlaybackTimeChange={onPlaybackTimeChange} timelineMarkers={timelineMarkers} onScrub={onScrub} markerFocusRequest={markerFocusRequest} onAddTimestamp={onAddTimestamp} expanded={expanded} onToggleExpanded={onToggleExpanded}/>} /></div>
   </>;
 }
 function PreparedMedia({path,onReady,onError,seekTo,onPlaybackTimeChange,onAddTimestamp,timelineMarkers,expanded,onToggleExpanded,onScrub,markerFocusRequest}:{path:string;onReady:()=>void;onError:()=>void;seekTo?:number;onPlaybackTimeChange?:(currentTime:number,duration:number)=>void;onAddTimestamp?:NoteTimelineProps['onAddTimestamp'];expanded?:boolean;onToggleExpanded?:()=>void;onScrub?:NoteTimelineProps['onScrub'];markerFocusRequest?:number;timelineMarkers?:TimelineMarker[]}) {
-  const poster=useSyncExternalStore(videoPosters.subscribe,()=>videoPosters.get(path));
+  // Each transition layer owns one path. Never overlay a freshly captured
+  // poster on the same decoder frame that produced it.
+  const [poster]=useState(()=>videoPosters.get(path));
   const [prepared,setPrepared]=useState(()=>previewPreparation.isPrepared(path));
   useEffect(()=>{
     let active=true;

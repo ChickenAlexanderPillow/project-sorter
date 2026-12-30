@@ -1,10 +1,12 @@
+import { recordDraftSave } from "../components/draftTimes";
 import { DeliveryReview } from "../components/PublishReview";
 import { neededFields, deliveryPatch, generateOnce, retainResult } from "./delivery.mjs";
 import { Transcript } from "./Transcript";
 import { ProductFrames, sampleVideo } from "./ProductFrames";
 import { useTranscription } from "./useTranscription";
+import { useDismiss } from "./useDismiss";
 import { pendingFor, queue, synced } from "./pending";
-import { Icon, Writing, Guest, CopyButton, RetryButton } from "./Fields";
+import { Icon, Writing, Highlight, Guest, CopyButton, RetryButton } from "./Fields";
 import { chapterErrors, chapterTime } from "./chapters.mjs";
 import {
   Sparkles,
@@ -31,7 +33,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { FlipHorizontal, RotateCcw, Undo2 } from "lucide-react";
 import { drawPreview, pickPortrait, highlightPortrait } from "./render";
-import { resolveCopy, titleCase } from "../../src-tauri/resources/media-tools/copy.mjs";
+import { resolveCopy, splitDescription, titleCase } from "../../src-tauri/resources/media-tools/copy.mjs?sections";
 import "./layout.css";
 import "./editor.css";
 
@@ -141,6 +143,7 @@ const clock = (t) =>
 export function ThumbnailEditor({
   clientPath,
   active = true,
+  initialView = "Artwork",
   advanced,
   transport,
   videoUrl,
@@ -170,11 +173,14 @@ export function ThumbnailEditor({
     [prior, choose] = useState(null),
     [timings, review] = useState(false),
     [options, more] = useState(false);
+  const versionPopup = useDismiss(versionMenu, versions);
+  const optionsPopup = useDismiss(options, more);
+  const suggestionsPopup = useDismiss(showTitles, showChoices);
   const [live, set] = useState(),
     [mine, control] = useState(false),
     [message, status] = useState("Preparing…"),
     [request, ask] = useState(),
-    [view, tab] = useState("Artwork"),
+    [view, tab] = useState(initialView),
     [hover, highlight] = useState(""),
     [inline, type] = useState(),
     [guest, select] = useState(),
@@ -234,8 +240,8 @@ export function ThumbnailEditor({
       ((request) => invoke("thumbnail_editor", { clientPath, request }))
     )({ action, session, advanced, rev: current.current?.rev, ...extra });
   function update(value) {
-    current.current = value;
-    set(value);
+    current.current = splitDescription(value);
+    set(current.current);
   }
   function edit(patch, tag) {
     if (!mine || busy || prior || job || generating) return;
@@ -309,6 +315,7 @@ export function ThumbnailEditor({
     const before = current.current;
     try {
       const response = await call("save", { d: before });
+      recordDraftSave(clientPath, response.savedMs ?? Date.now(), !!devTransport);
       if (before === current.current) {
         update(response.d);
         dirty.current = false;
@@ -463,7 +470,7 @@ export function ThumbnailEditor({
   );
   const { identity, photos } = d,
     copy = resolveCopy(d),
-    { values, info, subtitle } = copy,
+    { introValues, highlightValues, highlightText, info, subtitle } = copy,
     product = d.type === "PRODUCT";
   const guests = product
     ? [{ id: "product", name: "Product" }]
@@ -507,7 +514,7 @@ export function ThumbnailEditor({
     const suggestions = task === "headlines";
     const heading = task === "title" || task === "sub";
     const defaultSubtitle = task === "sub" && d.type !== "HUDDLE";
-    const requestedFields = automatic ? fields : suggestions ? undefined : [heading ? "headlines" : task];
+    const requestedFields = automatic ? fields : suggestions ? undefined : [heading ? "headlines" : task === "highlights" ? "description" : task];
     if ((!automatic && readOnly) || inFlight.current) return;
     failGeneration(null);
     if (automatic) attempted.current = d.id;
@@ -541,6 +548,11 @@ export function ThumbnailEditor({
         companies: identity.companies.map((c) => c.name),
         guests: identity.people.map((g) => g.name),
         event: d.event,
+        ...(requestedFields?.includes("description") && {
+          duration: start.duration ?? start.segments.at(-1)?.end ?? start.segments.at(-1)?.time,
+          productName: product ? start.product || start.title : undefined,
+          chapterLabels: requestedFields.includes("chapters") ? [] : start.chapters.map(c => c.label),
+        }),
         ...(heading && start.type === "HUDDLE"
           ? task === "title" ? { keepSubtitle: start.sub } : { keepHeadline: start.title }
           : {}),
@@ -572,7 +584,7 @@ export function ThumbnailEditor({
       } else {
         const patch = deliveryPatch(start, requestedFields, result, task);
         const value = patch[task === "description" ? "body" : task];
-        if (!value) throw Error(result.warning || "No usable replacement was returned.");
+        if (!value || (task === "highlights" && !value.length)) throw Error(result.warning || "No usable replacement was returned.");
         edit(patch);
         if (heading) showChoices(false);
       }
@@ -752,7 +764,7 @@ export function ThumbnailEditor({
     if (!(await flush())) return;
     const result = await call("open", { compare: true });
     if (!result.before) return status("Previous clean video unavailable");
-    choose({ draft: previous, url: convertFileSrc(result.before) });
+    choose({ draft: splitDescription(previous), url: convertFileSrc(result.before) });
     show(null);
     tab("Artwork");
     select(undefined);
@@ -811,7 +823,7 @@ export function ThumbnailEditor({
           >
             {(t === "Transcript" && awaitingSpeech) ||
              (t === "Artwork" && loading("headlines")) ||
-             (t === "Description" && ["description", "headlines", "chapters"].some(loading)) ? (
+             (t === "Description" && ["description", "highlights", "headlines", "chapters"].some(loading)) ? (
               <LoaderCircle className="nt-spin" aria-label={awaitingSpeech ? "Transcribing" : "Generating"} />
             ) : t === "Transcript" && !prior && speechError ? (
               <CircleAlert className="nt-warning" aria-label="Transcription failed" />
@@ -845,11 +857,11 @@ export function ThumbnailEditor({
           {wide ? <Minimize2 /> : <Maximize2 />}
         </Icon>
         <div className="nt-anchor">
-          <Icon title="Delivery options" onClick={() => more(!options)}>
+          <Icon ref={optionsPopup.trigger} aria-expanded={options} title="Delivery options" onClick={() => more(!options)}>
             <Ellipsis />
           </Icon>
           {options && (
-            <div className="nt-menu right">
+            <div className="nt-menu right" ref={optionsPopup.panel}>
               <label>
                 <input
                   type="checkbox"
@@ -882,6 +894,7 @@ export function ThumbnailEditor({
               <div className="nt-anchor">
                 <button
                   className="nt-border"
+                  ref={versionPopup.trigger}
                   aria-expanded={versionMenu}
                   onClick={() => versions(!versionMenu)}
                 >
@@ -889,7 +902,7 @@ export function ThumbnailEditor({
                   <ChevronDown />
                 </button>
                 {versionMenu && (
-                  <div className="nt-menu">
+                  <div className="nt-menu" ref={versionPopup.panel}>
                     <button
                       onClick={() => {
                         choose(null);
@@ -1179,6 +1192,7 @@ export function ThumbnailEditor({
                           <button
                             type="button"
                             className="nt-generate"
+                            ref={suggestionsPopup.trigger}
                             disabled={readOnly}
                             title={
                               choices.length
@@ -1224,7 +1238,7 @@ export function ThumbnailEditor({
                     normalize={product || (k === "sub" && fixed) ? undefined : titleCase}
                   >
                     {k === "title" && showTitles && !!choices.length && (
-                      <div className="nt-choices">
+                      <div className="nt-choices" ref={suggestionsPopup.panel}>
                         {choices.map((choice) => (
                           <button
                             type="button"
@@ -1430,14 +1444,14 @@ export function ThumbnailEditor({
               <Writing
                 loading={loading("description")}
                 part="body"
-                label="Description"
+                label="Intro"
                 body={d.body}
-                values={values}
+                values={introValues}
                 change={(body) => edit({ body }, "body")}
                 locked={readOnly}
                 action={!prior && (
                   <RetryButton
-                    title="Retry description"
+                    title="Retry intro"
                     disabled={readOnly || !hasText}
                     onClick={() => runEditorial("description")}
                   />
@@ -1456,6 +1470,27 @@ export function ThumbnailEditor({
                   </button>
                 )}
               </Writing>
+              <div className="bar">
+                <b>Highlights</b>
+                {(job === "highlights" || (generating && fields.includes("description"))) &&
+                  <LoaderCircle className="nt-spin" aria-label="Generating highlights" size={14} />}
+                <span className="grow" />
+                {!prior && <RetryButton title="Retry highlights" disabled={readOnly || !hasText}
+                  onClick={() => runEditorial("highlights")} />}
+                <CopyButton title="Copy highlights" text={highlightText} disabled={generating} />
+              </div>
+              <div className="nt-highlights">
+                {d.highlights.map((row, i) => (
+                  <Highlight key={i} index={i} row={row} values={highlightValues[i]} locked={readOnly}
+                    change={patch => edit({ highlights: d.highlights.map((item, j) =>
+                      i === j ? { ...item, ...patch } : item) }, "highlight-" + i)}
+                    remove={() => edit({ highlights: d.highlights.filter((_, j) => j !== i) })} />
+                ))}
+                {!readOnly && <button className="nt-add-highlight" onClick={() =>
+                  edit({ highlights: [...d.highlights, { emoji: "\u{1F4A1}", body: [""] }] })}>
+                  <Plus size={14} /> Add highlight
+                </button>}
+              </div>
               <div className="bar">
                 <b>Chapters</b>
                 {loading("chapters") && <LoaderCircle className="nt-spin" aria-label="Generating chapters" size={14} />}

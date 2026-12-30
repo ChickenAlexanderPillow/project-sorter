@@ -1,5 +1,6 @@
 export function ThumbnailEditor(props: {
   clientPath: string;
+  initialView?: "Artwork" | "Description" | "Transcript";
   active?: boolean;
   advanced?: boolean;
   localClient?: {

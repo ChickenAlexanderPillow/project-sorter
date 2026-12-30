@@ -9,11 +9,12 @@ const WorkspaceContent = memo(function WorkspaceContent({ render, expansion }: {
 
 export function ClientDetails({ open, keepMounted = false, children }: { open: boolean; keepMounted?: boolean; children: (expansion: number) => ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(false);
+  const [mounted, setMounted] = useState(open || keepMounted);
   const [{ wasOpen, expansion }, setExpansion] = useState({ wasOpen: open, expansion: 0 });
   if (open !== wasOpen) setExpansion({ wasOpen: open, expansion: open ? expansion + 1 : expansion });
-  const lastHeight = useRef(320);
+  // Render the real workspace on the first paint so its height stays stable during alignment.
   const shouldMount = open || keepMounted;
+  if (shouldMount && !mounted) setMounted(true);
 
   useLayoutEffect(() => {
     if (open) return;
@@ -21,38 +22,25 @@ export function ClientDetails({ open, keepMounted = false, children }: { open: b
   }, [open]);
 
   useEffect(() => {
-    if (mounted === shouldMount) return;
+    if (!mounted || shouldMount) return;
     const element = root.current;
     if (!element) return;
     const viewport = element.closest<HTMLElement>('.table-scroll');
     let frame = 0;
     let paints = 0;
     const settle = () => {
-      // Give the header and scroll motion a paint before doing media work.
-      if (++paints < 2 || (!open && viewport?.dataset.clientScrolling === 'true')) {
+      // Defer teardown while another client scrolls into place.
+      if (++paints < 2 || viewport?.dataset.clientScrolling === 'true') {
         frame = requestAnimationFrame(settle);
         return;
       }
-      startTransition(() => setMounted(shouldMount));
+      startTransition(() => setMounted(false));
     };
     frame = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(frame);
-  }, [open, mounted, shouldMount]);
+  }, [mounted, shouldMount]);
 
-  useEffect(() => {
-    const element = root.current;
-    if (!element || !mounted || !open) return;
-    const observer = new ResizeObserver(() => {
-      if (element.clientHeight) lastHeight.current = element.clientHeight;
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [mounted, open]);
-
-  return <div ref={root} className="client-details" hidden={!open} inert={!open} aria-busy={open && !mounted}>
-    {mounted ? <WorkspaceContent active={open} expansion={expansion} render={children} /> : open ?
-      <div className="client-details-placeholder" style={{ height: lastHeight.current }} role="status" aria-label="Loading client workspace">
-        <span /><span /><span />
-      </div> : null}
+  return <div ref={root} className="client-details" hidden={!open} inert={!open}>
+    {mounted && <WorkspaceContent active={open} expansion={expansion} render={children} />}
   </div>;
 }

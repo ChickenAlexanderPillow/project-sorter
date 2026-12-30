@@ -1,10 +1,17 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { animateClientScroll } from './clientScrollMotion';
 
-export function useClientScrollPosition(tableScrollRef: RefObject<HTMLDivElement | null>, expandedName: string | undefined, typeFilter = "") {
+export function useClientScrollPosition(tableScrollRef: RefObject<HTMLDivElement | null>, expandedName: string | undefined, typeFilter = "", boardOpen = false) {
+  const wasOnBoard = useRef(false);
   const expandedClientForScrollRef = useRef<string | undefined>(undefined);
   const lastFilter = useRef(typeFilter);
   useLayoutEffect(() => {
+    const fromBoard = wasOnBoard.current;
+    wasOnBoard.current = boardOpen;
+    if (boardOpen) {
+      expandedClientForScrollRef.current = expandedName;
+      return;
+    }
     const filterChanged = lastFilter.current !== typeFilter;
     lastFilter.current = typeFilter;
     const container = tableScrollRef.current;
@@ -49,10 +56,18 @@ export function useClientScrollPosition(tableScrollRef: RefObject<HTMLDivElement
     const observer = new ResizeObserver(reserveScrollSpace);
     observer.observe(container);
     const rowOffset = row.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - headerHeight;
-    const cancelScroll = animateClientScroll(container, container.scrollTop + rowOffset);
+    // Board navigation reveals the destination in place, before the first paint.
+    // Returning via the toggle should preserve an already open workspace's position.
+    if (fromBoard && previousName !== expandedName) {
+      container.scrollTop += rowOffset;
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        container.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 150, easing: "ease-out" });
+      }
+    }
+    const cancelScroll = fromBoard ? undefined : animateClientScroll(container, container.scrollTop + rowOffset);
     return () => {
-      cancelScroll();
+      cancelScroll?.();
       observer.disconnect();
     };
-  }, [expandedName, tableScrollRef, typeFilter]);
+  }, [expandedName, tableScrollRef, typeFilter, boardOpen]);
 }

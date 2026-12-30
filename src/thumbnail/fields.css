@@ -13,6 +13,119 @@
   cursor: text;
   user-select: text;
 }
+.nt .nt-highlights { margin-bottom: 24px; }
+.nt .nt-highlight {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 26px;
+  gap: 5px;
+  align-items: start;
+  margin: 4px 0;
+}
+@font-face {
+  font-family: "Pepper Emoji";
+  src: url("@fontsource/noto-color-emoji/files/noto-color-emoji-emoji-400-normal.woff2") format("woff2");
+  font-display: swap;
+}
+.nt .nt-highlight button.nt-emoji {
+  justify-content: center;
+  padding: 5px 0;
+  font: 17px/22px "Pepper Emoji", "Segoe UI Emoji", sans-serif;
+  background: #303030;
+  border-color: transparent;
+  position: relative;
+}
+.nt .nt-highlight button.nt-emoji::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  border: 3px solid transparent;
+  border-right-color: #aaa;
+  border-bottom-color: #aaa;
+}
+.nt .nt-highlight button.nt-emoji:is(:hover, [aria-expanded="true"]) { background: #484848; }
+.nt .nt-emoji-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(340px, 100vw - 16px);
+  height: min(368px, 100vh - 16px);
+  padding: 10px;
+  border: 1px solid #505050;
+  border-radius: 14px;
+  background: #262626;
+  color: #eee;
+  box-shadow: 0 12px 40px #0009;
+  overflow: hidden;
+}
+.nt .nt-emoji-picker:popover-open { display: flex; flex-direction: column; }
+.nt .nt-emoji-search, .nt .nt-emoji-categories, .nt .nt-emoji-caption {
+  display: flex;
+  align-items: center;
+  color: #bbb;
+  gap: 2px;
+}
+.nt .nt-emoji-search {
+  border-radius: 9px;
+  background: #191919;
+  padding: 0 9px;
+  gap: 7px;
+}
+.nt .nt-emoji-search:focus-within { box-shadow: inset 0 0 0 1px #666; }
+.nt .nt-emoji-search input:not([type="checkbox"], [type="range"]) {
+  flex: 1;
+  padding: 8px 0;
+  color: #fff;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+.nt .nt-emoji-picker button {
+  background: transparent;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  justify-content: center;
+}
+.nt .nt-emoji-categories { margin: 8px 0 4px; }
+.nt .nt-emoji-categories button { flex: 1; height: 29px; }
+.nt .nt-emoji-picker button:is(:enabled:hover, [aria-pressed="true"]) { background: #444; color: white; }
+.nt .nt-emoji-caption { font-size: 12px; font-weight: 650; padding: 4px 5px 7px; }
+.nt .nt-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.nt .nt-emoji-grid > div { position: relative; }
+.nt .nt-emoji-grid button:first-child {
+  width: 100%;
+  height: 38px;
+  font: 23px/1 "Pepper Emoji", "Segoe UI Emoji", sans-serif;
+}
+.nt .nt-emoji-grid .nt-emoji-tones {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  background: #262626;
+  width: 15px;
+  height: 15px;
+  color: #bbb;
+}
+.nt .nt-emoji-grid > span { grid-column: 1/-1; text-align: center; margin: 36px 0; color: #bbb; }
+.nt .nt-highlight .nt-description-input {
+  min-height: 34px;
+  padding: 6px;
+  line-height: 20px;
+  background: transparent;
+}
+.nt .nt-highlight .nt-description-input:empty::before { content: "Highlight"; color: #999; }
+.nt .nt-highlight .nt-icon { margin-top: 4px; opacity: .5; }
+.nt .nt-highlight:hover .nt-icon, .nt .nt-highlight:focus-within .nt-icon { opacity: 1; }
+.nt .nt-highlight .nt-description-input:is(:hover, :focus) { background: #1b1b1b; }
+.nt .nt-highlights .nt-add-highlight { color: #bbb; font-size: 12px; padding: 5px 6px; }
 .nt .nt-description-input:focus-within {
   outline: none;
   border-color: #666;

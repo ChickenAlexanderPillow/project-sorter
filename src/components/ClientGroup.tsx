@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ComponentProps, type ReactNode }
 import { ChevronRight, LoaderCircle, Pin, TriangleAlert } from "lucide-react";
 import type { ClientInfo } from "../App";
 
-import { ClientProgress, ClientSteps } from "./ClientStatus";
+import { ActivityTime, ClientProgress, ClientSteps } from "./ClientStatus";
 import { parseClientLabel, videoLabel } from "./ClientLabel";
 import { compactTypeName } from "./clientTypes";
 
@@ -24,6 +24,7 @@ function VideoIndicator({ guest, status }: { guest: string; status?: VideoStatus
 
 type Props = {
   company: string;
+  allPublished: boolean;
   videos: ClientInfo[];
   typeNames: Record<string, string>;
   workspaceOpen: boolean;
@@ -32,7 +33,7 @@ type Props = {
   children: (report: ReportStatus) => ReactNode;
 };
 
-export function ClientGroup({ company, videos, typeNames, workspaceOpen, activeTransfer, onCollapse, children }: Props) {
+export function ClientGroup({ company, allPublished, videos, typeNames, workspaceOpen, activeTransfer, onCollapse, children }: Props) {
   const [open, setOpen] = useState(false);
   const [states, setStates] = useState<Record<string, VideoStatus>>({});
   const report = useCallback<ReportStatus>((path, status) => {
@@ -42,12 +43,14 @@ export function ClientGroup({ company, videos, typeNames, workspaceOpen, activeT
   useEffect(() => { if (workspaceOpen) setOpen(true); }, [workspaceOpen]);
   const expanded = open || workspaceOpen || activeTransfer;
   const preview = videos.slice(0, 5);
+  const latest = videos.reduce<ClientInfo["activity"]>((best, video) =>
+    (video.activity?.at ?? 0) > (best?.at ?? 0) ? video.activity : best, undefined);
   const types = [...new Set(videos.map(video => {
     const type = video.client_type?.trim() || parseClientLabel(video.name).type;
     return type ? compactTypeName(type, typeNames) : "";
   }).filter(Boolean))].join(" · ");
   return <section className="client-group" aria-label={company}>
-    <button type="button" className="client-group-toggle" aria-expanded={expanded}
+    <button type="button" className="client-group-toggle" data-published={allPublished} aria-expanded={expanded}
       disabled={activeTransfer} onClick={() => {
         if (workspaceOpen) onCollapse();
         setOpen(!expanded);
@@ -60,6 +63,7 @@ export function ClientGroup({ company, videos, typeNames, workspaceOpen, activeT
         <span className="group-types" title={types}>{types}</span>
       </span>
       <span className="group-status">
+        {latest && <ActivityTime activity={latest}/>}
         {preview.map((video, index) => (
           <VideoIndicator key={video.path} status={states[video.path]}
             guest={videoLabel(video.identity, video.displayNumber || index + 1)}/>

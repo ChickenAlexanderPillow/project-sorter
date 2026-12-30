@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ArrowRightLeft, GripVertical, Plus, X } from "lucide-react";
+import { ArrowRightLeft, Building2, GripVertical, Plus, UserRound, UserRoundPlus, X } from "lucide-react";
 import { companyLabel, newCompany, type ClientIdentity } from "./clientIdentity";
 import "./ClientIdentityEditor.css";
 
@@ -8,9 +8,15 @@ type Props = {
   onChange: (value: ClientIdentity) => void;
   disabled?: boolean;
   autoFocus?: boolean;
+  newClient?: boolean;
 };
 
-export function ClientIdentityEditor({ value, onChange, disabled = false, autoFocus }: Props) {
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return (parts[0].charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : "")).toUpperCase();
+}
+
+export function ClientIdentityEditor({ value, onChange, disabled = false, autoFocus, newClient }: Props) {
   const { companies, people } = value;
   const multiple = companies.length > 1;
   const [dragged, setDragged] = useState<number | null>(null);
@@ -40,9 +46,10 @@ export function ClientIdentityEditor({ value, onChange, disabled = false, autoFo
     const company = newCompany();
     focusNext.current = company.id;
     onChange({ ...value, companies: [...companies, company] });
-  }}><Plus size={13}/>Add company</button>;
+  }}>{newClient ? <Building2 size={15}/> : <Plus size={13}/>}Add company</button>;
 
   return <fieldset className="identity-editor" disabled={disabled} aria-label="Companies and people">
+    {newClient && <legend>Company &amp; people</legend>}
     {companies.map((company, index) => {
       const members = people.filter(p => p.company_id === company.id);
       const label = company.name || `Company ${index + 1}`;
@@ -75,9 +82,9 @@ export function ClientIdentityEditor({ value, onChange, disabled = false, autoFo
               event.preventDefault();
               reorder(index, index + (event.key === "ArrowUp" ? -1 : 1));
             }}><GripVertical size={15}/></button>}
-          <label>Company name
+          <label>{newClient ? <Building2 size={16}/> : "Company name"}
             <input autoFocus={autoFocus && index === 0} ref={el => focusAdded(el, company.id)}
-              placeholder="e.g. Digitain" value={company.name}
+              aria-label="Company name" placeholder={newClient ? "Company name" : "e.g. Digitain"} value={company.name}
               onChange={event => onChange({ ...value, companies: companies.map(c =>
                 c.id === company.id ? { ...c, name: event.target.value } : c) })}/>
           </label>
@@ -88,9 +95,10 @@ export function ClientIdentityEditor({ value, onChange, disabled = false, autoFo
         </div>
         {members.map(person => <div className="identity-person" key={person.id}>
           <div className="identity-line">
+            {newClient && <span className="nc-avatar" aria-hidden="true">{initials(person.name) || <UserRound size={14}/>}</span>}
             <input aria-label="Person name" placeholder="Full name" value={person.name}
               ref={el => focusAdded(el, person.id)} onChange={event => updatePerson(person.id, { name: event.target.value })}/>
-            <input aria-label="Job title" placeholder="Job title (optional)" value={person.title}
+            <input aria-label="Job title" placeholder={newClient ? "Job title" : "Job title (optional)"} value={person.title}
               onChange={event => updatePerson(person.id, { title: event.target.value })}/>
             {multiple && <button type="button" className="identity-quiet" title="Move to another company"
               aria-label="Move to another company" aria-expanded={moving === person.id}
@@ -109,7 +117,7 @@ export function ClientIdentityEditor({ value, onChange, disabled = false, autoFo
             const id = crypto.randomUUID();
             focusNext.current = id;
             onChange({ ...value, people: [...people, { id, name: "", title: "", company_id: company.id }] });
-          }}><Plus size={13}/>Add person</button>
+          }}>{newClient ? <UserRoundPlus size={16}/> : <Plus size={13}/>}Add person</button>
           {!multiple && addCompany}
           {people.length >= 3 && index === companies.length - 1 && <span>{people.length}/4 people</span>}
         </div>

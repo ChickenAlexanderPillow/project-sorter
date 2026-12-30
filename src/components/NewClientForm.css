@@ -2,64 +2,151 @@
 form.nc-form {
   container-type: inline-size;
   box-sizing: border-box;
+  width: 100%;
   min-width: 0;
-  padding: 14px 16px;
-  margin-bottom: 6px;
-  background: #1b1b1b;
-  border-radius: 7px;
+  padding: 16px;
+  margin: 0 0 8px;
+  background: var(--pepper-surface-raised);
+  border-radius: var(--pepper-radius-card);
   text-align: left;
-  color: #eee;
+  color: var(--pepper-text);
   font-size: 12px;
 }
-.nc-form > header, .nc-form > footer, .nc-form .nc-types > div {
+.nc-form > header, .nc-form > footer {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
-form.nc-form > header { margin: 0 0 12px; gap: 10px; }
-form.nc-form > header strong { font-size: 14px; font-weight: 600; white-space: nowrap; color: #eee; }
-.nc-form > header span { font-size: 11px; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nc-form > header .ph-link { margin-left: auto; }
-.nc-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
-.nc-form .nc-options { display: grid; min-width: 0; gap: 14px; }
+form.nc-form > header { margin: 0 0 14px; }
+form.nc-form > header .ph-link { margin-left: 0; }
+form.nc-form > header strong {
+  margin-right: auto;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0;
+  white-space: nowrap;
+  color: var(--pepper-text);
+}
+.nc-form > header span { font-size: 11.5px; color: var(--pepper-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nc-body, .nc-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@container (min-width: 700px) {
+  .nc-body { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 3.5%; }
+}
+@container (min-width: 860px) {
+  .nc-options:has(.interview-select):has(.sponsorship-select) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+  }
+  .nc-options > :is(.nc-types, .mariya-season-picker) { grid-column: 1 / -1; }
+}
 .nc-form fieldset.nc-types { border: 0; min-width: 0; padding: 0; margin: 0; }
-.nc-form .identity-editor .identity-line label, .nc-form fieldset legend {
-  padding: 0; color: #bdbdbd; font-size: 11.5px; font-weight: 500;
+.nc-form fieldset legend { margin: 0 0 8px; padding: 0; color: var(--pepper-muted); font-size: 12px; font-weight: 550; }
+
+.nc-form fieldset.identity-editor { display: block; }
+.nc-form .identity-editor .identity-line {
+  align-items: center;
+  gap: 7px;
+  background: var(--pepper-bg);
+  padding: 2px 8px;
+  border-radius: var(--pepper-radius-control);
+  min-height: 36px;
+  box-sizing: border-box;
 }
-.nc-form fieldset legend { margin-bottom: 7px; }
+.nc-form .identity-line:focus-within { box-shadow: inset 0 0 0 1px var(--pepper-focus); }
+.nc-form .identity-editor .identity-line label { flex-direction: row; align-items: center; gap: 10px; }
 .nc-form .identity-editor .identity-line input {
-  background: #2a2a2a; padding: 7px 10px; border: 0; min-height: 34px;
+  background: transparent;
+  padding: 0 2px;
+  border: 0;
+  outline: none;
+  text-overflow: ellipsis;
+  font: 500 12px var(--pepper-font);
 }
-.nc-form .identity-person { margin: 6px 0 0; padding: 0; }
-.nc-form .identity-actions { margin-top: 7px; }
-.nc-form .identity-actions button { padding: 4px 6px; color: #bbb; }
-.nc-form .nc-types > div { flex-wrap: wrap; }
-.nc-form .nc-types button, .nc-form .interview-select label.interview-select-choice,
-.nc-form .sponsorship-chips label.sponsorship-chip, .nc-form > footer button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  background: #282828; border: 0; min-height: 32px; padding: 6px 11px;
-  font: 500 12px var(--pepper-font); color: #bbb; letter-spacing: 0;
-  border-radius: 5px; overflow-wrap: anywhere; min-width: 0;
+.nc-form .identity-editor label > svg { flex: none; margin-left: 3px; }
+.nc-form .identity-editor .identity-line label input { flex: 1; font-size: 13px; font-weight: 600; }
+.nc-form .identity-editor .identity-person { margin: 6px 0 0; padding: 0; }
+.nc-form .identity-editor .identity-person input + input { color: #bbb; flex-grow: .8; }
+.nc-form .identity-editor .identity-person input:focus { color: white; background: #ffffff06; }
+.nc-form .identity-editor .identity-line button.identity-quiet { opacity: 1; }
+.nc-form .identity-editor .identity-line button.identity-quiet:disabled { opacity: .35; }
+.nc-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  color: var(--pepper-text);
+  background: var(--pepper-selection);
+  font-weight: 700;
+  font-size: 10px;
 }
-.nc-form .nc-types button:hover:enabled, .nc-form .nc-options label:hover { background: #333; color: white; }
-.nc-form .nc-types button[aria-pressed=true], .nc-form .nc-options label:has(input:checked) {
-  background: #414141; color: #fff;
+.nc-form .identity-actions { margin-top: 9px; gap: 7px; }
+.nc-form .identity-editor :is(.identity-actions, .identity-summary) button {
+  padding: 0 12px;
+  min-height: 32px;
+  gap: 7px;
+  font: 600 12px var(--pepper-font);
+  border-radius: var(--pepper-radius-control);
+  background: #363636;
+  color: #ddd;
+  transition: background .14s, color .14s;
 }
-.nc-form .interview-select label.interview-select-choice { justify-content: start; padding: 9px 10px; gap: 9px; }
+.nc-form .identity-actions button:first-child svg { color: var(--pepper-text); }
+.nc-form .identity-editor :is(.identity-actions, .identity-summary) button:enabled:hover { background: #414141; color: white; }
+.nc-form .identity-editor .identity-actions button:disabled { opacity: .45; }
+
+.nc-form .nc-types > div, .nc-form .interview-select-options, .nc-form .sponsorship-chips {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  gap: 3px;
+  background: var(--pepper-bg);
+  border-radius: var(--pepper-radius-control);
+}
+.nc-form .nc-types button, .nc-form .nc-options label:is(.interview-select-choice, .sponsorship-chip),
+.nc-form > footer button {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: transparent;
+  border: 0;
+  min-height: 30px;
+  padding: 5px 7px;
+  font: 500 12px var(--pepper-font);
+  color: var(--pepper-muted);
+  letter-spacing: 0;
+  border-radius: var(--pepper-radius-control);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.nc-form .nc-types button, .nc-form .nc-options label { flex: 1 0 auto; max-width: 100%; white-space: normal; }
+.nc-form .nc-options :is(.interview-select-choice, .sponsorship-chip) { flex-basis: 45%; }
+@container (860px <= width < 920px) {
+  .nc-form .nc-options .interview-select label.interview-select-choice { gap: 4px; padding-inline: 4px; }
+}
+.nc-form .nc-options :is(button, label.interview-select-choice, label.sponsorship-chip):hover,
+.nc-form > footer button:enabled:hover { background: var(--pepper-hover); color: white; }
+.nc-form .nc-options button[aria-pressed=true], .nc-form .nc-options label:has(input:checked) {
+  background: var(--pepper-selection);
+  color: #fff;
+  font-weight: 600;
+}
 .nc-form .interview-select label input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.nc-form .interview-select-choice small { color: #aaa; }
-.nc-form .interview-select-choice:has(:checked) small { color: #ccc; }
-.nc-form > footer { margin-top: 16px; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
-.nc-form > footer > span { margin-right: auto; color: #aaa; font-size: 11px; }
+.nc-form .interview-select-choice:has(:checked) svg { color: var(--pepper-text); }
+.nc-form > footer { margin-top: 16px; justify-content: flex-end; flex-wrap: wrap; }
+.nc-form > footer > span { margin-right: auto; color: var(--pepper-muted); font-size: 11px; }
 .nc-form > footer > [role=alert] { color: #e4ba81; }
-.nc-form > footer button[type=button] { background: transparent; }
-.nc-form > footer button[type=submit] { background: #e1e1e1; color: #191919; font-weight: 600; }
-.nc-form > footer button[type=submit]:enabled:hover { background: white; }
+.nc-form > footer button[type=submit] { padding: 7px 12px; background: #dedede; color: #222; font-weight: 650; }
+.nc-form > footer button[type=submit]:enabled:hover { background: #f0f0f0; color: #222; }
 .nc-form > footer button:disabled { opacity: .45; }
-@container (max-width: 680px) {
-  .nc-body { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-}
-@container (max-width: 390px) {
+@container (max-width: 350px) {
+  .nc-form .identity-person .identity-line { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 2px 5px; }
+  .nc-avatar { grid-column: 1; grid-row: 1; }
+  .nc-form .identity-person input:nth-child(2) { grid-column: 2; grid-row: 1; }
+  .nc-form .identity-person input:nth-child(3) { grid-column: 2; grid-row: 2; }
   .nc-form > footer > span:not(:empty) { flex-basis: 100%; }
-  .nc-form .interview-select-options { grid-template-columns: 1fr; }
+  .nc-form .nc-types button { font-size: 11px; padding-inline: 5px; }
 }

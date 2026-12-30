@@ -156,8 +156,8 @@ export function localDraft({
           };
         });
         if (previous) {
-          const { title, sub, product, videoTitle, body, generatedFields, identity, upstream, manualSubtitle } = manualCopy(previous);
-          draft = { ...initial, title, sub, product, videoTitle, body, generatedFields, identity, upstream, manualSubtitle };
+          const { title, sub, product, videoTitle, body, highlights, generatedFields, identity, upstream, manualSubtitle } = manualCopy(previous);
+          draft = { ...initial, title, sub, product, videoTitle, body, highlights, generatedFields, identity, upstream, manualSubtitle };
         }
       }
       draft = manualCopy(draft ?? initial);
@@ -204,8 +204,8 @@ export function localDraft({
           };
         });
         if (previous) {
-          const { title, sub, product, videoTitle, body, generatedFields, identity, upstream, manualSubtitle } = manualCopy(previous);
-          draft = { ...initial, title, sub, product, videoTitle, body, generatedFields, identity, upstream, manualSubtitle };
+          const { title, sub, product, videoTitle, body, highlights, generatedFields, identity, upstream, manualSubtitle } = manualCopy(previous);
+          draft = { ...initial, title, sub, product, videoTitle, body, highlights, generatedFields, identity, upstream, manualSubtitle };
         }
       }
       draft = manualCopy(draft ?? initial);

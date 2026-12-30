@@ -1,4 +1,8 @@
 import { Help, HelpLink } from "./components/Help";
+import { compareActivity, latestActivity, manualPublication, type Activity, type BoardOrder } from "./components/activity";
+import { useApprovalTimes } from "./components/approvalTimes";
+import { useDraftTimes } from "./components/draftTimes";
+import { useEditTimes } from "./components/useEditTimes";
 import { ClientIdentityEditor } from "./components/ClientIdentityEditor";
 import { approvalCompanyLabel, companyLabel, identityFromName, identityError, type ClientIdentity } from "./components/clientIdentity";
 import type {CopySession} from "./components/ingestSources";
@@ -53,18 +57,21 @@ import { CopyReviewLinkButton } from "./components/CopyReviewLinkButton";
 import type { ClientClip } from "./components/useClientClips";
 import { ClipReviewList } from "./components/ClipReviewList";
 import { VersionHistory } from "./components/VersionHistory";
-import { type Booking, bookingLabel, ClientLabel, parseClientLabel, videoLabel } from "./components/ClientLabel";
+import { type Booking, bookingLabel, ClientLabel, companyKey, parseClientLabel, videoLabel, withVideoNumbers } from "./components/ClientLabel";
 import pepperIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
 import { PublishHeading, PublishDestination } from "./components/PublishReview";
 import "./components/ClientStatus.css";
+import { NewProjectForm } from "./components/NewProjectForm";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { projectTitle } from "./components/projectTitle";
 import { WorkspaceBoard } from "./components/WorkspaceBoard";
 import "./components/WorkspaceBoard.css";
 import "./components/ClientCompact.css";
+import { PublishMotion } from "./components/PublishMotion";
+import { clientSections } from "./components/clientSections";
 import { ClientGroup, type ReportStatus } from "./components/ClientGroup";
-import { ClientSteps, ClientProgress, ExportStatusTooltip } from "./components/ClientStatus";
+import { ActivityTime, ClientSteps, ClientProgress, ExportStatusTooltip } from "./components/ClientStatus";
 import { IntegrationBrand } from "./components/IntegrationBrand";
 import { ApprovalWorker, useApprovalPool } from "./components/ApprovalWorker";
 import { approvalCopyProgress, approvalWaitReason } from "./components/approvalCopyProgress";
@@ -74,7 +81,16 @@ import { WorkspaceSettings } from "./components/WorkspaceSettings";
 import type { WorkspaceConfig, WorkspaceDiscovery } from "./components/workspaceTypes";
 
 type ClientStatus = "OK" | "Missing folders" | "Not a client";
-type ClientSort = { column: "name" | "status"; direction: "asc" | "desc" };
+type ClientSort = { column: "recent" | "name" | "status"; direction: "asc" | "desc" };
+const clientOrders = { recent: "Recent activity", name: "A–Z", status: "Status" };
+const boardOrders = { priority: "Workflow priority", recent: "Recent activity", name: "A–Z" };
+function savedOrder<T extends string>(key: string, options: Record<T,string>, fallback: T): T {
+  try {
+    const value = localStorage.getItem(key);
+    if (value && Object.prototype.hasOwnProperty.call(options, value)) return value as T;
+  } catch { /* Storage unavailable. */ }
+  return fallback;
+}
 type PromotionClip = { name:string; path:string; size:number; modified_ms:number; sha256:string; published:boolean; current:boolean };
 type IngestProgress = { project_root:string; phase:string; source:string; completed:number; total:number; bytes_copied:number; file_size:number; completed_sources:string[] };
 type NasStorage = { network: boolean; total_bytes: number; used_bytes: number; available_bytes: number };
@@ -83,6 +99,8 @@ type PepperMenuItem = { icon?: LucideIcon; section?: string; danger?: boolean; l
 type PepperContextMenu = { x: number; y: number; title: string; items: PepperMenuItem[] };
 
 export type ClientInfo = {
+  activity?: Activity;
+  stageOrder?: number;
   video_number?: number | null;
   displayNumber?: number;
   identity?: ClientIdentity | null;
@@ -102,14 +120,35 @@ export type ClientInfo = {
   exportStatusLoading?: boolean;
 };
 type CachedClientRow = Pick<ClientInfo, "name" | "path" | "season" | "sponsored" | "pinned" | "identity" | "video_number" | "client_type"> & {
+  activity?: Activity;
+  stageOrder?: number;
   status?: ClientStatus;
   published?: boolean;
   publishedDividerBefore?: boolean;
 };
 
-function compareVideoRows(left: CachedClientRow, right: CachedClientRow) {
+function compareVideoRows(left: CachedClientRow, right: CachedClientRow, sort: ClientSort,
+  leftPublished = !!left.published, rightPublished = !!right.published) {
+  const completion = Number(leftPublished) - Number(rightPublished);
+  const pins = Number(!!right.pinned) - Number(!!left.pinned);
+  if (pins) return pins;
+  const direction = sort.direction === "asc" ? 1 : -1;
+  if (completion) return sort.column === "status" ? completion * direction : completion;
+  if (!leftPublished && !left.pinned) {
+    const season = (row: CachedClientRow) => Number(row.season?.match(/\d+/)?.[0] ?? 0);
+    const difference = season(right) - season(left);
+    if (difference) return difference;
+  }
+  if (sort.column === "recent") {
+    const difference = compareActivity(left.activity, right.activity);
+    if (difference) return difference;
+  }
+  if (sort.column === "status") {
+    const difference = (left.stageOrder ?? 0) - (right.stageOrder ?? 0);
+    if (difference) return difference * direction;
+  }
   const name = (row: CachedClientRow) => companyLabel(row.identity) || parseClientLabel(row.name).name;
-  return name(left).localeCompare(name(right), undefined, { sensitivity: "base" })
+  return name(left).localeCompare(name(right), undefined, { sensitivity: "base" }) * (sort.column === "name" ? direction : 1)
     || (left.video_number ?? 1) - (right.video_number ?? 1)
     || left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
 }
@@ -149,6 +188,12 @@ type FrameIoStorageSnapshot = FrameIoStorage & { accountId: string; clientId: st
 type NotificationEntry = { id: string; message: string; tone: "info" | "success" | "error"; createdAt: number; unread: boolean };
 
 type ExportStatus = {
+  edit_ms?: number | null;
+  project_added_ms?: number | null;
+  draft_ms?: number | null;
+  details_ms?: number | null;
+  import_ms?: number | null;
+  publish_attempt_ms?: number | null;
   versions: ExportVersion[];
   approval_versions: ExportVersion[];
   latest_version: number | null;
@@ -263,9 +308,6 @@ const DEBUG_ENABLED = false;
 const normalizeClientInput = (value: string) =>
   value.trim().replace(/\s+/g, "_");
 
-const companyKey = (row: ClientInfo) =>
-  normalizeClientInput(companyLabel(row.identity) || parseClientLabel(row.name).name).toLowerCase();
-
 const formatProjectName = (name: string) => {
   const match = name.match(/^(\d+)[_\s-]+(.+)$/);
   return match ? `${match[1]} · ${match[2].replace(/_/g, " ")}` : name.replace(/_/g, " ");
@@ -350,7 +392,7 @@ type ClientRowActions = {
   toggleClientSponsored: (client: ClientInfo) => Promise<void>;
   toggleClientPinned: (client: ClientInfo) => Promise<void>;
   handlePublishClip: (client: ClientInfo, clip: ClientClip) => Promise<void>;
-  showToast: (message: string, tone?: "info" | "success" | "error", duration?: number | null) => void;
+  notify: (message: string, tone?: "info" | "success" | "error") => void;
   toggleManualPublished: (client: ClientInfo) => Promise<void>;
   toggleStatusWarnings: (client: ClientInfo) => Promise<void>;
   handleSortDragOver: (event: DragEvent<HTMLDivElement>) => Promise<void>;
@@ -425,7 +467,7 @@ type ClientListRowProps = {
 const ClientListRow = memo(function ClientListRow({
   client, index, reportStatus, onFilterType, onFilterBooking, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, waitReason, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, projectTemplates, actions,
 }: ClientListRowProps) {
-  const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
+  const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, notify, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
 
   const [showIssues, setShowIssues] = useState(false);
   const [thumbnailRequest, requestThumbnail] = useState(0);
@@ -467,8 +509,8 @@ const ClientListRow = memo(function ClientListRow({
     && !!client.identity && exports.approval_company !== approvalCompanyLabel(client.identity);
   const refreshApproval = () => {
     void invoke("request_approval_identity_refresh", { clientPath: client.path })
-      .then(() => showToast("Approval refresh requested", "success"))
-      .catch(e => showToast(String(e), "error"));
+      .then(() => notify("Approval refresh requested", "success"))
+      .catch(e => notify(String(e), "error"));
   };
   const creatingApprovalVersion = exports.approval_in_progress
     && exports.approval_progress_version !== null
@@ -613,6 +655,8 @@ const ClientListRow = memo(function ClientListRow({
       } ${published ? "published-row" : ""} ${expanded ? "expanded-row" : ""}`}
       style={{ animationDelay: `${Math.min(index * 18, 180)}ms` }}
       data-client-name={client.name}
+      data-publish-path={client.path}
+      data-loading={client.exportStatusLoading || undefined}
       data-client={droppable ? client.name : undefined}
       onClick={() => { if (!dragOver && !pendingDrop) toggleClientExpanded(client.name); }}
       onContextMenu={(event) => {
@@ -663,7 +707,7 @@ const ClientListRow = memo(function ClientListRow({
             items.push({
               icon: Clapperboard, label: videoCall ? "Interview type: Video Call" : "Set interview type to Video Call",
               disabled: videoCall,
-              action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { showToast("Huddle interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => showToast(`Could not save interview type: ${String(error)}`, "error", 7000)); },
+              action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { notify("Huddle interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => notify(`Could not save interview type: ${String(error)}`, "error")); },
             });
           }
           items.push(publishedStatusItem(client, manuallyPublished, toggleManualPublished));
@@ -741,6 +785,7 @@ const ClientListRow = memo(function ClientListRow({
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
+        {client.activity && <ActivityTime activity={client.activity}/>}
         {operationProgressActive ? (
           <ClientProgress kind={progressKind} version={progressVersion} percent={progressPercent} paused={pausedReason} />
         ) : <>
@@ -770,7 +815,6 @@ const ClientListRow = memo(function ClientListRow({
         {approval.approved && (!published || publishFailed) && !operationProgressActive && (
           <button type="button" className="ps-publish"
             aria-label={`${publishFailed ? "Retry publish" : "Publish"} ${label.name}`}
-            title={`${publishFailed ? "Retry failed publish" : "Publish"} ${exports.latest_filename}`}
             disabled={Boolean(busy || publishingClientPath || !exports.latest_filename || exports.issue)}
             onClick={event => { event.stopPropagation(); void openDelivery(publishFailed); }}>
             <ArrowUpRight size={17} strokeWidth={1.85} aria-hidden="true" />
@@ -784,7 +828,7 @@ const ClientListRow = memo(function ClientListRow({
         expansion={expansion}
         onRetryingChange={setRetryingDelivery}
         latestSelected={!!latestApprovalVersion && selectedApprovalPath === latestApprovalPath}
-        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>showToast(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
+        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>notify(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
       {approvalAction => !selectedApprovalVersion || !selectedApprovalPath ? (
         <div className="version-browser">
           <div className="export-preview approval-placeholder" aria-label="No playable approval version" />
@@ -917,7 +961,7 @@ const ClientListRow = memo(function ClientListRow({
                           className="frameio-icon-button"
                           title="Open review"
                           aria-label={`Open V${approvalVersion.version} review`}
-                          onClick={() => void invoke("frameio_open_external_url", { url: latestFrameIoShareUrl }).catch((err) => showToast(String(err), "error", 7000))}
+                          onClick={() => void invoke("frameio_open_external_url", { url: latestFrameIoShareUrl }).catch((err) => notify(String(err), "error"))}
                         >
                           <Link2 size={15} aria-hidden="true" />
                         </button>
@@ -964,7 +1008,7 @@ const ClientListRow = memo(function ClientListRow({
                   {isLatest && selected && approvalAction}
                   {!isLatest && versionShareUrl && !versionLinkDuplicatesLatest && <div className="frameio-inline-row">
                     <button type="button" className="frameio-icon-button" title="Open review" aria-label={`Open V${approvalVersion.version} review`}
-                      onClick={() => void invoke("frameio_open_external_url", { url: versionShareUrl }).catch((err) => showToast(String(err), "error", 7000))}>
+                      onClick={() => void invoke("frameio_open_external_url", { url: versionShareUrl }).catch((err) => notify(String(err), "error"))}>
                       <Link2 size={15} aria-hidden="true" />
                     </button>
                     <CopyReviewLinkButton url={versionShareUrl} version={approvalVersion.version} onCopy={copyFrameIoShareLink} />
@@ -1048,24 +1092,10 @@ export default function App() {
   const [boardTarget, setBoardTarget] = useState<{root:string;path:string} | null>(null);
   const [showProjectCreate, setShowProjectCreate] = useState(false);
   const [projectShowCatalog, setProjectShowCatalog] = useState<ProjectShowCatalog | null>(null);
-  const [selectedProjectShow, setSelectedProjectShow] = useState("");
-  const [customProjectShow, setCustomProjectShow] = useState("");
-  const [customProjectShowSelected, setCustomProjectShowSelected] = useState(false);
-  const [projectYear, setProjectYear] = useState(new Date().getFullYear());
   const [projectCreateBusy, setProjectCreateBusy] = useState(false);
   const [projectCreateError, setProjectCreateError] = useState("");
   const [clientRows, setClients] = useState<ClientInfo[]>([]);
-  const clients = useMemo(() => {
-    // Count the whole project, including videos hidden by filters or status.
-    const counts = new Map<string, number>();
-    for (const row of clientRows) {
-      if (row.status === "Not a client") continue;
-      const key = companyKey(row);
-      counts.set(key, (counts.get(key) || 0) + 1);
-    }
-    return clientRows.map(row => row.status !== "Not a client" && (counts.get(companyKey(row)) || 0) > 1
-      ? { ...row, displayNumber: row.video_number || 1 } : row);
-  }, [clientRows]);
+  const clients = useMemo(() => withVideoNumbers(clientRows), [clientRows]);
   const [pepperContextMenu, setPepperContextMenu] = useState<PepperContextMenu | null>(null);
   const [studioRequests, setStudioRequests] = useState<Record<string, number>>({});
   const [creatingStudioClients, setCreatingStudioClients] = useState<Set<string>>(() => new Set());
@@ -1105,7 +1135,19 @@ export default function App() {
     ?? pendingFrameIoUpload?.path.match(/_V(\d+)(?=[_.\s-]|$)/i)?.[1];
   const frameIoUploadDialogRef = useRef<HTMLDialogElement | null>(null);
   const frameIoRemoveDialogRef = useRef<HTMLDialogElement | null>(null);
-  const [clientSort, setClientSort] = useState<ClientSort>({ column: "name", direction: "asc" });
+  const approvalTimes = useApprovalTimes();
+  const [clientSort, setClientSort] = useState<ClientSort>(() => ({
+    column: savedOrder("pepper.clientSort", clientOrders, "recent"),
+    direction: savedOrder<ClientSort["direction"]>("pepper.clientDirection", { asc: "", desc: "" }, "asc"),
+  }));
+  const [boardSort, setBoardSort] = useState<BoardOrder>(() => savedOrder("pepper.boardSort", boardOrders, "priority"));
+  useEffect(() => {
+    try {
+      localStorage.setItem("pepper.clientSort", clientSort.column);
+      localStorage.setItem("pepper.clientDirection", clientSort.direction);
+      localStorage.setItem("pepper.boardSort", boardSort);
+    } catch { /* Sorting still works for this session. */ }
+  }, [clientSort, boardSort]);
   const [activePublishingClientPath, setPublishingClientPath] = useState<string | null>(null);
   const [clipPublishQueue, setClipPublishQueue] = useState<{clientPath:string;clip:ClientClip}[]>([]);
   const queuedClipPaths = useRef(new Set<string>());
@@ -1143,8 +1185,8 @@ export default function App() {
     return () => window.removeEventListener("resize", position);
   }, [pepperContextMenu]);
   const copyFromContextMenu = (value: string, description: string) => {
-    void writeText(value).then(() => showToast(`${description} copied to clipboard.`, "success"))
-      .catch((error) => showToast(`Could not copy ${description.toLowerCase()}: ${String(error)}`, "error", 6000));
+    void writeText(value).then(() => notify(`${description} copied to clipboard.`, "success"))
+      .catch((error) => notify(`Could not copy ${description.toLowerCase()}: ${String(error)}`, "error"));
   };
   useEffect(() => {
     if (!pepperContextMenu) return;
@@ -1208,7 +1250,6 @@ export default function App() {
   const [pendingClientDrops, setPendingClientDrops] = useState<Record<string, PendingClientDrop>>({});
   const pendingClientDropsRef = useRef<Record<string, PendingClientDrop>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [lastSummary, setLastSummary] = useState<string>("");
   const [lastBatch, setLastBatch] = useState<UndoEntry[]>([]);
   const [showUndoConfirm, setShowUndoConfirm] = useState(false);
@@ -1250,7 +1291,7 @@ export default function App() {
         const shouldClose = await confirm("An operation is still running. Closing Pepper may interrupt it. Close Pepper anyway?", { title: "Pepper is busy", kind: "warning" });
         return active && shouldClose;
       },
-      onError: error => showToast(`Could not confirm closing Pepper: ${String(error)}`, "error"),
+      onError: error => notify(`Could not confirm closing Pepper: ${String(error)}`, "error"),
     });
     const unlistenPromise = getCurrentWindow().onCloseRequested(handler);
     void unlistenPromise.catch(error => console.error("Could not register Pepper close handler", error));
@@ -1264,7 +1305,7 @@ export default function App() {
   const [huddleTemplate, setHuddleTemplate] = useState<HuddleTemplate>("VIDEO_CALL");
   const projectRootRef = useRef(projectRoot);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
-  useClientScrollPosition(tableScrollRef, expandedClients.values().next().value as string | undefined, JSON.stringify([videoTypeFilter, bookingFilter]));
+  useClientScrollPosition(tableScrollRef, expandedClients.values().next().value as string | undefined, JSON.stringify([videoTypeFilter, bookingFilter]), boardOpen);
   const [dragTarget, setDragTarget] = useState<string | null>(null);
   const [dragKinds, setDragKinds] = useState<string[] | null>(null);
   const dragSessionRef = useRef(0);
@@ -1295,11 +1336,9 @@ export default function App() {
     logical: { x: number; y: number };
     client: { x: number; y: number } | null;
   } | null>(null);
-  const [toast, setToast] = useState<{ message: string; tone: "info" | "success" | "error" } | null>(
-    null
-  );
-  const [notificationHistory, setNotificationHistory] = useState<NotificationEntry[]>(readNotificationHistory);
-  const [showNotificationMenu, setShowNotificationMenu] = useState(false);
+  const [{ history: notificationHistory, open: showNotificationMenu, preview }, setNotifications] = useState(() => ({
+    history: readNotificationHistory(), open: false, preview: null as NotificationEntry | null,
+  }));
   const unreadNotificationCount = notificationHistory.filter((entry) => entry.unread).length;
   const localWorkspace = nasStoragePath === workspaceRoot && nasStorage?.network === false;
   const networkWorkspace = nasStoragePath === workspaceRoot && nasStorage?.network === true;
@@ -1316,7 +1355,6 @@ export default function App() {
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   const [copiedDebug, setCopiedDebug] = useState(false);
   const debugHideTimeoutRef = useRef<number | null>(null);
-  const toastTimeoutRef = useRef<number | null>(null);
   const initialUpdateCheckRef = useRef(false);
   const lastDebugRef = useRef<{
     physical: { x: number; y: number };
@@ -1347,7 +1385,7 @@ export default function App() {
       if (!update) {
         if (showResult) {
           setSettingsUpdateStatus("Pepper is up to date.");
-          showToast("Pepper is up to date.", "info");
+          notify("Pepper is up to date.", "info");
         }
         return;
       }
@@ -1365,7 +1403,7 @@ export default function App() {
       }
       if (showResult) {
         setSettingsUpdateStatus(noReleasePublished ? "No Pepper release has been published yet." : "Could not check for updates. Try again.");
-        showToast(
+        notify(
           noReleasePublished
             ? "No Pepper release has been published yet."
             : "Could not check for updates.",
@@ -1407,7 +1445,6 @@ export default function App() {
         .then((catalog) => {
           const sortedCatalog = { ...catalog, shows: alphabetizeProjectShows(catalog.shows) };
           setProjectShowCatalog(sortedCatalog);
-          setSelectedProjectShow((current) => current || sortedCatalog.shows[0]?.name || "");
         })
         .catch((err) => setProjectCreateError(`Could not load the local show list: ${String(err)}`));
       await CONFIG_STORE.init();
@@ -1476,7 +1513,7 @@ export default function App() {
         .then((roots) => { setProjectRoots(roots); return roots; })
         .catch((err) => {
           console.error("Unable to load project folders", err);
-          setError(`Unable to load project folders: ${String(err)}`);
+          notifyError(`Unable to load project folders: ${String(err)}`);
           return null;
         });
       const workspaceStatePromise = invoke<WorkspaceDiscovery>("workspace_discover", { root: workspaceRootValue })
@@ -1505,7 +1542,7 @@ export default function App() {
           const mappings = await CONFIG_STORE.get<Record<string, string>>(`workspaceResourceMappings:${cachedWorkspace.workspaceId}`).catch(() => ({}));
           setWorkspaceLocalMappings(mappings ?? {});
         }
-        setError(discovery.message ?? "Workspace settings are unavailable.");
+        notifyError(discovery.message ?? "Workspace settings are unavailable.");
       }
       const roots = await projectRootsPromise;
       const savedRootValue = typeof savedRoot === "string" ? savedRoot : "";
@@ -1521,7 +1558,7 @@ export default function App() {
         ? savedRootValue
         : matchingRoot?.path ?? (savedRootValue.startsWith(workspaceRootValue) ? savedRootValue : roots[0]?.path || "");
       if (roots !== null && savedRootValue && !matchingRoot) {
-        setError("The saved project folder is unavailable. Pepper kept the saved selection; reconnect it or choose another project.");
+        notifyError("The saved project folder is unavailable. Pepper kept the saved selection; reconnect it or choose another project.");
       }
       if (roots !== null && startupRoot !== savedRoot) {
         await saveConfigValue("projectRoot", startupRoot);
@@ -1867,7 +1904,7 @@ export default function App() {
       await openUrl(url);
       await invoke("restream_finish_auth");
       setRestreamStatus("connected");
-      showToast("Restream connected on this computer.", "success");
+      notify("Restream connected on this computer.", "success");
     } catch (error) { await invoke("restream_cancel_auth").catch(()=>undefined); setRestreamError(String(error)); }
     finally { setRestreamBusy(false); }
   };
@@ -1877,19 +1914,19 @@ export default function App() {
     try {
       const authUrl = await invoke<string>("frameio_start_auth", { clientId: frameIoConfig.clientId, scopes: frameIoConfig.scopes });
       await invoke("frameio_open_external_url", { url: authUrl });
-      showToast("Complete Adobe sign-in in your browser. Pepper will wait for the callback.", "info", null);
+      notify("Complete Adobe sign-in in your browser. Pepper will wait for the callback.", "info");
       await invoke("frameio_finish_auth");
       await loadFrameIoChoices();
-      showToast("Adobe connected for Frame.io uploads.", "success");
+      notify("Adobe connected for Frame.io uploads.", "success");
     } catch (err) {
       await invoke("frameio_cancel_auth").catch(() => undefined);
-      if (!String(err).toLowerCase().includes("cancelled")) showToast(String(err), "error", 7000);
+      if (!String(err).toLowerCase().includes("cancelled")) notify(String(err), "error");
     } finally { setFrameIoAuthBusy(false); }
   };
 
   const cancelFrameIoAuth = async () => {
     await invoke("frameio_cancel_auth").catch(() => undefined);
-    showToast("Adobe sign-in cancelled.", "info");
+    notify("Adobe sign-in cancelled.", "info");
   };
 
   const uploadApprovalToFrameIo = async (path: string, clientKey: string, productionProjectName: string, productionProjectPath: string) => {
@@ -1902,16 +1939,16 @@ export default function App() {
         productionProjectPath, productionProjectName, clientKey,
       });
       setFrameIoProgress((current) => ({ ...current, [path]: { approval_path: path, state: result.state, uploaded: 1, total: 1, message: null, share_url: result.share_url } }));
-      showToast("Frame.io share link saved beside the approval copy on the NAS. Downloads are enabled on this plan.", "success");
+      notify("Frame.io share link saved beside the approval copy on the NAS. Downloads are enabled on this plan.", "success");
     } catch (err) {
       const message = String(err);
       const uploadCompletedPrefix = "FRAMEIO_VIDEO_UPLOADED_SHARE_FAILED:";
       if (message.includes(uploadCompletedPrefix)) {
         const detail = message.slice(message.indexOf(uploadCompletedPrefix) + uploadCompletedPrefix.length).trim();
         setFrameIoProgress((current) => ({ ...current, [path]: { approval_path: path, state: "share_needs_reconciliation", uploaded: 1, total: 1, message: `Video uploaded; share link needs retry. ${detail}`, share_url: null } }));
-        showToast(`Video uploaded; the review link still needs verification. Use Send for review again to retry without uploading the video again. ${detail}`, "error", null);
+        notify(`Video uploaded; the review link still needs verification. Use Send for review again to retry without uploading the video again. ${detail}`, "error");
       } else {
-        showToast(message, "error", 8000);
+        notify(message, "error");
       }
     }
     finally {
@@ -1929,7 +1966,7 @@ export default function App() {
       await writeText(url);
       return true;
     } catch (err) {
-      showToast(`Could not copy Frame.io share link: ${String(err)}`, "error", 7000);
+      notify(`Could not copy Frame.io share link: ${String(err)}`, "error");
       return false;
     }
   };
@@ -1954,9 +1991,9 @@ export default function App() {
         productionProjectPath,
       });
       setFrameIoProgress((current) => ({ ...current, [path]: { approval_path: path, state: "removed", uploaded: 0, total: 0, message: null, share_url: null } }));
-      showToast("Uploaded version removed from Frame.io. The local approval copy is unchanged.", "success");
+      notify("Uploaded version removed from Frame.io. The local approval copy is unchanged.", "success");
     } catch (error) {
-      showToast(String(error), "error", 8000);
+      notify(String(error), "error");
     } finally {
       setFrameIoBusyPath(null);
       if (projectRootRef.current === productionProjectPath) {
@@ -1965,28 +2002,33 @@ export default function App() {
     }
   };
 
-  function recordNotification(message: string, tone: "info" | "success" | "error" = "info", _duration?: number | null) {
-    setNotificationHistory(current => [{ id: crypto.randomUUID(), message, tone, createdAt: Date.now(), unread: true }, ...current].slice(0, 100));
+  function notify(message: string, tone: NotificationEntry["tone"] = "info") {
+    const id = crypto.randomUUID();
+    const createdAt = Date.now();
+    setNotifications(current => {
+      const entry = { id, createdAt, message, tone, unread: !current.open };
+      return { ...current, history: [entry, ...current.history].slice(0, 100), preview: current.open ? null : entry };
+    });
   }
 
-  function showToast(
-    message: string,
-    tone: "info" | "success" | "error" = "info",
-    duration: number | null = 3000
-  ) {
-    setToast({ message, tone });
-    recordNotification(message, tone);
-    if (toastTimeoutRef.current) {
-      window.clearTimeout(toastTimeoutRef.current);
-      toastTimeoutRef.current = null;
-    }
-    if (duration !== null) {
-      toastTimeoutRef.current = window.setTimeout(() => {
-        setToast(null);
-        toastTimeoutRef.current = null;
-      }, duration);
-    }
+  function notifyError(message: string) {
+    notify(message, "error");
   }
+
+  function setShowNotificationMenu(open: boolean) {
+    setNotifications(current => ({
+      open, preview: null,
+      history: open ? current.history.map(entry => ({ ...entry, unread: false })) : current.history,
+    }));
+  }
+
+  useEffect(() => {
+    if (!preview) return;
+    const timer = window.setTimeout(() => {
+      setNotifications(current => current.preview === preview ? { ...current, preview: null } : current);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [preview]);
 
   const activeNotifications: NotificationActivity[] = [...backgroundActivities];
   const clientContext = (path: string) => parseClientLabel(path.split(/[\\/]/).filter(Boolean).pop() || path).name;
@@ -2057,7 +2099,7 @@ export default function App() {
         await invoke("set_watch_root", { projectRoot });
       } catch (err) {
         if (projectRoot) {
-          setError(String(err));
+          notifyError(String(err));
         }
       }
     };
@@ -2066,9 +2108,6 @@ export default function App() {
 
   useEffect(() => {
     return () => {
-      if (toastTimeoutRef.current) {
-        window.clearTimeout(toastTimeoutRef.current);
-      }
       if (debugHideTimeoutRef.current) {
         window.clearTimeout(debugHideTimeoutRef.current);
       }
@@ -2080,6 +2119,7 @@ export default function App() {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || ingestOpen
         || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       event.preventDefault();
+      setBoardTarget(null);
       setBoardOpen(false);
       setShowProjectMenu(true);
     };
@@ -2103,29 +2143,39 @@ export default function App() {
     && frameIoConfig.accountId === PEPPER_FRAMEIO_ACCOUNT_ID
     && frameIoConfig.projectId);
 
+  const draftTime = useDraftTimes();
+  const editTimes = useEditTimes(clients);
   const sortedClients = useMemo(() => {
     const filtered = clients.filter((client) => showNonClients || client.status !== "Not a client");
-    return filtered.sort((left, right) => {
+    const timed = filtered.map(client => {
+      if (client.exportStatusLoading || client.cacheOrder != null) return client;
+      const key = approvalCandidate(client.path, client.export_status)?.key;
+      const status = client.export_status;
+      const activity = latestActivity({
+        ...status, ...(status.edit_ms === undefined && editTimes.get(client.path)),
+        draft_ms: draftTime(client.path, status.draft_ms),
+      }, key ? approvalTimes.get(key) : undefined, "",
+        manualPublishedPaths[client.path] ? manualPublication(client.path) : undefined);
+      const stageOrder = key && approvalTimes.has(key) ? 3 : status.approval_versions.some(v =>
+        v.version === status.latest_version && v.frameio?.state === "ready") ? 2
+        : status.approval_versions.length || status.approval_in_progress ? 1 : 0;
+      return { ...client, activity, stageOrder };
+    });
+    return timed.sort((left, right) => {
       const pinOrder = Number(Boolean(right.pinned)) - Number(Boolean(left.pinned));
       if (pinOrder) return pinOrder;
       const leftCachedOrder = left.cacheOrder ?? Number.MAX_SAFE_INTEGER;
       const rightCachedOrder = right.cacheOrder ?? Number.MAX_SAFE_INTEGER;
       if (leftCachedOrder !== rightCachedOrder) return leftCachedOrder - rightCachedOrder;
-      if (left.season || right.season) {
-        const leftSeason = Number(left.season?.match(/\d+/)?.[0] ?? 0);
-        const rightSeason = Number(right.season?.match(/\d+/)?.[0] ?? 0);
-        if (leftSeason !== rightSeason) return rightSeason - leftSeason;
-      }
-      const alphabetical = compareVideoRows(left, right);
-      const direction = clientSort.direction === "asc" ? 1 : -1;
       const leftPublished = left.cachePublished ?? (isFinalised(left) || Boolean(manualPublishedPaths[left.path]));
       const rightPublished = right.cachePublished ?? (isFinalised(right) || Boolean(manualPublishedPaths[right.path]));
-      const completionOrder = Number(leftPublished) - Number(rightPublished);
-      if (clientSort.column === "status") return completionOrder * direction || alphabetical;
-      return completionOrder || alphabetical * direction;
+      return compareVideoRows(left, right, clientSort, leftPublished, rightPublished);
     });
-  }, [clients, showNonClients, clientSort, manualPublishedPaths]);
+  }, [clients, showNonClients, clientSort, manualPublishedPaths, approvalTimes, editTimes, draftTime]);
 
+  const viewSearch = boardOpen ? boardQuery : search;
+  const setViewSearch = boardOpen ? setBoardQuery : setSearch;
+  const searchPrompt = boardOpen ? "Search clients and projects" : "Find a client or guest";
   const typeFilter = !boardOpen && !boardTarget ? videoTypeFilter : "";
   const booking = !boardOpen && !boardTarget ? bookingFilter : null;
   const visibleClients = useMemo(() => {
@@ -2144,16 +2194,18 @@ export default function App() {
     && (!loading || clientListRevealedRoot === projectRoot || clients.length > 0 || scanProgress?.phase !== "clients");
 
   useEffect(() => {
-    if (!boardTarget || boardOpen || projectRoot !== boardTarget.root || !clientListReady) return;
+    if (!boardTarget || projectRoot !== boardTarget.root || !clientListReady || loading) return;
     const match = visibleClients.find(client => client.path === boardTarget.path);
-    if (match && !cachedClientNames.has(match.name)) {
+    if (match && !cachedClientNames.has(match.name) && !match.exportStatusLoading) {
       setExpandedClients(new Set([match.name]));
+      setBoardOpen(false);
       setBoardTarget(null);
-    } else if (!loading && !statsRefreshing && !match) {
-      setError("This client is no longer available in the selected project.");
+    } else if (!statsRefreshing && (!match || clientRefreshFailedRoot === projectRoot)) {
+      if (!match) notifyError("This client is no longer available in the selected project.");
+      setBoardOpen(false);
       setBoardTarget(null);
     }
-  }, [boardTarget, boardOpen, projectRoot, clientListReady, visibleClients, cachedClientNames, loading, statsRefreshing]);
+  }, [boardTarget, projectRoot, clientListReady, visibleClients, cachedClientNames, loading, statsRefreshing, clientRefreshFailedRoot]);
 
   const normalizeProjectPath = (path: string) => path.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
   const normalizedWorkspacePath = normalizeProjectPath(workspaceRoot);
@@ -2171,6 +2223,9 @@ export default function App() {
   const defaultProjectClientType = projectClientTypes.find((type) => type.id.toLowerCase() === projectProfile?.defaultClientTypeId.toLowerCase())?.id ?? "";
   const selectedWorkspaceClientType = projectClientTypes.find((type) => type.id.toLowerCase() === newClientType.toLowerCase());
   const workspaceTypeNames = useMemo(() => Object.fromEntries((workspaceConfig?.clientTypes ?? []).map((type) => [type.id.toLowerCase(), type.name])), [workspaceConfig?.clientTypes]);
+  const publishedRows = useMemo(() => new Set(visibleClients
+    .filter(client => client.cachePublished ?? (isFinalised(client) || manualPublishedPaths[client.path]))
+    .map(client => client.path)), [visibleClients, manualPublishedPaths]);
   const clientGroups = useMemo(() => {
     const groups = new Map<string, { key: string; company: string; start: number; videos: ClientInfo[] }>();
     visibleClients.forEach((client, index) => {
@@ -2180,8 +2235,8 @@ export default function App() {
       if (group) group.videos.push(client);
       else groups.set(key, { key, company, start: index, videos: [client] });
     });
-    return Array.from(groups.values());
-  }, [visibleClients]);
+    return clientSections(Array.from(groups.values()), group => group.videos.every(client => publishedRows.has(client.path)));
+  }, [visibleClients, publishedRows]);
   useEffect(() => {
     setShowNewClientForm(false);
     setNewIdentity(identityFromName(""));
@@ -2290,7 +2345,7 @@ export default function App() {
           }).catch(error => {
             if (session === dragSessionRef.current) {
               setDragKinds([]);
-              showToast(`Could not inspect dropped files: ${String(error)}`, "error");
+              notify(`Could not inspect dropped files: ${String(error)}`, "error");
             }
           });
         }
@@ -2328,7 +2383,7 @@ export default function App() {
           hoverClientRef.current = null;
           setDragActive(false);
           if (!target.client || (!target.folder && !target.mixed)) {
-            showToast("Drop files on a media folder.", "info");
+            notify("Drop files on a media folder.", "info");
             return;
           }
           const client = sortableClientsRef.current.find(entry => entry.name === target.client);
@@ -2456,16 +2511,7 @@ export default function App() {
     if (projectRootRef.current !== root) return;
     const isMariyaRoot = root.split(/[\\/]/).pop()?.toLowerCase() === "8_mariya meets";
     const orderedCachedRows = [...cachedRows].sort((left, right) => {
-      if (left.season || right.season) {
-        const leftSeason = Number(left.season?.match(/\d+/)?.[0] ?? 0);
-        const rightSeason = Number(right.season?.match(/\d+/)?.[0] ?? 0);
-        if (leftSeason !== rightSeason) return rightSeason - leftSeason;
-      }
-      const alphabetical = compareVideoRows(left, right);
-      const direction = clientSort.direction === "asc" ? 1 : -1;
-      const completionOrder = Number(Boolean(left.published)) - Number(Boolean(right.published));
-      if (clientSort.column === "status") return completionOrder * direction || alphabetical;
-      return completionOrder || alphabetical * direction;
+      return compareVideoRows(left, right, clientSort);
     });
     const rowsToShow: ClientInfo[] = orderedCachedRows.map((cached, cacheOrder) => {
       const { published, publishedDividerBefore, ...client } = cached;
@@ -2508,6 +2554,8 @@ export default function App() {
         name: client.name,
         path: client.path,
         season: client.season,
+        activity: client.activity,
+        stageOrder: client.stageOrder,
         status: client.status,
         published,
         publishedDividerBefore,
@@ -2566,7 +2614,6 @@ export default function App() {
     }
     scanProgressVisibleRef.current = showLoading;
     if (showLoading) setScanProgress({ phase: "clients", completed: 0, total: 0 });
-    setError(null);
     try {
       await invoke("scan_project_root", {
         projectRoot: root,
@@ -2580,7 +2627,7 @@ export default function App() {
     } catch (err) {
       if (scanSequence === clientsScanSequenceRef.current && root === projectRootRef.current) {
         setClientRefreshFailedRoot(root);
-        setError(String(err));
+        notifyError(String(err));
       }
     } finally {
       clientsScansInFlightRef.current = Math.max(0, clientsScansInFlightRef.current - 1);
@@ -2723,7 +2770,6 @@ export default function App() {
     setExpandedClients(new Set());
     setSelectedVersionByClient({});
     setLastClientsCheckedAt(null);
-    setError(null);
     setLoading(Boolean(nextRoot));
     setScanProgress(nextRoot ? { phase: "clients", completed: 0, total: 0 } : null);
     scanProgressVisibleRef.current = Boolean(nextRoot);
@@ -2733,7 +2779,7 @@ export default function App() {
       try {
         await saveConfigValue("projectRoot", "");
       } catch (err) {
-        setError(`Could not save project selection: ${String(err)}`);
+        notifyError(`Could not save project selection: ${String(err)}`);
       }
       return;
     }
@@ -2742,7 +2788,7 @@ export default function App() {
     try {
       await saveConfigValue("projectRoot", nextRoot);
     } catch (err) {
-      setError(`Could not save project selection: ${String(err)}`);
+      notifyError(`Could not save project selection: ${String(err)}`);
     }
     try {
       await migrateLegacyFinalsOnce(nextRoot);
@@ -2752,8 +2798,7 @@ export default function App() {
     await refreshClients(nextRoot, true, true, true);
   };
 
-  const createProject = async () => {
-    const showName = customProjectShowSelected ? customProjectShow.trim() : selectedProjectShow;
+  const createProject = async (showName: string, year: number) => {
     if (!showName || projectCreateBusy) return;
     setProjectCreateBusy(true);
     setProjectCreateError("");
@@ -2761,14 +2806,14 @@ export default function App() {
       const created = await invoke<ProjectRootOption>("create_project_folder", {
         workspaceRoot,
         showName,
-        year: projectYear,
+        year,
       });
       if (workspaceConfig) {
         try {
           const updatedConfig = await invoke<WorkspaceConfig>("workspace_register_project", { workspaceRoot, projectPath: created.path, name: created.name });
           await handleWorkspaceSaved(workspaceRoot, updatedConfig);
         } catch (registrationError) {
-          setError(`Project folder created, but it could not be added to shared workspace settings: ${String(registrationError)}`);
+          notifyError(`Project folder created, but it could not be added to shared workspace settings: ${String(registrationError)}`);
         }
       }
       const roots = await invoke<ProjectRootOption[]>("list_project_roots", { workspaceRoot });
@@ -2808,7 +2853,7 @@ export default function App() {
     await CONFIG_STORE.save();
     const [discovery, roots] = await Promise.all([
       invoke<WorkspaceDiscovery>("workspace_discover", { root }).catch((cause) => ({ status: "unavailable", root, config: null, writable: false, message: String(cause), lock: null } as WorkspaceDiscovery)),
-      invoke<ProjectRootOption[]>("list_project_roots", { workspaceRoot: root }).catch((cause) => { setError(`Unable to load projects from this workspace: ${String(cause)}`); return null; }),
+      invoke<ProjectRootOption[]>("list_project_roots", { workspaceRoot: root }).catch((cause) => { notifyError(`Unable to load projects from this workspace: ${String(cause)}`); return null; }),
     ]);
     setWorkspaceDiscovery(discovery);
     if (discovery.status === "valid" && discovery.config) {
@@ -2826,7 +2871,7 @@ export default function App() {
       const cached = await CONFIG_STORE.get<WorkspaceConfig>(`workspaceCache:${root.toLowerCase()}`).catch(() => null);
       setWorkspaceConfig(cached ?? null);
       setWorkspaceSetupRequired(false);
-      setError(discovery.message ?? "Workspace settings could not be loaded.");
+      notifyError(discovery.message ?? "Workspace settings could not be loaded.");
     }
     if (roots) {
       setProjectRoots(roots);
@@ -2852,6 +2897,17 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [projectRoot, busy, lastClientsCheckedAt]);
 
+  // A network share can miss Premiere's replace-on-save notification.
+  useEffect(() => {
+    if (!projectRoot || !expandedClients.size || boardOpen) return;
+    const refreshOpen = () => {
+      if (!busyRef.current && !clientsScansInFlightRef.current)
+        void refreshClients(projectRoot, false, false, false, [...expandedClients]).catch(console.error);
+    };
+    window.addEventListener("focus", refreshOpen);
+    return () => window.removeEventListener("focus", refreshOpen);
+  }, [projectRoot, expandedClients, boardOpen]);
+
   const toggleClientExpanded = (name: string) => {
     if (!expandedClients.has(name)) {
       setSelectedVersionByClient((current) => {
@@ -2876,7 +2932,7 @@ export default function App() {
       await invoke('restream_client_sessions', { clientPath: client.path });
       created = await createStudioSession(parseClientLabel(client.name).name);
     } catch (error) {
-      showToast(`Could not confirm session creation. Check Studio before retrying. ${String(error)}`, "error", 9000);
+      notify(`Could not confirm session creation. Check Studio before retrying. ${String(error)}`, "error");
       creatingStudioClientsRef.current.delete(client.path);
       setCreatingStudioClients(new Set(creatingStudioClientsRef.current));
       return;
@@ -2891,9 +2947,9 @@ export default function App() {
       try { await writeText(created.url); }
       catch (error) { clipboardError = String(error); }
       if (saveError || clipboardError) {
-        showToast(`Session created.${saveError ? ` Could not save it to the client folder: ${saveError}. Link it from Studio instead of creating another.` : ''}${clipboardError ? ` Could not copy the link: ${clipboardError}.` : ' Link copied to clipboard.'} ${created.url}`, "error", 15000);
+        notify(`Session created.${saveError ? ` Could not save it to the client folder: ${saveError}. Link it from Studio instead of creating another.` : ''}${clipboardError ? ` Could not copy the link: ${clipboardError}.` : ' Link copied to clipboard.'} ${created.url}`, "error");
       } else {
-        showToast('Session created. Link copied to clipboard.', "success");
+        notify('Session created. Link copied to clipboard.', "success");
       }
     } finally {
       creatingStudioClientsRef.current.delete(client.path);
@@ -2904,26 +2960,26 @@ export default function App() {
   const handleAddClient = async () => {
     if (creatingClient || (isHuddleClientType(newClientType) && newClientSponsored === null)) return;
     if (!projectRoot) {
-      setError("Choose a Project Root first.");
+      notifyError("Choose a Project Root first.");
       return;
     }
     const baseName = newClientName.trim();
     const issue = identityError(newIdentity);
-    if (issue) { setError(issue); return; }
+    if (issue) { notifyError(issue); return; }
     if (!workspaceConfig || workspaceDiscovery?.status !== "valid") {
-      setError("A validated shared workspace configuration is required before creating clients.");
+      notifyError("A validated shared workspace configuration is required before creating clients.");
       return;
     }
     if (!currentWorkspaceProject) {
-      setError(`Project folder "${projectRoot.split(/[\\/]/).filter(Boolean).pop() ?? projectRoot}" is missing from the shared workspace project catalog.`);
+      notifyError(`Project folder "${projectRoot.split(/[\\/]/).filter(Boolean).pop() ?? projectRoot}" is missing from the shared workspace project catalog.`);
       return;
     }
     if (!projectProfile) {
-      setError(`No workspace profile is assigned to "${currentWorkspaceProject.name}". Assign it in Workspace settings > Project profiles.`);
+      notifyError(`No workspace profile is assigned to "${currentWorkspaceProject.name}". Assign it in Workspace settings > Project profiles.`);
       return;
     }
     if (!projectClientTypes.length) {
-      setError(`Workspace profile "${projectProfile.name}" has no valid client types assigned.`);
+      notifyError(`Workspace profile "${projectProfile.name}" has no valid client types assigned.`);
       return;
     }
     if (!baseName || (needsProjectSeason && (projectSeasons.loading || projectSeasons.creating || !projectSeasons.season))) return;
@@ -2931,7 +2987,6 @@ export default function App() {
     if (!normalized) return;
 
     setCreatingClient(true);
-    setError(null);
     try {
       await invoke("create_client", {
         projectRoot,
@@ -2950,7 +3005,7 @@ export default function App() {
       setShowNewClientForm(false);
         await refreshClients(undefined, false);
     } catch (err) {
-      setError(String(err));
+      notifyError(String(err));
     } finally {
       setCreatingClient(false);
     }
@@ -2982,9 +3037,9 @@ export default function App() {
         const message = await invoke<string>("publish_client_clips", {
           clientPath: job.clientPath, clipSelections: [{ name, size, modified_ms, sha256 }],
         });
-        showToast(message, "success");
+        notify(message, "success");
       } catch (error) {
-        showToast(`Could not publish ${job.clip.name}: ${String(error)}`, "error");
+        notify(`Could not publish ${job.clip.name}: ${String(error)}`, "error");
       } finally {
         queuedClipPaths.current.delete(job.clip.path);
         processingClip.current = false;
@@ -3001,7 +3056,6 @@ export default function App() {
     setPublishingClientPath(client.path);
     setPublishProgress({ client_path: client.path, stage: "main", completed: 0, total: 0 });
     setPromotionError("");
-    setError(null);
     try {
       const selectedClips=promotionClips.filter(clip=>promotionClipSelection.has(clip.name)).map(({name,size,modified_ms,sha256})=>({name,size,modified_ms,sha256}));
       setPendingPromotion(null);
@@ -3011,16 +3065,16 @@ export default function App() {
         next.delete(client.path);
         return next;
       });
-      showToast(message, "success");
+      notify(message, "success");
       setPendingPromotion(null);
       try {
         await refreshClients(projectRoot, false, true, false, [client.name]);
       } catch (err) {
-        setError(`Published, but project status could not refresh: ${String(err)}`);
+        notifyError(`Published, but project status could not refresh: ${String(err)}`);
       }
     } catch(err) {
       setPublishFailedClientPaths((current) => new Set(current).add(client.path));
-      const message=String(err); setPromotionError(message); setError(`Publish needs attention: ${message}`);
+      const message=String(err); setPromotionError(message); notifyError(`Publish needs attention: ${message}`);
       void refreshClients(projectRoot, false, true, false, [client.name]).catch((refreshError) => console.warn("Could not refresh failed publish status", refreshError));
     } finally {
       setPublishingClientPath(null);
@@ -3034,9 +3088,14 @@ export default function App() {
     else next[client.path] = true;
     try {
       await saveConfigValue("manualPublishedClients", next);
+      try {
+        const key = "pepper.manualPublishedAt." + client.path;
+        if (next[client.path]) localStorage.setItem(key, String(Date.now()));
+        else localStorage.removeItem(key);
+      } catch { /* The publish mark itself is already saved. */ }
       setManualPublishedPaths(next);
-      showToast(next[client.path] ? "Client marked as published" : "Published mark removed", "success");
-    } catch (error) { setError(`Could not save published status: ${String(error)}`); }
+      notify(next[client.path] ? "Client marked as published" : "Published mark removed", "success");
+    } catch (error) { notifyError(`Could not save published status: ${String(error)}`); }
   };
 
   const toggleClientPinned = async (client: ClientInfo) => {
@@ -3049,7 +3108,7 @@ export default function App() {
       // Cached startup positions may include an earlier pin order.
       setClients(current => current.map(({ cacheOrder: _order, ...item }) => item.path === client.path ? { ...item, pinned } : item));
     } catch (error) {
-      showToast(`Could not save client pin: ${String(error)}`, "error", 7000);
+      notify(`Could not save client pin: ${String(error)}`, "error");
     } finally {
       pinSavePendingRef.current = false;
       setPinSaving(false);
@@ -3061,15 +3120,14 @@ export default function App() {
     try {
       await invoke("set_client_sponsored", { clientPath: client.path, sponsored });
       setClients(current => current.map(item => item.path === client.path ? { ...item, sponsored } : item));
-      showToast(sponsored ? "Client marked as sponsored" : "Sponsorship removed", "success");
+      notify(sponsored ? "Client marked as sponsored" : "Sponsorship removed", "success");
     } catch (error) {
-      showToast(`Could not save sponsorship: ${String(error)}`, "error", 7000);
+      notify(`Could not save sponsorship: ${String(error)}`, "error");
     }
   };
 
   const handleUnpublish = async (client: ClientInfo) => {
     setPublishingClientPath(client.path);
-    setError(null);
     try {
       let message = "Published mark removed";
       if (isFinalised(client)) {
@@ -3081,10 +3139,10 @@ export default function App() {
         await saveConfigValue("manualPublishedClients", next);
         setManualPublishedPaths(next);
       }
-      showToast(message, "success");
+      notify(message, "success");
       await refreshClients(undefined, false, true);
     } catch (error) {
-      setError(`Could not unpublish client: ${String(error)}`);
+      notifyError(`Could not unpublish client: ${String(error)}`);
       void refreshClients(undefined, false, true).catch((refreshError) => console.warn("Could not refresh client after unpublish failure", refreshError));
     } finally {
       setPublishingClientPath(null);
@@ -3098,8 +3156,8 @@ export default function App() {
     try {
       await saveConfigValue("suppressedClientStatusWarnings", next);
       setSuppressedStatusPaths(next);
-      showToast(next[client.path] ? "Status warnings hidden" : "Status warnings restored", "success");
-    } catch (error) { setError(`Could not save warning preference: ${String(error)}`); }
+      notify(next[client.path] ? "Status warnings hidden" : "Status warnings restored", "success");
+    } catch (error) { notifyError(`Could not save warning preference: ${String(error)}`); }
   };
 
   const buildUndoBatch = (entries: SortEntry[]): UndoEntry[] => {
@@ -3174,11 +3232,11 @@ export default function App() {
       }
     }
     if (!root) {
-      setError("Choose a Project Root first (or reselect it if the app lost it).");
+      notifyError("Choose a Project Root first (or reselect it if the app lost it).");
       return;
     }
     if (!paths.length) {
-      setError("No files detected in drop.");
+      notifyError("No files detected in drop.");
       return;
     }
     if (busyRef.current) return;
@@ -3186,7 +3244,6 @@ export default function App() {
 
     setSortingClientPath(client.path);
     setBusy(true);
-    setError(null);
     setProgress({ processed: 0, total: paths.length, current: "", result: "", bytes_done: 0, bytes_total: 0 });
     try {
       const result = await invoke<SortResult>("sort_files", {
@@ -3203,15 +3260,13 @@ export default function App() {
       setLastSummary(
         `${result.processed} processed • ${result.failed} failed • ${result.skipped} skipped`
       );
-      recordNotification(
+      notify(
         `Complete • ${result.processed} processed • ${result.failed} failed • ${result.skipped} skipped`,
-        result.failed ? "error" : "success",
-        5000
+        result.failed ? "error" : "success"
       );
       if (projectRootRef.current === root) await refreshClients(root, false);
     } catch (err) {
-      setError(String(err));
-      recordNotification(`Transfer failed: ${String(err)}`, "error", 5000);
+      notify(`Transfer failed: ${String(err)}`, "error");
     } finally {
       setSortingClientPath(null);
       busyRef.current = false;
@@ -3229,18 +3284,17 @@ export default function App() {
   const handleUndo = async () => {
     if (!lastBatch.length) return;
     setBusy(true);
-    setError(null);
     try {
       const result = await invoke<UndoResult>("undo_batch", {
         entries: lastBatch,
       });
-      setLastSummary(
-        `Undo complete • ${result.processed - result.failed} ok • ${result.failed} failed`
-      );
+      const summary = `Undo complete • ${result.processed - result.failed} ok • ${result.failed} failed`;
+      setLastSummary(summary);
+      notify(summary, result.failed ? "error" : "success");
       setLastBatch([]);
       await refreshClients();
     } catch (err) {
-      setError(String(err));
+      notifyError(String(err));
     } finally {
       setBusy(false);
     }
@@ -3265,7 +3319,7 @@ export default function App() {
     try {
       await invoke("open_folder", { path });
     } catch (err) {
-      setError(formatOpenError(path, err));
+      notifyError(formatOpenError(path, err));
     }
   };
 
@@ -3273,7 +3327,7 @@ export default function App() {
     try {
       await invoke("open_file_location", { path });
     } catch (err) {
-      setError(formatOpenError(path, err));
+      notifyError(formatOpenError(path, err));
     }
   };
 
@@ -3286,12 +3340,12 @@ export default function App() {
     try {
       const hasLogs = await invoke<boolean>("project_has_sort_logs", { projectRoot });
       if (!hasLogs) {
-        showToast("No sort logs have been recorded for this project yet.", "info", 4500);
+        notify("No sort logs have been recorded for this project yet.", "info");
         return;
       }
       await invoke("open_folder", { path: `${projectRoot}/_logs` });
     } catch (err) {
-      showToast(formatOpenError(`${projectRoot}/_logs`, err), "error", 7000);
+      notify(formatOpenError(`${projectRoot}/_logs`, err), "error");
     }
   };
 
@@ -3342,7 +3396,7 @@ export default function App() {
     addAnotherVideo: (client:ClientInfo) => {
       const parsed = parseClientLabel(client.name);
       const type = projectClientTypes.find(t => t.id.toLowerCase() === (client.client_type || parsed.type)?.toLowerCase());
-      if (!type) { showToast("This client type is unavailable in this project", "error"); return; }
+      if (!type) { notify("This client type is unavailable in this project", "error"); return; }
       const companies = client.identity?.companies.map(c => ({ id:crypto.randomUUID(), name:c.name }));
       setNewIdentity(companies?.length ? {companies,people:[]} : identityFromName(parsed.name));
       setNewClientType(type.id);
@@ -3352,7 +3406,7 @@ export default function App() {
       setShowNewClientForm(true);
       tableScrollRef.current?.scrollTo({top:0});
     },
-    editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, showToast, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
+    editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, notify, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
   });
 
   return (
@@ -3453,10 +3507,7 @@ export default function App() {
               className="notification-storage-alert"
               aria-label={`Low storage warning: ${lowStorageWarnings.join(" ")}`}
               title={lowStorageWarnings.join("\n")}
-              onClick={() => {
-                setShowNotificationMenu(true);
-                setNotificationHistory((current) => current.map((entry) => ({ ...entry, unread: false })));
-              }}
+              onClick={() => setShowNotificationMenu(true)}
             ><TriangleAlert size={16} aria-hidden="true" /></button>}
             <button
               type="button"
@@ -3465,16 +3516,20 @@ export default function App() {
               data-active={activeNotifications.length > 0}
               aria-expanded={showNotificationMenu}
               title="Notifications"
-              onClick={() => {
-                const opening = !showNotificationMenu;
-                setShowNotificationMenu(opening);
-                if (opening) setNotificationHistory((current) => current.map((entry) => ({ ...entry, unread: false })));
-              }}
+              onClick={() => setShowNotificationMenu(!showNotificationMenu)}
             >
               <Bell size={17} aria-hidden="true" />
               {activeNotifications.length > 0 && <span className="notification-bell-active" aria-hidden="true"/>}
               {unreadNotificationCount > 0 && <span className="notification-count">{unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}</span>}
             </button>
+            {preview && (
+              <div key={preview.id} className="notification-popover notification-preview" role="status">
+                <button type="button" className={`notification-entry ${preview.tone}`} onClick={() => setShowNotificationMenu(true)}>
+                  <span className="notification-entry-mark" aria-hidden="true" />
+                  <span className="notification-preview-text">{preview.message}</span>
+                </button>
+              </div>
+            )}
             {showNotificationMenu && (
               <section className="notification-popover" aria-label="Notification history">
                 <header className="notification-popover-heading">
@@ -3482,7 +3537,7 @@ export default function App() {
                     <strong>Notifications</strong>
                     <span>{activeNotifications.length ? `${activeNotifications.length} in progress` : notificationHistory.length ? `${notificationHistory.length} recent` : "Up to date"}</span>
                   </div>
-                  <button type="button" disabled={notificationHistory.length === 0} onClick={() => setNotificationHistory([])} aria-label="Clear notification history" title="Clear history"><Trash2 size={14} /></button>
+                  <button type="button" disabled={notificationHistory.length === 0} onClick={() => setNotifications(current => ({ ...current, history: [] }))} aria-label="Clear notification history" title="Clear history"><Trash2 size={14} /></button>
                 </header>
                 {lowStorageWarnings.length > 0 && <div className="notification-storage-warnings" role="status">
                   <TriangleAlert size={14} aria-hidden="true" />
@@ -3543,33 +3598,23 @@ export default function App() {
             className="window-control close"
             aria-label="Close Pepper"
             title="Close"
-            onClick={() => void getCurrentWindow().close().catch(error => showToast(`Could not close Pepper: ${String(error)}`, "error"))}
+            onClick={() => void getCurrentWindow().close().catch(error => notify(`Could not close Pepper: ${String(error)}`, "error"))}
           >
             <X size={15} aria-hidden="true" />
           </button>
         </div>
       </header>
-      {error && <div className="banner error">{error}</div>}
-      {toast && <div className={`toast ${toast.tone}`}>{toast.message}</div>}
 
       {/* Keep each pending queue mounted until its last save or copy settles. */}
       {Array.from(new Set([...ingestJobs.keys(),...(ingestOpen?[projectRoot]:[])])).map(root=>
         <IngestWorkspace key={root} visible={ingestOpen&&root===projectRoot}
-          onBackgroundError={error=>showToast(fileContext(root)+' - '+error,'error',8000)}
+          onBackgroundError={error=>notify(fileContext(root)+' - '+error,'error')}
           onOrganised={()=>{if(projectRootRef.current===root)void refreshClients(root,false,true).catch(console.error);}}
           computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
       {!ingestOpen && <div className="app-content">
         <section className="panel">
-          <div className={`panel-project-root ${boardOpen ? "" : "client-toolbar"}`}>
-            {boardOpen ? (
-              <div className="wb-search">
-                <Search size={15} aria-hidden="true"/>
-                <input aria-label="Search clients and projects" placeholder="Search clients and projects"
-                  value={boardQuery} onChange={event => setBoardQuery(event.target.value)}
-                  onKeyDown={event => { if (event.key === "Escape") setBoardQuery(""); }}/>
-                {boardQuery && <button aria-label="Clear search" onClick={() => setBoardQuery("")}><X size={14}/></button>}
-              </div>
-            ) : (
+          <div className="panel-project-root client-toolbar">
+            {boardOpen ? <strong className="wb-title">All projects</strong> : (
               <ProjectSwitcher projects={availableProjectRoots} current={activeProject}
                 onProjectMenu={(event, project) => {
                   setShowProjectMenu(false);
@@ -3580,72 +3625,81 @@ export default function App() {
                 open={showProjectMenu} onOpen={setShowProjectMenu}
                 choose={path => { setBoardTarget(null); setSearch(""); void changeProjectRoot(path); }}
                 create={() => {
-                  setProjectCreateError("");
-                  setProjectYear(new Date().getFullYear());
-                  if (projectShowCatalog?.shows[0]) setSelectedProjectShow(projectShowCatalog.shows[0].name);
-                  setCustomProjectShowSelected(false);
-                  setCustomProjectShow("");
+                  if (projectShowCatalog) setProjectCreateError("");
                   setShowProjectCreate(true);
                 }}/>
             )}
-            {!boardOpen && (
-              <div className="client-tools">
-                <div className="client-search" data-active={!!search}>
-                  <Search size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <input ref={clientSearch} type="search" aria-label="Find a client or guest"
-                    placeholder="Find a client or guest" value={search}
-                    onChange={event => setSearch(event.target.value)}
-                    onKeyDown={event => {
-                      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-                      event.preventDefault();
-                      setSearch("");
-                      event.currentTarget.blur();
-                    }}/>
-                  {search && <button type="button" className="client-search-clear" aria-label="Clear client search"
-                    onClick={() => { setSearch(""); clientSearch.current?.focus(); }}><X size={14}/></button>}
-                </div>
-                {typeFilter && <button className="compact-filter" onClick={() => setVideoTypeFilter("")} title="Clear video type filter">
-                  {clientTypeLabel(typeFilter, workspaceTypeNames)} <X size={13}/>
-                </button>}
-                {booking && <button type="button" className="compact-filter" onClick={() => setBookingFilter(null)}
-                  aria-label={`Clear ${booking} filter`} title={`Clear ${booking} filter`}>
-                  {booking} <X size={13}/>
-                </button>}
-                <div className="client-toolbar-actions">
-                  {clientRefreshFailedRoot === projectRoot && cachedClientNames.size > 0 &&
-                    <span className="client-cache-warning" role="status">Cached · refresh failed</span>}
-                  {advancedMode && <button
-                    type="button"
-                    className="ghost icon-button refresh-button"
-                    onClick={() => void refreshClients()}
-                    disabled={!projectRoot || loading}
-                    aria-label="Refresh clients"
-                    title={lastClientsCheckedAt ? `Last updated ${formatUiDateTime(lastClientsCheckedAt)}` : "Refresh clients"}
-                  >
-                    <RefreshCw size={16} strokeWidth={1.9} aria-hidden="true" />
-                  </button>}
-                  <button
-                    type="button"
-                    className="ghost new-client-button"
-                    disabled={!projectRoot}
-                    aria-expanded={showNewClientForm}
-                    aria-label="New client"
-                    title="New client"
-                    onClick={() => { setShowNewClientForm((current) => !current); setNewClientSponsored(null); }}
-                  >
-                    <Plus size={18} strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                </div>
+            <div className="client-tools">
+              <label className="activity-sort">
+                <ArrowUpDown size={14} aria-hidden="true"/>
+                <select aria-label={boardOpen ? "Sort board" : "Sort clients"}
+                  value={boardOpen ? boardSort : clientSort.column}
+                  onChange={e => boardOpen ? setBoardSort(e.target.value as BoardOrder)
+                    : setClientSort({ column: e.target.value as ClientSort["column"], direction: "asc" })}>
+                  {Object.entries(boardOpen ? boardOrders : clientOrders).map(([key,label]) =>
+                    <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+              <div className="client-search" data-active={!!viewSearch}>
+                <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                <input ref={clientSearch} type="search" aria-label={searchPrompt}
+                  placeholder={searchPrompt} value={viewSearch}
+                  onChange={event => setViewSearch(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    setViewSearch("");
+                    event.currentTarget.blur();
+                  }}/>
+                {viewSearch && <button type="button" className="client-search-clear" aria-label="Clear search"
+                  onClick={() => { setViewSearch(""); clientSearch.current?.focus(); }}><X size={14}/></button>}
               </div>
-            )}
-            <div className="ps-tabs" aria-label="Workspace view">
-              <button aria-label="Clients" data-pepper-tooltip="Clients" aria-pressed={!boardOpen} onClick={() => setBoardOpen(false)}><List size={15} strokeWidth={1.75}/></button>
+              {typeFilter && <button className="compact-filter" onClick={() => setVideoTypeFilter("")} title="Clear video type filter">
+                {clientTypeLabel(typeFilter, workspaceTypeNames)} <X size={13}/>
+              </button>}
+              {booking && <button type="button" className="compact-filter" onClick={() => setBookingFilter(null)}
+                aria-label={`Clear ${booking} filter`} title={`Clear ${booking} filter`}>
+                {booking} <X size={13}/>
+              </button>}
+              {!boardOpen && <div className="client-toolbar-actions">
+                {clientRefreshFailedRoot === projectRoot && cachedClientNames.size > 0 &&
+                  <span className="client-cache-warning" role="status">Cached · refresh failed</span>}
+                {advancedMode && <button
+                  type="button"
+                  className="ghost icon-button refresh-button"
+                  onClick={() => void refreshClients()}
+                  disabled={!projectRoot || loading}
+                  aria-label="Refresh clients"
+                  title={lastClientsCheckedAt ? `Last updated ${formatUiDateTime(lastClientsCheckedAt)}` : "Refresh clients"}
+                >
+                  <RefreshCw size={16} strokeWidth={1.9} aria-hidden="true" />
+                </button>}
+                <button
+                  type="button"
+                  className="ghost new-client-button"
+                  disabled={!projectRoot || creatingClient}
+                  aria-expanded={showNewClientForm}
+                  aria-label="New client"
+                  title="New client"
+                  onClick={() => {
+                    if (!showNewClientForm) tableScrollRef.current?.scrollTo({ top: 0 });
+                    setShowNewClientForm(current => !current);
+                  }}
+                >
+                  <Plus size={18} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>}
+            </div>
+            <div className="ps-tabs" role="group" aria-label="Workspace view">
+              <button aria-label="Clients" data-pepper-tooltip="Clients" aria-pressed={!boardOpen} onClick={() => { setBoardTarget(null); setBoardOpen(false); }}><List size={15} strokeWidth={1.75}/></button>
               <button aria-label="Board" data-pepper-tooltip="Board" aria-pressed={boardOpen} onClick={() => { setShowProjectMenu(false); if (!boardOpen) setBoardQuery(""); setBoardOpen(true); }}>
-                <Columns3 size={14} strokeWidth={1.75}/>
+                <Columns3 size={15} strokeWidth={1.75}/>
               </button>
             </div>
           </div>
-          <WorkspaceBoard active={boardOpen} query={boardQuery} key={workspaceRoot} workspace={workspaceRoot} projects={availableProjectRoots}
+          <WorkspaceBoard order={boardSort} currentRoot={projectRoot} currentClients={clientListReady && !cachedClientNames.size ? sortedClients : undefined}
+            active={boardOpen} opening={boardTarget?.path} typeNames={workspaceTypeNames}
+            query={boardQuery} key={workspaceRoot} workspace={workspaceRoot} projects={availableProjectRoots}
             onClientMenu={advancedMode ? (event, client, label) => {
               openPepperContextMenu(event, label, [
                 publishedStatusItem(client, Boolean(manualPublishedPaths[client.path]), toggleManualPublished),
@@ -3659,7 +3713,6 @@ export default function App() {
               setVideoTypeFilter("");
               setBookingFilter(null);
               setBoardTarget({root:project.path,path:client.path});
-              setBoardOpen(false);
               void changeProjectRoot(project.path);
             }}/>
           <div className="ps-clients-view" hidden={boardOpen}>
@@ -3746,7 +3799,7 @@ export default function App() {
                     await writeText(payload);
                     setCopiedDebug(true);
                   } catch (err) {
-                    setError(`Clipboard failed: ${String(err)}`);
+                    notifyError(`Clipboard failed: ${String(err)}`);
                   }
                 }}
               >
@@ -3758,7 +3811,8 @@ export default function App() {
             onDragOver={screen === "sort" ? handleSortDragOver : undefined}
             scrollRef={tableScrollRef}
           >
-            <div className={`table client-list client-compact ${advancedMode ? "client-list-advanced" : ""}`}>
+            <PublishMotion published={publishedRows} enabled={clientListReady && !boardOpen && !cachedClientNames.size}
+              className={`table client-list client-compact ${advancedMode ? "client-list-advanced" : ""}`}>
               {showNewClientForm && <NewClientForm
                 project={activeProject && projectTitle(activeProject.name)}
                 identity={newIdentity} onIdentity={setNewIdentity}
@@ -3767,7 +3821,8 @@ export default function App() {
                 sponsored={newClientSponsored} onSponsored={setNewClientSponsored}
                 seasons={projectSeasons} creating={creatingClient}
                 disabled={!workspaceConfig || workspaceDiscovery?.status !== "valid" || !projectProfile}
-                error={workspaceConfig && !currentWorkspaceProject ? "This project is missing from the shared project catalog."
+                error={!workspaceConfig || workspaceDiscovery?.status !== "valid" ? "Connect to the shared workspace to create a client."
+                  : !currentWorkspaceProject ? "This project is missing from the shared project catalog."
                   : currentWorkspaceProject && !projectProfile ? "Assign this project to a profile in Workspace settings."
                   : projectProfile && !projectClientTypes.length ? "This profile has no valid client types assigned." : ""}
                 onSubmit={() => void handleAddClient()}
@@ -3812,7 +3867,7 @@ export default function App() {
                 {projectRoot ? "No clients found." : "Select a numbered project to view clients."}
               </div>
             )}
-            {clientListReady && clientGroups.map(({key, company, start, videos}) => {
+            {clientListReady && clientGroups.map(({key, company, start, videos, published, sectionCount}) => {
               const renderRows = (reportStatus?: ReportStatus) => videos.map((client, index) => (
                 <ClientListRow
                   key={client.path}
@@ -3861,15 +3916,20 @@ export default function App() {
                   actions={clientRowActions}
                 />
               ));
-              if (videos.length === 1) return renderRows()[0];
-              return <ClientGroup key={projectRoot + "/" + key} company={company} videos={videos} typeNames={workspaceTypeNames}
-                workspaceOpen={videos.some(video => expandedClients.has(video.name))}
-                activeTransfer={videos.some(video => pendingClientDrops[video.path] || sortingClientPath === video.path)}
-                onCollapse={() => setExpandedClients(new Set())}>
-                {renderRows}
-              </ClientGroup>;
+              return <Fragment key={projectRoot + "/" + key}>
+                {sectionCount > 0 && <h3 className="client-section-heading">
+                  {published ? "Published" : "Active"} <small>{sectionCount}</small>
+                </h3>}
+                {videos.length === 1 ? renderRows()[0] :
+                  <ClientGroup company={company} videos={videos} typeNames={workspaceTypeNames} allPublished={published}
+                    workspaceOpen={videos.some(video => expandedClients.has(video.name))}
+                    activeTransfer={videos.some(video => pendingClientDrops[video.path] || sortingClientPath === video.path)}
+                    onCollapse={() => setExpandedClients(new Set())}>
+                    {renderRows}
+                  </ClientGroup>}
+              </Fragment>;
             })}
-            </div>
+            </PublishMotion>
           </ClientScrollArea>
           {projectRoot && clientRefreshFailedRoot === projectRoot && (
             <div
@@ -4105,7 +4165,7 @@ export default function App() {
                 <IntegrationBrand provider="restream" />
                 {restreamError && <span className="integration-status integration-issues" role="status" title={restreamError}><TriangleAlert size={12} aria-hidden="true" />1 Issue</span>}
               </header>
-              {restreamError && <div className="restream-error-row"><p className="frameio-setup-error" role="alert">{restreamError}</p><button type="button" className="frameio-storage-refresh" onClick={()=>void writeText(restreamError).then(()=>showToast("Restream error copied to clipboard.","success")).catch(error=>showToast(`Could not copy error: ${String(error)}`,"error",6000))}><Copy size={13}/> Copy error</button></div>}
+              {restreamError && <div className="restream-error-row"><p className="frameio-setup-error" role="alert">{restreamError}</p><button type="button" className="frameio-storage-refresh" onClick={()=>void writeText(restreamError).then(()=>notify("Restream error copied to clipboard.","success")).catch(error=>notify(`Could not copy error: ${String(error)}`,"error"))}><Copy size={13}/> Copy error</button></div>}
               {restreamStatus === "connected" ? <details className="integration-options">
                 <summary aria-label="Restream connection options">Connection options</summary>
 <div className="settings-actions">
@@ -4271,37 +4331,10 @@ export default function App() {
       )}
 
       {showProjectCreate && (
-        <div className="modal-backdrop" onClick={() => !projectCreateBusy && setShowProjectCreate(false)}>
-          <div className="modal project-create-modal" role="dialog" aria-modal="true" aria-labelledby="project-create-title" onClick={(event) => event.stopPropagation()}>
-            <button className="project-create-close" type="button" aria-label="Close" onClick={() => setShowProjectCreate(false)} disabled={projectCreateBusy}><X size={17} /></button>
-            <h2 id="project-create-title">New Project</h2>
-            <HelpLink topic="projects" />
-            <span className="project-year-label">Show</span>
-            <div className="project-show-grid" role="group" aria-label="Choose a show">
-              {(projectShowCatalog?.shows ?? []).map((show) => (
-                <button key={show.name} type="button" className={`project-show-option type-chip ${selectedProjectShow === show.name && !customProjectShowSelected ? "selected" : ""}`} aria-pressed={selectedProjectShow === show.name && !customProjectShowSelected} onClick={() => { setSelectedProjectShow(show.name); setCustomProjectShowSelected(false); }}>
-                  {show.name}
-                </button>
-              ))}
-              <button type="button" className={`project-show-option type-chip custom ${customProjectShowSelected ? "selected" : ""}`} aria-pressed={customProjectShowSelected} onClick={() => setCustomProjectShowSelected(true)}>CUSTOM</button>
-            </div>
-            {customProjectShowSelected && <input className="inline-input project-custom-show" autoFocus aria-label="Custom show name" placeholder="Custom show name" value={customProjectShow} onChange={(event) => setCustomProjectShow(event.target.value)} />}
-            <div className="project-create-controls">
-              <span className="project-year-label">Year</span>
-              <div className="project-year-grid" role="group" aria-label="Choose a year">
-                {Array.from({ length: 2 }, (_, offset) => new Date().getFullYear() + offset).map((year) => (
-                  <button key={year} type="button" className={`project-year-option type-chip ${projectYear === year ? "selected" : ""}`} aria-pressed={projectYear === year} onClick={() => setProjectYear(year)}>{year}</button>
-                ))}
-              </div>
-            </div>
-            <div className="project-create-preview">Folder: <strong>{String(Math.max(0, ...projectRoots.map((project) => project.number)) + 1).padStart(2, "0")}_{(customProjectShowSelected ? customProjectShow.trim() : selectedProjectShow) || "Show"} {projectYear}</strong></div>
-            {projectCreateError && <p className="project-create-error" role="alert">{projectCreateError}</p>}
-            <div className="modal-actions">
-              <button className="ghost" type="button" onClick={() => setShowProjectCreate(false)} disabled={projectCreateBusy}>Cancel</button>
-              <button className="primary" type="button" onClick={() => void createProject()} disabled={projectCreateBusy || !(customProjectShowSelected ? customProjectShow.trim() : selectedProjectShow) || !projectShowCatalog}>{projectCreateBusy ? "Creating…" : "Create Project"}</button>
-            </div>
-          </div>
-        </div>
+        <NewProjectForm shows={projectShowCatalog?.shows}
+          nextNumber={Math.max(0, ...projectRoots.map(project => project.number)) + 1}
+          busy={projectCreateBusy} error={projectCreateError}
+          onCancel={() => setShowProjectCreate(false)} onSubmit={createProject}/>
       )}
 
       {showUndoConfirm && (

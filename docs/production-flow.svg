@@ -35,14 +35,14 @@
 <g transform="translate(795 450)">
 <rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
 <g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#dedede" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-cloud-upload" aria-hidden="true"><path d="M12 13v8"></path><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path><path d="m8 17 4-4 4 4"></path></svg></g>
-<text class="title" y="14">Publish in Pepper</text>
-<text class="small" y="41">Clean video and clips</text>
+<text class="title" y="14">Prepare Delivery</text>
+<text class="small" y="41">Artwork and description</text>
 </g>
 <g transform="translate(480 450)">
 <rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>
 <g transform="translate(-15 -44)"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#dedede" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-images" aria-hidden="true"><path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"></path><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"></path><circle cx="13" cy="7" r="1" fill="currentColor"></circle><rect x="8" y="2" width="14" height="14" rx="2"></rect></svg></g>
-<text class="title" y="14">Thumbnail Generator</text>
-<text class="small" y="41">Artwork and description</text>
+<text class="title" y="14">Publish in Pepper</text>
+<text class="small" y="41">Clean video and clips</text>
 </g>
 <g transform="translate(165 450)">
 <rect x="-137" y="-61" width="274" height="122" rx="12" fill="#282b2e" stroke="#464b50"/>

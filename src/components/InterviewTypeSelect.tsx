@@ -14,13 +14,13 @@ export function InterviewTypeSelect({ value, onChange, disabled = false }: {
       <legend>Interview type</legend>
       <div className="interview-select-options">
         {([
-          { value: "VIDEO_CALL", title: "Video call", description: "Remote · scene switching", Icon: Video },
-          { value: "PHYSICAL", title: "In person", description: "On-site interview", Icon: MapPin },
-        ] as const).map(({ value: option, title, description, Icon }) => (
+          { value: "VIDEO_CALL", title: "Video call", Icon: Video },
+          { value: "PHYSICAL", title: "In person", Icon: MapPin },
+        ] as const).map(({ value: option, title, Icon }) => (
           <label className="interview-select-choice" key={option}>
             <input type="radio" name={name} value={option} checked={value === option} onChange={() => onChange(option)} />
-            <Icon size={17} aria-hidden="true" />
-            <span><strong>{title}</strong><small>{description}</small></span>
+            <Icon size={15} aria-hidden="true" />
+            <span>{title}</span>
           </label>
         ))}
       </div>

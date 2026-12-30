@@ -20,6 +20,23 @@ test("description edits preserve linked fields and reject edits across them", ()
   assert.equal(edit("Lee at Other"), null);
   assert.equal(edit("LeME"), null);
 });
+test("only a successful draft save advances the client timestamp", () => {
+  const { root, create } = fixture();
+  const { call } = create();
+  call("approve", call("approvalStatus"));
+  const { d } = call("open");
+  const dir = join(root, ".pepper/thumbnail-projects/v1/native");
+  const head = join(dir, fs.readdirSync(dir)[0], "head.json");
+  const savedTime = () => JSON.parse(fs.readFileSync(head, "utf8")).savedMs;
+  assert.equal(savedTime(), undefined);
+  const before = Date.now();
+  const result = call("save", { rev: d.rev, d: { ...d, body: ["Updated description"] } });
+  assert.ok(result.savedMs >= before && result.savedMs <= Date.now());
+  assert.equal(savedTime(), result.savedMs);
+  assert.throws(() => call("save", { rev: d.rev, d }), /Stale/);
+  call("open");
+  assert.equal(savedTime(), result.savedMs);
+});
 test("committed source, revisions, ownership, portraits, rollback and republish", async () => {
   const { root, create, identity } = fixture();
   const { client, call, file, commit } = create();

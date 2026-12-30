@@ -18,6 +18,35 @@ const result = {
 };
 const complete = { ...draft, ...deliveryPatch(draft, neededFields(draft), result) };
 
+test("repeated speaker credits and chapter wording stay out of generated highlights", async () => {
+  const fields = ["description"];
+  const description = {
+    intro: "Jane of Example discusses traffic during tournaments.",
+    highlights: [
+      { emoji: "⚽", text: "Passing the World Cup traffic test" },
+      { emoji: "🤝", text: "Securing new partnerships across Europe" },
+      { emoji: "📈", text: "Securing new partnerships across Europe" },
+    ],
+  };
+  const response = await generate({ ...q, fields, duration: 253, chapterLabels: ["World Cup traffic test"] }, "", async () => ({
+    status: "completed", output: [{ content: [{ type: "output_text", text: JSON.stringify({ description }) }] }],
+  }));
+  const updated = { ...complete, ...deliveryPatch(complete, fields, response) };
+  const copy = resolveCopy(updated);
+  assert.equal(copy.introValues.join(""), "Jane at Example discusses traffic during tournaments.");
+  assert.equal(copy.highlightText, "🤝 Securing new partnerships across Europe");
+  const revised = { description: "another topic.\n\n📈 New data on market growth" };
+  const intro = deliveryPatch(updated, fields, revised, "description");
+  const points = deliveryPatch(updated, fields, revised, "highlights");
+  assert.equal(intro.highlights, undefined);
+  assert.equal(points.body, undefined);
+  assert.equal(resolveCopy({ ...updated, ...points }).highlightText, "📈 New data on market growth");
+  const legacy = { ...updated, highlights: undefined, body: [...updated.body, "\n\n" + copy.highlightText] };
+  assert.equal(resolveCopy(legacy).info, copy.info);
+  assert.equal(copy.values.join(""), "Jane at Example discusses traffic during tournaments.\n\n🤝 Securing new partnerships across Europe");
+  assert.ok(copy.info.endsWith(copy.values.join("") + "\n\n00:00 Opening\n00:28 Launch\n"));
+});
+
 test("description keeps credits, acronyms and repeated company references", () => {
   const identity = {
     people: [{ ...draft.identity.people[0], title: "CEO" }],

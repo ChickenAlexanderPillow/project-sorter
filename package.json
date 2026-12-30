@@ -12,6 +12,7 @@
     "tauri": "powershell.exe -NoProfile -File tools/render-pool/dev.ps1"
   },
   "dependencies": {
+    "@fontsource/noto-color-emoji": "^6.0.1",
     "@tauri-apps/api": "2.11.1",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
     "@tauri-apps/plugin-dialog": "^2",
@@ -19,6 +20,7 @@
     "@tauri-apps/plugin-store": "^2",
     "@tauri-apps/plugin-updater": "2.10.1",
     "@videojs/react": "^10.2.0",
+    "emojibase-data": "^18.0.0",
     "lucide-react": "1.35.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
