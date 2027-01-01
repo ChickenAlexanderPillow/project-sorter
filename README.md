@@ -95,6 +95,14 @@ Existing MSI installations need a one-time migration: close Pepper, run the new 
 
 Development mode shows a simulated update dialog on startup. **Check for updates** reopens it; the preview runs through download, verification, and completion without installing or restarting the app.
 
+Cleanup uses the bundled Resemble denoiser fetched by `python3 scripts/fetch-audio-runtime.py`. The denoiser binaries stay out of Git and are pinned by `runtime.json` SHA-256. Windows setup copies the same trimmed package; the 4.4 GB NAS CUDA tree is no longer the default install.
+
+Packaging needs the audio runtime fetch before `tauri build` or `cargo test` on Windows or Mac:
+
+```bash
+python3 scripts/fetch-audio-runtime.py
+```
+
 The build outputs native installers/bundles for Windows/macOS (no external runtime required).
 
 ## Tests

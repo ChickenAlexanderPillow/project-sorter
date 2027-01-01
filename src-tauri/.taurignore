@@ -1,0 +1,4 @@
+resources/audio-runtime/windows-x64/
+resources/audio-runtime/macos-arm64/
+resources/audio-runtime/macos-x64/
+resources/audio-runtime/linux-x64/

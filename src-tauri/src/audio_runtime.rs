@@ -8,7 +8,35 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 pub const VERSION: &str = "5.1.0";
-const PIN: &str = include_str!("../audio-runtime.sha256");
+fn pin() -> &'static str {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        include_str!("../audio-runtime-windows-x64.sha256")
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        include_str!("../audio-runtime-macos-arm64.sha256")
+    }
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        include_str!("../audio-runtime-macos-x64.sha256")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        include_str!("../audio-runtime-windows-x64.sha256")
+    }
+}
+fn platform_id() -> &'static str {
+    if cfg!(windows) {
+        "windows-x64"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "macos-arm64"
+    } else if cfg!(target_os = "macos") {
+        "macos-x64"
+    } else {
+        "linux-x64"
+    }
+}
 type Result<T> = std::result::Result<T, String>;
 pub fn base(app: &tauri::AppHandle) -> Result<PathBuf> {
     Ok(app.path().app_local_data_dir().map_err(err)?.join("Audio"))
@@ -24,8 +52,28 @@ pub fn hash(p: &Path) -> Result<String> {
 // Use the UNC path so installation does not depend on a drive mapping or project.
 const PACKAGE_SHARE: &str = r"\\NASPLUS\Vault\.pepper-packages\audio";
 
+fn bundled_runtime() -> Option<PathBuf> {
+    let leaf = format!("resources/audio-runtime/{}", platform_id());
+    let mut candidates = Vec::new();
+    if cfg!(debug_assertions) {
+        candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(&leaf));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(&leaf));
+            candidates.push(dir.join("..").join("Resources").join(&leaf));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|path| path.join("runtime.json").is_file())
+}
+
 fn install_source() -> Result<PathBuf> {
-    let shared = Path::new(PACKAGE_SHARE).join(PIN.trim());
+    if let Some(bundled) = bundled_runtime() {
+        return Ok(bundled);
+    }
+    let shared = Path::new(PACKAGE_SHARE).join(pin().trim());
     if shared.join("runtime.json").is_file() {
         return Ok(shared);
     }
@@ -33,6 +81,12 @@ fn install_source() -> Result<PathBuf> {
     let local = staged()?;
     if local.join("runtime.json").is_file() {
         return Ok(local);
+    }
+    if cfg!(debug_assertions) {
+        return Err(
+            "Bundled audio runtime is missing. Run python3 scripts/fetch-audio-runtime.py before packaging."
+                .into(),
+        );
     }
     if Path::new(PACKAGE_SHARE).is_dir() {
         return Err(format!("Audio package {VERSION} is missing from the NAS. Retry after it has been published."));
@@ -55,7 +109,7 @@ fn read_manifest(root: &Path) -> Result<(Vec<u8>, std::collections::BTreeMap<Str
     let bytes = fs::read(root.join("runtime.json")).map_err(|_| {
         "Cannot read the audio package. Check access or repair audio in Settings → Integrations."
     })?;
-    if format!("{:x}", Sha256::digest(&bytes)) != PIN.trim() {
+    if format!("{:x}", Sha256::digest(&bytes)) != pin().trim() {
         return Err("Audio package does not match this Pepper build.".into());
     }
     let m: Value = serde_json::from_slice(&bytes).map_err(err)?;
@@ -284,6 +338,79 @@ pub fn ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf> {
         return Err("Repair Pepper audio to audition MOV streams.".into());
     }
     Ok(root.join(name))
+}
+
+fn bundled_python(root: &Path) -> Option<PathBuf> {
+    let windows = root.join("python").join("python.exe");
+    if windows.is_file() {
+        return Some(windows);
+    }
+    let unix = root.join("python").join("bin").join("python3");
+    unix.is_file().then_some(unix)
+}
+
+fn host_python() -> Result<&'static str> {
+    ["python3", "python"]
+        .into_iter()
+        .find(|name| {
+            std::process::Command::new(name)
+                .arg("--version")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| "Python 3 is required to run the audio worker.".into())
+}
+
+pub fn worker_command(root: &Path) -> Result<std::process::Command> {
+    let packaged = root.join("pepper_audio_worker.py");
+    if packaged.is_file() {
+        let python = if let Some(path) = bundled_python(root) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = fs::metadata(&path) {
+                    let mut perm = meta.permissions();
+                    perm.set_mode(perm.mode() | 0o755);
+                    let _ = fs::set_permissions(&path, perm);
+                }
+            }
+            path.to_string_lossy().into_owned()
+        } else {
+            host_python()?.to_string()
+        };
+        let mut cmd = std::process::Command::new(python);
+        cmd.arg(&packaged);
+        cmd.env("PEPPER_AUDIO_RUNTIME", root);
+        cmd.env("PEPPER_DENOISER_MODEL", root.join("denoiser.onnx"));
+        cmd.env(
+            "PYTHONPATH",
+            root.join("site-packages").to_string_lossy().as_ref(),
+        );
+        if root.join("vendor/ffmpeg_bin/ffmpeg.exe").is_file() {
+            cmd.env("PEPPER_FFMPEG", root.join("vendor/ffmpeg_bin/ffmpeg.exe"));
+        }
+        return Ok(cmd);
+    }
+    let legacy = root.join("PepperAudio.exe");
+    if legacy.is_file() {
+        return Ok(std::process::Command::new(legacy));
+    }
+    Err("The audio worker is missing. Repair audio in Settings → Integrations.".into())
+}
+
+pub fn denoiser_ready(root: &Path) -> bool {
+    root.join("denoiser.onnx").is_file()
+        || bundled_runtime().is_some_and(|path| path.join("denoiser.onnx").is_file())
+}
+
+pub fn cleanup_available(app: &tauri::AppHandle) -> bool {
+    active(app)
+        .ok()
+        .is_some_and(|root| denoiser_ready(&root))
+        || bundled_runtime().is_some_and(|path| path.join("denoiser.onnx").is_file())
 }
 
 #[cfg(test)]
