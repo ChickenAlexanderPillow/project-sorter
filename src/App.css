@@ -2064,8 +2064,13 @@ button.ghost,
   color: var(--pepper-text);
 }
 
+html.is-macos {
+  /* Overlay traffic lights sit at y=18 and are 12px tall. Keep the brand below them. */
+  --topbar-height: 72px;
+}
+
 html.is-macos .topbar {
-  padding-left: 78px;
+  padding: 40px 10px 8px 20px;
 }
 
 .topbar-brand {
