@@ -35,6 +35,7 @@ mod file_drag;
 mod file_locations;
 mod takehome;
 mod workspace;
+mod premiere_templates;
 mod background;
 mod render_pool;
 #[cfg(windows)]
@@ -496,16 +497,6 @@ const WINDOWS_NOT_SAME_DEVICE: i32 = 17;
 const VIDEO_EXTENSIONS: [&str; 9] = [
     "mp4", "mov", "mxf", "m4v", "webm", "avi", "mkv", "mpg", "mpeg",
 ];
-const CLIENT_TEMPLATE_PROJECT_SOURCE: &str = if cfg!(windows) {
-    r#"Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj"#
-} else {
-    "/Volumes/The Huddle/Templates/Copied_Huddle Master Template 2026_4K_2/Huddle Master Template 2026_4K_2.prproj"
-};
-const CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE: &str = if cfg!(windows) {
-    r#"Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj"#
-} else {
-    "/Volumes/The Huddle/Templates/Copied_Huddle Master Template Scenes Switching 2026 4K_1/Huddle Master Template Scenes Switching 2026 4K_1.prproj"
-};
 const CLIENT_TYPES: [&str; 6] = ["EXHIBITOR", "HUDDLE", "PRODUCT", "MARIYAMEETS", "SOCIAL", "REPORT"];
 const TEMPLATE_DIRS: [&str; 15] = [
     "01_MEDIA",
@@ -2943,8 +2934,9 @@ fn set_watch_root_sync(
 }
 
 #[tauri::command]
-async fn create_client(project_root:String,client_name:String,client_type:String,huddle_template:Option<String>,season:Option<String>,resource_mappings:HashMap<String,String>,sponsored:Option<bool>,identity:Option<ClientIdentity>)->Result<(),String>{
-    tauri::async_runtime::spawn_blocking(move||create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored.unwrap_or(false),identity)).await.map_err(|error|error.to_string())?
+async fn create_client(app:tauri::AppHandle,project_root:String,client_name:String,client_type:String,huddle_template:Option<String>,season:Option<String>,resource_mappings:HashMap<String,String>,sponsored:Option<bool>,identity:Option<ClientIdentity>)->Result<(),String>{
+    let templates_location = premiere_templates::saved_location(&app)?;
+    tauri::async_runtime::spawn_blocking(move||create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored.unwrap_or(false),identity,templates_location)).await.map_err(|error|error.to_string())?
 }
 
 #[tauri::command]
@@ -3191,7 +3183,7 @@ fn create_client_with_resources(
     resource_mappings: HashMap<String, String>,
     sponsored: bool,
 ) -> Result<(), String> {
-    create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored,None)
+    create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored,None,None)
 }
 
 fn create_client_with_identity(
@@ -3203,6 +3195,7 @@ fn create_client_with_identity(
     resource_mappings: HashMap<String, String>,
     sponsored: bool,
     identity: Option<ClientIdentity>,
+    templates_location: Option<String>,
 ) -> Result<(), String> {
     let identity=Some(identity.unwrap_or_else(||ClientIdentity {
         companies:vec![IdentityCompany{id:uuid::Uuid::new_v4().to_string(),name:client_name.strip_suffix(&format!("_{}",client_type.to_uppercase())).unwrap_or(&client_name).replace('_'," ")}],people:vec![]
@@ -3257,7 +3250,7 @@ fn create_client_with_identity(
     }
     let template_source = match (&config, selected_type) {
         (Some(config), Some(kind)) => edit_project::template_source(
-            &project_root, config, kind, huddle_template.as_deref(), &resource_mappings,
+            &project_root, config, kind, huddle_template.as_deref(), &resource_mappings, templates_location.as_deref(),
         )?,
         _ => None,
     };
@@ -3919,6 +3912,9 @@ pub fn run() {
             set_watch_root,
             create_client,
             edit_project::create_client_edit_project,
+            premiere_templates::get_premiere_templates_location,
+            premiere_templates::set_premiere_templates_location,
+            premiere_templates::upload_premiere_template,
             set_client_identity,
             override_company_name,
             add_client_person,

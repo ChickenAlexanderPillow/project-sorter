@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { ArrowDown, ArrowUp, Archive, ArrowLeft, ChevronRight, Copy, FolderOpen, Folders, History, LayoutGrid, ListFilter, Plus, RefreshCw, RotateCcw, Save as SaveIcon, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Archive, ArrowLeft, ChevronRight, Copy, FolderOpen, Folders, History, LayoutGrid, ListFilter, Plus, RefreshCw, RotateCcw, Save as SaveIcon, SlidersHorizontal, Trash2, Upload, X } from "lucide-react";
 import { useSettingsCloseGuard } from "./SettingsDialog";
 import { joinWorkspacePath } from "./projectProfileMatch";
 import { WORKSPACE_FEATURES, type WorkspaceConfig, type WorkspaceDiscovery, type WorkspaceFolder, type WorkspaceHistoryEntry } from "./workspaceTypes";
@@ -28,6 +28,18 @@ type Props = {
   onRootSelected: (root: string) => void;
   onSaved: (root: string, config: WorkspaceConfig) => void;
   onClose: () => void;
+};
+
+type PremiereTemplatesStatus = {
+  location: string;
+  savedLocation: string | null;
+  defaultLocation: string;
+  usingDefault: boolean;
+  folderExists: boolean;
+  standardPath: string;
+  videoCallPath: string;
+  standardExists: boolean;
+  videoCallExists: boolean;
 };
 
 const makeId = (prefix: string) => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`}`;
@@ -81,6 +93,9 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
   const [importReviewSummary, setImportReviewSummary] = useState<string[] | null>(null);
   const [localDraft, setLocalDraft] = useState(localMappings);
   const [localStatus, setLocalStatus] = useState("");
+  const [templatesStatus, setTemplatesStatus] = useState<PremiereTemplatesStatus | null>(null);
+  const [templatesDraft, setTemplatesDraft] = useState("");
+  const [templatesMessage, setTemplatesMessage] = useState("");
   const [sampleClient, setSampleClient] = useState("Sample Client");
   const [newProjectShowName, setNewProjectShowName] = useState("");
   const [previewProjectId, setPreviewProjectId] = useState(config?.projects[0]?.id ?? "");
@@ -105,6 +120,14 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
     }
   }, [root, config]);
   useEffect(() => setLocalDraft(localMappings), [localMappings]);
+  useEffect(() => {
+    void invoke<PremiereTemplatesStatus>("get_premiere_templates_location")
+      .then((status) => {
+        setTemplatesStatus(status);
+        setTemplatesDraft(status.savedLocation ?? "");
+      })
+      .catch((cause) => setTemplatesMessage(`Could not load the templates folder: ${String(cause)}`));
+  }, []);
   useEffect(() => {
     if (setup) setSetupStep("location");
     else if (config) setSetupStep("editor");
@@ -294,6 +317,36 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
       if (typeof path === "string") setLocalDraft((current) => ({ ...current, [resourceId]: path }));
     } catch (cause) { setLocalStatus(`Could not choose a local file: ${String(cause)}`); }
   };
+  const applyTemplatesStatus = (status: PremiereTemplatesStatus) => {
+    setTemplatesStatus(status);
+    setTemplatesDraft(status.savedLocation ?? "");
+  };
+  const chooseTemplatesFolder = async () => {
+    try {
+      const path = await open({ directory: true, multiple: false, title: "Choose the Premiere templates folder" });
+      if (typeof path === "string") setTemplatesDraft(path);
+    } catch (cause) { setTemplatesMessage(`Could not choose a templates folder: ${String(cause)}`); }
+  };
+  const saveTemplatesFolder = async () => {
+    try {
+      const status = await invoke<PremiereTemplatesStatus>("set_premiere_templates_location", { location: templatesDraft.trim() || null });
+      applyTemplatesStatus(status);
+      setTemplatesMessage(status.usingDefault ? "Using the default templates folder" : "Templates folder saved on this computer");
+    } catch (cause) { setTemplatesMessage(`Could not save the templates folder: ${String(cause)}`); }
+  };
+  const uploadPremiereTemplate = async (kind: "standard" | "video_call") => {
+    try {
+      const path = await open({ multiple: false, title: kind === "video_call" ? "Upload a video-call Premiere template" : "Upload a standard Premiere template", filters: [{ name: "Premiere project", extensions: ["prproj"] }] });
+      if (typeof path !== "string") return;
+      if (templatesDraft.trim() !== (templatesStatus?.savedLocation ?? "")) {
+        const saved = await invoke<PremiereTemplatesStatus>("set_premiere_templates_location", { location: templatesDraft.trim() || null });
+        applyTemplatesStatus(saved);
+      }
+      const status = await invoke<PremiereTemplatesStatus>("upload_premiere_template", { kind, sourcePath: path });
+      applyTemplatesStatus(status);
+      setTemplatesMessage(kind === "video_call" ? "Video-call template uploaded" : "Standard template uploaded");
+    } catch (cause) { setTemplatesMessage(`Could not upload the Premiere template: ${String(cause)}`); }
+  };
   const chooseSharedResource = async (resourceId: string) => {
     try {
       const path = await open({ multiple: false, title: "Choose a Premiere template inside this workspace", filters: [{ name: "Premiere project", extensions: ["prproj"] }] });
@@ -450,9 +503,27 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
               {saved && <details className="workspace-reset"><summary>Reset to current Pepper setup</summary><p>Replaces shared settings for everyone using this folder. Existing client folders and media will not be changed.</p><button type="button" className="ghost" disabled={!writable} onClick={() => void resetToStarter()}><RotateCcw size={13}/> Review reset</button></details>}
             </section>
           </>}
-          {page === "resources" && draft && <>
+          {page === "resources" && <>
+            <section className="settings-group">
+              <h4>Templates folder</h4>
+              <p className="workspace-scope">Pepper copies Premiere templates from this folder when creating client projects. Leave the path empty to keep the default templates folder. This folder stays on this computer.</p>
+              <label className="workspace-resource-row">Templates location<span className="workspace-local-path"><input value={templatesDraft} onChange={(event) => setTemplatesDraft(event.target.value)} placeholder={templatesStatus?.defaultLocation ?? "Z:\\The Huddle\\Templates"} aria-label="Premiere templates folder"/><button type="button" className="ghost" onClick={() => void chooseTemplatesFolder()}>Browse</button></span></label>
+              <p className="workspace-scope">{templatesStatus?.usingDefault ? `Using ${templatesStatus.location}` : templatesStatus ? `Current folder: ${templatesStatus.location}` : "Loading templates folder…"}{templatesStatus && !templatesStatus.folderExists ? " This folder is not available yet." : ""}</p>
+              <div className="workspace-template-status">
+                <span>Standard template: {templatesStatus?.standardExists ? "Found" : "Missing"}</span>
+                <span>Video-call template: {templatesStatus?.videoCallExists ? "Found" : "Missing"}</span>
+              </div>
+              <div className="settings-actions">
+                <button type="button" className="ghost" onClick={() => void saveTemplatesFolder()}>Save on this computer</button>
+                <button type="button" className="ghost" onClick={() => void uploadPremiereTemplate("standard")}><Upload size={13}/> Upload standard template</button>
+                <button type="button" className="ghost" onClick={() => void uploadPremiereTemplate("video_call")}><Upload size={13}/> Upload video-call template</button>
+              </div>
+              {templatesMessage && <p className="settings-feedback" role="status">{templatesMessage}</p>}
+            </section>
+            {draft && <>
             <section className="settings-group"><h4>Shared resources</h4><p className="workspace-scope">Shared template files must be inside this workspace. These paths are saved with the shared configuration.</p>{draft.resources.map((resource) => <label className="workspace-resource-row" key={resource.id}>{resource.name}<span className="workspace-local-path"><input value={resource.relativePath ?? ""} disabled={!writable} onChange={(event) => updateDraft((current) => ({ ...current, resources: current.resources.map((item) => item.id === resource.id ? { ...item, relativePath: event.target.value || null } : item) }))} placeholder="Workspace-relative path, for example Templates/master.prproj"/><button type="button" className="ghost" disabled={!writable} onClick={() => void chooseSharedResource(resource.id)}>Browse</button></span></label>)}</section>
             <section className="settings-group"><h4>On this computer</h4><details className="workspace-local-mappings"><summary>Local resource paths</summary><p>These paths stay on this computer and do not change shared feature choices.</p>{draft.resources.map((resource) => <label key={resource.id}>{resource.name}<span className="workspace-local-path"><input value={localDraft[resource.id] ?? ""} onChange={(event) => setLocalDraft((current) => ({ ...current, [resource.id]: event.target.value }))} placeholder="Choose a local .prproj file"/><button type="button" className="ghost" onClick={() => void chooseLocalResource(resource.id)}>Browse</button></span></label>)}<div className="settings-actions"><button type="button" className="ghost" disabled={!canSaveLocal} onClick={() => void saveLocalMappings()}>Save on this computer</button><span className="settings-feedback" role="status">{localStatus}</span></div></details></section>
+            </>}
           </>}
 
           {page === "types" && draft && <div className="workspace-types-layout">

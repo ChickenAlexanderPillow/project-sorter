@@ -1,7 +1,8 @@
 use crate::{
-    client_files, client_project_filename, ensure_client_destination_dir, workspace,
-    CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE, CLIENT_TEMPLATE_PROJECT_SOURCE,
+    client_files, client_project_filename, ensure_client_destination_dir, premiere_templates,
+    workspace,
 };
+use crate::premiere_templates::TemplateKind;
 use std::{
     collections::HashMap,
     fs, io,
@@ -15,6 +16,7 @@ pub(crate) fn template_source(
     kind: &workspace::WorkspaceClientType,
     huddle_template: Option<&str>,
     mappings: &HashMap<String, String>,
+    templates_location: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
     if !kind.features.iter().any(|item| item == "premiere_project") {
         return Ok(None);
@@ -24,21 +26,22 @@ pub(crate) fn template_source(
         .get("premiere_project")
         .filter(|o| !o.is_empty());
     let video_call = options.is_some() && huddle_template == Some("VIDEO_CALL");
-    let (option, resource, default, label) = if video_call {
+    let (option, resource, kind_fallback, label) = if video_call {
         (
             "video_call",
             "premiere_video_call",
-            CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE,
+            TemplateKind::VideoCall,
             "Video call",
         )
     } else {
         (
             "standard",
             "premiere_standard",
-            CLIENT_TEMPLATE_PROJECT_SOURCE,
+            TemplateKind::Standard,
             "Standard",
         )
     };
+    let default = premiere_templates::fallback_template_path(templates_location, kind_fallback);
     if options.is_some_and(|allowed| !allowed.iter().any(|id| id == option)) {
         return Err("This client type does not support the selected Premiere template".into());
     }
@@ -50,33 +53,42 @@ pub(crate) fn template_source(
         .and_then(|path| project.parent().map(|root| workspace::join_relative(root, path)));
     let local = mappings.get(resource).map(PathBuf::from);
     let beside_share = project.parent().and_then(|workspace| workspace.parent()).map(|share| {
-        let relative = Path::new(default)
+        let relative = default
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or(default);
-        let folder = Path::new(default)
+            .unwrap_or("template.prproj");
+        let folder = default
             .parent()
             .and_then(|parent| parent.file_name())
             .and_then(|name| name.to_str())
             .unwrap_or("Templates");
         share.join("Templates").join(folder).join(relative)
     });
-    [shared, local, beside_share, Some(PathBuf::from(default))].into_iter().flatten()
+    let saved_location = templates_location.map(str::trim).filter(|value| !value.is_empty());
+    let candidates = if saved_location.is_some() {
+        [shared, local, Some(default), beside_share]
+    } else {
+        [shared, local, beside_share, Some(default)]
+    };
+    candidates.into_iter().flatten()
         .find(|path| path.is_file()).map(Some)
         .ok_or_else(|| format!("The local Premiere template for '{label}' is unresolved. Map it in Workspace settings on this computer."))
 }
 
 #[tauri::command]
 pub async fn create_client_edit_project(
+    app: tauri::AppHandle,
     project_root: String,
     client_path: String,
     resource_mappings: HashMap<String, String>,
 ) -> Result<String, String> {
+    let templates_location = premiere_templates::saved_location(&app)?;
     crate::background::run(move || {
         create(
             Path::new(&project_root),
             Path::new(&client_path),
             &resource_mappings,
+            templates_location.as_deref(),
         )
     })
     .await?
@@ -86,6 +98,7 @@ fn create(
     project: &Path,
     client: &Path,
     mappings: &HashMap<String, String>,
+    templates_location: Option<&str>,
 ) -> Result<String, String> {
     if !project.is_absolute() || !client.is_absolute() || !client.is_dir() {
         return Err("Choose an existing client in this project.".into());
@@ -155,6 +168,7 @@ fn create(
         kind,
         metadata["huddle_template"].as_str(),
         mappings,
+        templates_location,
     )?
     .ok_or("Premiere projects are not enabled for this client type.")?;
     let folder = workspace::join_relative(
@@ -204,12 +218,12 @@ mod tests {
         fs::write(temp.path().join("Templates/call.prproj"), b"call").unwrap();
         workspace::save(&root, config, None, None).unwrap();
         fs::write(client.join(".pepper-client.json"), br#"{"client_type":"HUDDLE","huddle_template":"VIDEO_CALL","folder_destinations":{"edit":"Work/Edit"}}"#).unwrap();
-        let path = create(&project, &client, &HashMap::new()).unwrap();
+        let path = create(&project, &client, &HashMap::new(), None).unwrap();
         let dest = client.join("Work/Edit/Guest.prproj");
         assert_eq!(Path::new(&path), dest);
         assert_eq!(fs::read(&dest).unwrap(), b"call");
         fs::write(&dest, b"existing").unwrap();
-        assert!(create(&project, &client, &HashMap::new()).is_err());
+        assert!(create(&project, &client, &HashMap::new(), None).is_err());
         assert_eq!(fs::read(dest).unwrap(), b"existing");
     }
 
@@ -228,19 +242,41 @@ mod tests {
         let other = client.join("02_EDIT/Cuts/Other.aep");
         fs::create_dir_all(other.parent().unwrap()).unwrap();
         fs::write(&other, b"existing").unwrap();
-        assert!(create(&project, &client, &mappings).is_err());
+        assert!(create(&project, &client, &mappings, None).is_err());
         assert_eq!(fs::read(other).unwrap(), b"existing");
         let eligible = project.join("Interview_EXHIBITOR");
         fs::create_dir(&eligible).unwrap();
-        let path = create(&project, &eligible, &mappings).unwrap();
+        let path = create(&project, &eligible, &mappings, None).unwrap();
         assert_eq!(fs::read(path).unwrap(), b"standard");
         for path in [
             project.join("Other_SOCIAL"),
             temp.path().join("Outside_PRODUCT"),
         ] {
             fs::create_dir(&path).unwrap();
-            assert!(create(&project, &path, &mappings).is_err());
+            assert!(create(&project, &path, &mappings, None).is_err());
             assert!(!path.join("02_EDIT").exists());
         }
+    }
+
+    #[test]
+    fn copies_premiere_template_from_the_configured_templates_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("1_Event");
+        let client = project.join("Interview_EXHIBITOR");
+        fs::create_dir_all(&client).unwrap();
+        let templates = temp.path().join("Templates");
+        let source = templates
+            .join("Copied_Huddle Master Template 2026_4K_2")
+            .join("Huddle Master Template 2026_4K_2.prproj");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, b"from-folder").unwrap();
+        let path = create(
+            &project,
+            &client,
+            &HashMap::new(),
+            Some(templates.to_str().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"from-folder");
     }
 }

@@ -32,8 +32,11 @@ Created under each client folder:
 - `01_MEDIA/080_MISCELLANEOUS/`
 - Existing clients are not flagged as incomplete if they predate `070_GRAPHICS` or `080_MISCELLANEOUS`; new clients still get both folders.
 - `02_EDIT/`
-  - `EXHIBITOR`, `PRODUCT`, and physical `HUDDLE` clients copy `Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj`
-  - video-call `HUDDLE` clients copy `Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj`
+  - `EXHIBITOR`, `PRODUCT`, and physical `HUDDLE` clients copy the standard Premiere template from the templates folder
+  - video-call `HUDDLE` clients copy the video-call Premiere template from the templates folder
+  - When no templates folder is saved, Windows uses `Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj` and `Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj`
+  - When no templates folder is saved on macOS, Pepper uses the matching files under `/Volumes/The Huddle/Templates`
+  - Workspace settings → Templates can point Pepper at another folder and upload `.prproj` files into that folder
   - `MARIYAMEETS`, `SOCIAL`, and custom modes do not include a Premiere project
   - renames it to the client name, for example `DIGITAIN.prproj`
 - `03_EXPORTS/`

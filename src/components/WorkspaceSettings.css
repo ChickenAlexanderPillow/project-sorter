@@ -76,6 +76,7 @@
 .workspace-new-client-preview ul { display: grid; gap: 6px; margin: 14px 0; padding-left: 18px; color: var(--pepper-muted); font-size: 11px; }
 .workspace-new-client-preview small { color: var(--pepper-muted); font-size: 11px; }
 .workspace-resource-row, .workspace-local-mappings label { margin: 16px 0; }
+.workspace-template-status { display: grid; gap: 6px; margin: 10px 0 0; color: var(--pepper-muted); font-size: 11px; }
 .workspace-local-mappings { padding-top: 4px; border-top: 0; }
 .workspace-history-row { display: flex; align-items: end; gap: 8px; margin: 14px 0; }
 .workspace-history-row label { flex: 1; }
