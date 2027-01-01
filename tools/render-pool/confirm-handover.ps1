@@ -3,7 +3,9 @@
 param([Parameter(Mandatory)][string]$WorkspaceRoot)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $WorkspaceRoot).FullName.TrimEnd('\')
-if (!$root.EndsWith('\The Huddle\Production',[StringComparison]::OrdinalIgnoreCase)) {
+$suffix = if ([string]::IsNullOrWhiteSpace($env:PEPPER_WORKSPACE_SUFFIX)) { '\The Huddle\Production' } else { $env:PEPPER_WORKSPACE_SUFFIX.Trim().Replace('/','\').TrimEnd('\') }
+if (!$suffix.StartsWith('\')) { $suffix = '\' + $suffix.TrimStart('\') }
+if (!$root.EndsWith($suffix,[StringComparison]::OrdinalIgnoreCase)) {
     throw 'Expected the approval watcher production workspace.'
 }
 $pool = Join-Path $root '.pepper\render-pool\v1'

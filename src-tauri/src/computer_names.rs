@@ -117,21 +117,21 @@ mod tests {
     #[test]
     fn names_are_shared_and_updating_one_keeps_the_other() {
         let root = tempfile::tempdir().unwrap();
-        save(root.path(), "desktop-m9ag1qb", "Medina").unwrap();
-        save(root.path(), "DESKTOP-CALLUM", "Callum").unwrap();
-        save(root.path(), "desktop-callum", "Callum edited").unwrap();
+        save(root.path(), "desktop-peer", "Peer").unwrap();
+        save(root.path(), "DESKTOP-EDITOR", "Editor").unwrap();
+        save(root.path(), "desktop-editor", "Editor edited").unwrap();
         let names = read_names(root.path()).unwrap();
-        assert_eq!(names["DESKTOP-M9AG1QB"], "Medina");
-        assert_eq!(names["DESKTOP-CALLUM"], "Callum edited");
+        assert_eq!(names["DESKTOP-PEER"], "Peer");
+        assert_eq!(names["DESKTOP-EDITOR"], "Editor edited");
         assert_eq!(names.len(), 2);
         assert!(!root.path().join(".pepper/computer-names.lock").exists());
     }
     #[test]
     fn invalid_edits_preserve_existing_configuration() {
         let root = tempfile::tempdir().unwrap();
-        save(root.path(), "DESKTOP-CALLUM", "Callum").unwrap();
-        assert!(save(root.path(), "DESKTOP-CALLUM", " ").is_err());
+        save(root.path(), "DESKTOP-EDITOR", "Editor").unwrap();
+        assert!(save(root.path(), "DESKTOP-EDITOR", " ").is_err());
         assert!(save(root.path(), "../elsewhere", "Bad").is_err());
-        assert_eq!(read_names(root.path()).unwrap()["DESKTOP-CALLUM"], "Callum");
+        assert_eq!(read_names(root.path()).unwrap()["DESKTOP-EDITOR"], "Editor");
     }
 }
