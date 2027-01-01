@@ -26,6 +26,7 @@ mod ingest;
 mod media_browser;
 mod client_files;
 mod edit_project;
+mod camera_sync;
 mod media_drop;
 mod sort_transfer;
 mod premiere_health;
@@ -3902,6 +3903,7 @@ pub fn run() {
             set_watch_root,
             create_client,
             edit_project::create_client_edit_project,
+            camera_sync::sync_camera_recordings,
             set_client_identity,
             override_company_name,
             add_client_person,

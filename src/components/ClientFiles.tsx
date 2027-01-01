@@ -18,6 +18,7 @@ import { useVisibleVideoPaths } from './useVisibleVideoPaths';
 import { ProjectPicker } from './ProjectPicker';
 import { RetainedView } from './RetainedView';
 import { PremiereProjectHealth } from './PremiereProjectHealth';
+import { CameraSyncButton, CameraSyncPanel } from './CameraSync';
 import { activeNoteRangeIds, scrubMarker } from './activeNoteRanges';
 import { formatNoteTime as timestamp, parseNoteTime as timestampSeconds } from './noteTiming';
 import { markerMenu } from './NoteIssues';
@@ -63,11 +64,13 @@ export function ClientFiles(props: EditingProps) {
     catch { return 'media'; }
   });
   const [healthPath, setHealthPath] = useState<string | null>(null);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   function select(next: string) {
     setHealthPath(null);
+    setSyncOpen(false);
     setView(next);
     try { localStorage.setItem(key, next); } catch { /* Session-only selection. */ }
   }
@@ -93,17 +96,21 @@ export function ClientFiles(props: EditingProps) {
       </nav>
       <div className="editing-project-actions">
         {creating ? <span className="editing-creating" role="status"><LoaderCircle size={14} className="cf-spin"/>Creating project</span> :
-          <ProjectPicker active={active} projectRoot={projectRoot} clientPath={clientPath} revision={revision} onHealth={setHealthPath} onContextMenu={onContextMenu} onCreate={projectTemplates ? createProject : undefined}/>}
+          <ProjectPicker active={active} projectRoot={projectRoot} clientPath={clientPath} revision={revision} onHealth={path=>{setSyncOpen(false);setHealthPath(path);}} onContextMenu={onContextMenu} onCreate={projectTemplates ? createProject : undefined}/>}
+        <CameraSyncButton onClick={()=>{setHealthPath(null);setSyncOpen(true);}}/>
       </div>
     </header>
     {error && <div className="cf-error" role="alert">{error}<button aria-label="Dismiss" onClick={()=>setError('')}><X size={14}/></button></div>}
     {healthPath && <div className="editing-health">
       <PremiereProjectHealth key={healthPath} projectRoot={projectRoot} clientPath={clientPath} projectPath={healthPath} onClose={()=>setHealthPath(null)}/>
     </div>}
-    <RetainedView active={!healthPath&&view==='media'} id={id+'-media-panel'} labelledBy={id+'-media'}>
-      <ClientMedia {...props} onHealth={setHealthPath} refreshProjects={refreshProjects}/>
+    {syncOpen && <div className="editing-health">
+      <CameraSyncPanel projectRoot={projectRoot} clientPath={clientPath} onClose={()=>setSyncOpen(false)} onSynced={refreshProjects}/>
+    </div>}
+    <RetainedView active={!healthPath&&!syncOpen&&view==='media'} id={id+'-media-panel'} labelledBy={id+'-media'}>
+      <ClientMedia {...props} onHealth={path=>{setSyncOpen(false);setHealthPath(path);}} refreshProjects={refreshProjects}/>
     </RetainedView>
-    <RetainedView active={!healthPath&&view==='notes'} id={id+'-notes-panel'} labelledBy={id+'-notes'}>
+    <RetainedView active={!healthPath&&!syncOpen&&view==='notes'} id={id+'-notes-panel'} labelledBy={id+'-notes'}>
       <EditingNotes {...props}/>
     </RetainedView>
   </section>;
