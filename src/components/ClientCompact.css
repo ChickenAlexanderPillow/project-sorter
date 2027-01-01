@@ -207,6 +207,7 @@
   font-size: 12px;
   font-weight: 500;
   line-height: 15px;
+  letter-spacing: inherit;
 }
 .client-compact .client-metadata > .compact-type:first-child { margin-left: -4px; }
 .client-compact .client-row .compact-booking { color: #aaa; font-size: 11px; }
@@ -279,7 +280,7 @@
 .group-name > svg:first-child { position: absolute; left: -29px; }
 .client-group-toggle[aria-expanded=true] .group-name > svg:first-child { transform: rotate(90deg); }
 .group-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-name strong { color: #eee; font-size: 13px; font-weight: 600; }
+.group-name strong { color: #eee; font-size: 13px; font-weight: 600; letter-spacing: var(--pepper-name-tracking); }
 .group-name small { background: #393939; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
 .client-compact .group-videos .client-identity { padding-left: 16px; }
 .client-compact .group-videos { background: #1e1e1e; }

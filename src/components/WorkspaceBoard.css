@@ -8,7 +8,7 @@
 .client-list .ps-signal { flex: 0 1 157px; min-width: 0; }
 .app .ps-switch button, .app .ps-tabs button, .app .wb button {
   background: none; color: #bbb; border: 0; box-shadow: none; min-height: 0;
-  padding: 0; font: inherit; cursor: pointer; text-align: left;
+  padding: 0; font: inherit; letter-spacing: inherit; cursor: pointer; text-align: left;
 }
 .app :is(.ps-switch,.ps-tabs,.wb) button:disabled { cursor: default; }
 .app :is(.ps-switch,.ps-tabs,.wb) button:hover:not(:disabled) { color: white; }
@@ -110,7 +110,7 @@
 .app .wb .wb-entry:hover { background: #2e2e2e; }
 .app .wb .wb-entry[aria-busy=true] { background: #303030; opacity: 1; cursor: progress; }
 .wb-entry > span:first-child { display: grid; min-width: 0; gap: 2px; }
-.wb-entry strong { color: #ddd; font-size: 13px; font-weight: 550; }
+.wb-entry strong { color: #ddd; font-size: 13px; font-weight: 550; letter-spacing: var(--pepper-name-tracking); }
 .wb-entry small { color: #999; font-size: 11px; }
 .wb-entry > small { flex: none; }
 .wb-entry .ps-meter { flex: 0 0 50px; }
