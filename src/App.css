@@ -740,6 +740,9 @@ button.accent {
   position: fixed;
   z-index: 30000;
   display: grid;
+  /* UA popover height is fit-content; WebKit then stretches this grid to the viewport. */
+  height: auto;
+  align-content: start;
   width: max-content;
   max-width: min(340px, calc(100vw - 32px));
   max-height: calc(100vh - 16px);
