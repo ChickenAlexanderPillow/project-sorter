@@ -4200,6 +4200,11 @@ export default function App() {
             }}
             onRootSelected={(root) => void handleWorkspaceRootSelected(root)}
             onSaved={(root, config) => void handleWorkspaceSaved(root, config)}
+            onProjectsChanged={() => {
+              void invoke<ProjectRootOption[]>("list_project_roots", { workspaceRoot })
+                .then(setProjectRoots)
+                .catch((cause) => notifyError(`Unable to load projects from this workspace: ${String(cause)}`));
+            }}
             onClose={() => setShowAdvancedMenu(false)}
           />}
         </SettingsDialog>

@@ -32,6 +32,8 @@
 .workspace-project-show { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; padding: 3px 8px; border-radius: var(--pepper-radius-control); font-size: 11px; }
 .workspace-project-show:hover { background: var(--pepper-surface-raised); }
 .workspace-project-show button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; background: transparent; color: var(--pepper-muted); }
+.workspace-addable-projects { display: grid; gap: 3px; max-height: 240px; overflow: auto; }
+.workspace-addable-projects .workspace-project-show button { width: auto; height: auto; padding: 4px 8px; }
 .workspace-types-layout { display: grid; gap: 16px; }
 .workspace-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 11px; }
 .workspace-list-heading strong { font-weight: 500; }

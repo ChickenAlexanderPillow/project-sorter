@@ -504,11 +504,47 @@ fn folder(id: &str, path: &str, purpose: &str, required: bool) -> WorkspaceFolde
 }
 
 
+const PEPPER_PROJECT_MARKER: &str = ".pepper-project.json";
+
 fn numbered_project_name(name: &str) -> bool {
     let Some((prefix, _)) = name.split_once('_') else {
         return false;
     };
     !prefix.is_empty() && prefix.chars().all(|character| character.is_ascii_digit())
+}
+
+fn valid_workspace_project_name(name: &str) -> bool {
+    !name.eq_ignore_ascii_case(".pepper") && !name.starts_with('.') && !name.starts_with('_')
+}
+
+pub fn pepper_project_marker_path(path: &Path) -> PathBuf {
+    path.join(PEPPER_PROJECT_MARKER)
+}
+
+pub fn has_pepper_project_marker(path: &Path) -> bool {
+    pepper_project_marker_path(path).is_file()
+}
+
+pub fn mark_pepper_project(path: &Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err("Project folder is unavailable.".into());
+    }
+    let marker = pepper_project_marker_path(path);
+    if marker.is_file() {
+        return Ok(());
+    }
+    if marker.exists() {
+        return Err("The Pepper project marker path is not a regular file.".into());
+    }
+    let body = serde_json::json!({
+        "schemaVersion": 1,
+        "createdBy": "pepper"
+    });
+    fs::write(
+        &marker,
+        serde_json::to_vec_pretty(&body).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| format!("Could not mark this folder as a Pepper project: {error}"))
 }
 
 fn client_folder_name(name: &str) -> bool {
@@ -522,10 +558,10 @@ fn client_folder_name(name: &str) -> bool {
     ) || suffix.chars().all(|character| character.is_ascii_alphanumeric())
 }
 
-/// Numbered NAS folders stay projects. Local Mac folders such as `ICE Test`
-/// also count when they already hold Pepper client folders.
-pub fn is_workspace_project_dir(path: &Path, name: &str) -> bool {
-    if name.eq_ignore_ascii_case(".pepper") || name.starts_with('.') || name.starts_with('_') {
+/// Numbered NAS folders stay catalog projects. Local Mac folders such as
+/// `ICE Test` also count when they already hold Pepper client folders.
+fn looks_like_workspace_project_dir(path: &Path, name: &str) -> bool {
+    if !valid_workspace_project_name(name) {
         return false;
     }
     if numbered_project_name(name) {
@@ -544,6 +580,37 @@ pub fn is_workspace_project_dir(path: &Path, name: &str) -> bool {
     })
 }
 
+/// The project picker lists a folder only after Pepper created it, or after
+/// Settings added it. Both write `.pepper-project.json` in the project folder.
+pub fn is_workspace_project_dir(path: &Path, name: &str) -> bool {
+    valid_workspace_project_name(name) && has_pepper_project_marker(path)
+}
+
+pub fn addable_workspace_project_dirs(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let entries = fs::read_dir(root)
+        .map_err(|error| format!("Could not read workspace folders: {error}"))?;
+    let mut folders = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+        {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !valid_workspace_project_name(&name) || has_pepper_project_marker(&entry.path()) {
+            continue;
+        }
+        folders.push((name, entry.path()));
+    }
+    folders.sort_by(|left, right| left.0.to_lowercase().cmp(&right.0.to_lowercase()));
+    Ok(folders)
+}
+
 pub fn projects_from_filesystem(root: &Path) -> Result<Vec<WorkspaceProject>, String> {
     let entries = fs::read_dir(root)
         .map_err(|error| format!("Could not read workspace project catalog: {error}"))?;
@@ -560,7 +627,7 @@ pub fn projects_from_filesystem(root: &Path) -> Result<Vec<WorkspaceProject>, St
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if !is_workspace_project_dir(&entry.path(), &name) {
+        if !looks_like_workspace_project_dir(&entry.path(), &name) {
             continue;
         }
         let relative_path = name.replace('\\', "/");
@@ -1656,6 +1723,16 @@ mod tests {
             project_id(temp.path(), &local).as_deref(),
             Some("project:ice test")
         );
+        assert!(!is_workspace_project_dir(&numbered, "1_Remote"));
+        assert!(!is_workspace_project_dir(&local, "ICE Test"));
+        mark_pepper_project(&numbered).unwrap();
+        mark_pepper_project(&local).unwrap();
+        assert!(is_workspace_project_dir(&numbered, "1_Remote"));
+        assert!(is_workspace_project_dir(&local, "ICE Test"));
+        assert!(!is_workspace_project_dir(&temp.path().join("Coding"), "Coding"));
+        let addable = addable_workspace_project_dirs(temp.path()).unwrap();
+        assert!(addable.iter().any(|(name, _)| name == "Coding"));
+        assert!(!addable.iter().any(|(name, _)| name == "1_Remote" || name == "ICE Test"));
     }
 
     #[test]

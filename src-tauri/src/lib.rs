@@ -166,6 +166,32 @@ struct ProjectRootOption {
     number: u32,
 }
 
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct AddableWorkspaceProject {
+    name: String,
+    path: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct AddedWorkspaceProject {
+    project: ProjectRootOption,
+    config: Option<workspace::WorkspaceConfig>,
+}
+
+fn project_root_option(path: &Path, name: &str) -> ProjectRootOption {
+    let number = name
+        .split_once('_')
+        .and_then(|(prefix, _)| prefix.parse::<u32>().ok())
+        .unwrap_or(0);
+    ProjectRootOption {
+        name: name.to_string(),
+        path: path.to_string_lossy().to_string(),
+        number,
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 struct ProjectShow {
     name: String,
@@ -2516,15 +2542,7 @@ async fn list_project_roots(workspace_root: String) -> Result<Vec<ProjectRootOpt
             if !workspace::is_workspace_project_dir(&path, name) {
                 continue;
             }
-            let number = name
-                .split_once('_')
-                .and_then(|(prefix, _)| prefix.parse::<u32>().ok())
-                .unwrap_or(0);
-            projects.push(ProjectRootOption {
-                name: name.to_string(),
-                path: path.to_string_lossy().to_string(),
-                number,
-            });
+            projects.push(project_root_option(&path, name));
         }
         projects.sort_by(|left, right| {
             left.number
@@ -2579,6 +2597,62 @@ fn get_project_show_catalog(app: tauri::AppHandle) -> Result<ProjectShowCatalog,
 }
 
 #[tauri::command]
+async fn list_addable_workspace_projects(workspace_root: String) -> Result<Vec<AddableWorkspaceProject>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let folders = workspace::addable_workspace_project_dirs(Path::new(&workspace_root))?;
+        Ok(folders
+            .into_iter()
+            .map(|(name, path)| AddableWorkspaceProject {
+                name,
+                path: path.to_string_lossy().to_string(),
+            })
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn add_workspace_project(workspace_root: String, project_path: String) -> Result<AddedWorkspaceProject, String> {
+    crate::background::run(move || add_workspace_project_sync(workspace_root, project_path)).await?
+}
+
+fn add_workspace_project_sync(workspace_root: String, project_path: String) -> Result<AddedWorkspaceProject, String> {
+    let canonical_root = Path::new(&workspace_root)
+        .canonicalize()
+        .map_err(|error| format!("Workspace root is unavailable: {error}"))?;
+    let canonical_project = Path::new(&project_path)
+        .canonicalize()
+        .map_err(|error| format!("Project folder is unavailable: {error}"))?;
+    if canonical_project.parent() != Some(canonical_root.as_path()) || !canonical_project.is_dir() {
+        return Err("Project must be a direct child of this workspace folder".into());
+    }
+    let name = canonical_project
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Project folder name is invalid")?
+        .to_string();
+    if name.eq_ignore_ascii_case(".pepper") || name.starts_with('.') || name.starts_with('_') {
+        return Err("This folder cannot be added to the project picker".into());
+    }
+    workspace::mark_pepper_project(&canonical_project)?;
+    let discovery = workspace::discover(&canonical_root.to_string_lossy());
+    let config = if discovery.status == "valid" {
+        Some(workspace::register_project(
+            &canonical_root.to_string_lossy(),
+            &canonical_project.to_string_lossy(),
+            &name,
+        )?)
+    } else {
+        None
+    };
+    Ok(AddedWorkspaceProject {
+        project: project_root_option(&canonical_project, &name),
+        config,
+    })
+}
+
+#[tauri::command]
 async fn create_project_folder(workspace_root: String, show_name: String, year: u32) -> Result<ProjectRootOption, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let show_name = show_name.trim();
@@ -2603,7 +2677,10 @@ async fn create_project_folder(workspace_root: String, show_name: String, year: 
             let name = format!("{next_number:02}_{show_name} {year}");
             let path = production.join(&name);
             match fs::create_dir(&path) {
-                Ok(()) => return Ok(ProjectRootOption { name, path: path.to_string_lossy().to_string(), number: next_number }),
+                Ok(()) => {
+                    workspace::mark_pepper_project(&path)?;
+                    return Ok(project_root_option(&path, &name));
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => next_number = next_number.saturating_add(1),
                 Err(error) => return Err(format!("Could not create project folder: {error}")),
             }
@@ -3957,6 +4034,8 @@ pub fn run() {
             workspace_export,
             workspace_restore,
             list_project_roots,
+            list_addable_workspace_projects,
+            add_workspace_project,
             get_project_show_catalog,
             create_project_folder,
             create_mariya_meets_season,

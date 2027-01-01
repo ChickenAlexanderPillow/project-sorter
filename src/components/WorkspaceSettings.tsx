@@ -12,6 +12,7 @@ const pages = [
   { id: "overview", title: "Workspace", icon: LayoutGrid, description: "Shared with everyone using this folder." },
   { id: "types", title: "Client types", icon: SlidersHorizontal, description: "Choose the tools and folder structure each client type uses." },
   { id: "profiles", title: "Project rules", icon: ListFilter, description: "Choose which client types are available in each project." },
+  { id: "projects", title: "Projects", icon: Folders, description: "The project picker lists folders created in Pepper. Add an existing folder to include it." },
   { id: "folders", title: "Folders", icon: Folders, description: "Define the folder structure for new clients. Existing folders stay unchanged." },
   { id: "resources", title: "Templates", icon: FolderOpen, description: "Connect Premiere templates for your team and this computer." },
   { id: "catalog", title: "Project names", icon: ListFilter, description: "Names offered when creating a new project." },
@@ -28,8 +29,13 @@ type Props = {
   onLocalMappingsSave: (mappings: Record<string, string>) => Promise<void>;
   onRootSelected: (root: string) => void;
   onSaved: (root: string, config: WorkspaceConfig) => void;
+  onProjectsChanged?: () => void;
   onClose: () => void;
 };
+
+type PickerProject = { name: string; path: string; number: number };
+type AddableProject = { name: string; path: string };
+type AddedProject = { project: PickerProject; config: WorkspaceConfig | null };
 
 type PremiereTemplatesStatus = {
   location: string;
@@ -72,7 +78,7 @@ function importSummary(current: WorkspaceConfig | null, incoming: WorkspaceConfi
   return [count("Client types", types), count("Project profiles and defaults", profiles), count("Folder structures", folders), count("Shared resource references", resources), current.projectShowNames.join("\n") === incoming.projectShowNames.join("\n") ? "Project name choices: unchanged" : `Project name choices: ${current.projectShowNames.length} to ${incoming.projectShowNames.length}`];
 }
 
-export function WorkspaceSettings({ root, config, setup = false, writable, localMappings, starterProjectShowNames, onLocalMappingsSave, onRootSelected, onSaved, onClose }: Props) {
+export function WorkspaceSettings({ root, config, setup = false, writable, localMappings, starterProjectShowNames, onLocalMappingsSave, onRootSelected, onSaved, onProjectsChanged, onClose }: Props) {
   const [saved, setSaved] = useState<WorkspaceConfig | null>(config);
   const [draft, setDraft] = useState<WorkspaceConfig | null>(config);
   const [workspaceRoot, setWorkspaceRoot] = useState(root);
@@ -104,6 +110,10 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
   const [templatesMessage, setTemplatesMessage] = useState("");
   const [sampleClient, setSampleClient] = useState("Sample Client");
   const [newProjectShowName, setNewProjectShowName] = useState("");
+  const [pickerProjects, setPickerProjects] = useState<PickerProject[]>([]);
+  const [addableProjects, setAddableProjects] = useState<AddableProject[]>([]);
+  const [projectListError, setProjectListError] = useState("");
+  const [addingProjectPath, setAddingProjectPath] = useState("");
   const [previewProjectId, setPreviewProjectId] = useState(config?.projects[0]?.id ?? "");
   const [guardOpen, setGuardOpen] = useState(false);
   const guardDialog = useRef<HTMLDialogElement>(null);
@@ -137,6 +147,24 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
       })
       .catch((cause) => setTemplatesMessage(`Could not load the templates folder: ${String(cause)}`));
   }, []);
+  const refreshPickerProjects = useCallback(async () => {
+    if (!workspaceRoot) return;
+    try {
+      const [listed, addable] = await Promise.all([
+        invoke<PickerProject[]>("list_project_roots", { workspaceRoot }),
+        invoke<AddableProject[]>("list_addable_workspace_projects", { workspaceRoot }),
+      ]);
+      setPickerProjects(listed);
+      setAddableProjects(addable);
+      setProjectListError("");
+    } catch (cause) {
+      setProjectListError(String(cause));
+    }
+  }, [workspaceRoot]);
+  useEffect(() => {
+    if (setupStep !== "editor" || page !== "projects") return;
+    void refreshPickerProjects();
+  }, [setupStep, page, refreshPickerProjects]);
   useEffect(() => {
     if (setup) setSetupStep("location");
     else if (config) setSetupStep("editor");
@@ -199,6 +227,26 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
   const updateDraft = (mutate: (current: WorkspaceConfig) => WorkspaceConfig) => {
     setDraft((current) => current ? mutate(current) : current);
     setError(""); setStatus("");
+  };
+
+  const addExistingProject = async (project: AddableProject) => {
+    if (dirty) { setError("Save or discard workspace changes before adding a project."); return; }
+    setAddingProjectPath(project.path); setError(""); setStatus("");
+    try {
+      const added = await invoke<AddedProject>("add_workspace_project", { workspaceRoot, projectPath: project.path });
+      if (added.config) {
+        setSaved(added.config); setDraft(added.config); onSaved(workspaceRoot, added.config);
+      }
+      onProjectsChanged?.();
+      await refreshPickerProjects();
+      setStatus(`${project.name.replace(/_/g, " ")} is now in the project picker.`);
+    } catch (cause) {
+      setError(String(cause));
+      onProjectsChanged?.();
+      await refreshPickerProjects();
+    } finally {
+      setAddingProjectPath("");
+    }
   };
 
   const chooseRoot = async () => {
@@ -507,8 +555,23 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
             <div className="workspace-destinations">
               <button type="button" onClick={() => navigate("types")}><SlidersHorizontal size={16}/><span><strong>Client types</strong><span>Choose the tools each type uses.</span></span><ChevronRight size={14}/></button>
               <button type="button" onClick={() => navigate("profiles")}><ListFilter size={16}/><span><strong>Project rules</strong><span>Choose the client types available in each project.</span></span><ChevronRight size={14}/></button>
+              <button type="button" onClick={() => navigate("projects")}><Folders size={16}/><span><strong>Projects</strong><span>Add existing folders to the project picker.</span></span><ChevronRight size={14}/></button>
             </div>
             <details className="workspace-more"><summary>More settings</summary><div className="workspace-destinations workspace-secondary-destinations">{pages.filter((item) => ["folders", "resources", "catalog", "recovery"].includes(item.id)).map(({ id, title, icon: Icon }) => <button type="button" key={id} onClick={() => navigate(id)}><Icon size={15}/><span><strong>{title}</strong></span><ChevronRight size={14}/></button>)}</div></details>
+          </>}
+          {page === "projects" && <>
+            <section className="settings-group">
+              <h4>Projects in the picker</h4>
+              <p className="workspace-scope">The project picker lists folders created in Pepper. Existing folders stay on disk until you add them here.</p>
+              {pickerProjects.length ? <div className="workspace-project-list">{pickerProjects.map((project) => <div className="workspace-project-show" key={project.path}><span>{project.name.replace(/_/g, " ")}</span></div>)}</div> : <p className="workspace-scope">No Pepper projects are in the picker yet.</p>}
+            </section>
+            <section className="settings-group">
+              <h4>Add an existing project</h4>
+              <p className="workspace-scope">Use this for folders that were created before Pepper started marking new projects.</p>
+              {addableProjects.length ? <div className="workspace-addable-projects">{addableProjects.map((project) => <div className="workspace-project-show" key={project.path}><span>{project.name.replace(/_/g, " ")}</span><button type="button" className="ghost" disabled={Boolean(addingProjectPath) || dirty} onClick={() => void addExistingProject(project)}>{addingProjectPath === project.path ? "Adding…" : "Add"}</button></div>)}</div> : <p className="workspace-scope">Every workspace folder is already in the picker, or there are no other folders to add.</p>}
+              {dirty && <p className="workspace-scope">Save or discard workspace changes before adding a project.</p>}
+              {projectListError && <p className="workspace-error" role="alert">{projectListError}</p>}
+            </section>
           </>}
           {page === "catalog" && draft && <>
             <section className="settings-group"><h4>Project catalog</h4><p className="workspace-scope">Shared names offered when creating a new project folder.</p><div className="workspace-project-show-add"><input value={newProjectShowName} onChange={(event) => setNewProjectShowName(event.target.value)} placeholder="Add project name" aria-label="Add project name" disabled={!writable}/><button type="button" className="ghost" disabled={!writable || !newProjectShowName.trim() || draft.projectShowNames.some((name) => name.toLowerCase() === newProjectShowName.trim().toLowerCase())} onClick={() => { const name = newProjectShowName.trim(); if (!name) return; updateDraft((current) => ({ ...current, projectShowNames: [...current.projectShowNames, name].sort((a, b) => a.localeCompare(b)) })); setNewProjectShowName(""); }}><Plus size={13}/> Add</button></div><div className="workspace-project-list">{draft.projectShowNames.map((name) => <div className="workspace-project-show" key={name}><span>{name}</span><button type="button" aria-label={`Remove ${name}`} title={`Remove ${name}`} disabled={!writable} onClick={() => updateDraft((current) => ({ ...current, projectShowNames: current.projectShowNames.filter((item) => item !== name) }))}><X size={13}/></button></div>)}</div></section>
