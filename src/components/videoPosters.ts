@@ -1,4 +1,3 @@
-import {convertFileSrc} from '@tauri-apps/api/core';
 import {createPosterCache} from './posterCache';
 import {previewPreparation} from './previewPreparation';
 
@@ -18,7 +17,7 @@ export function captureVideoPoster(video:HTMLVideoElement):string|undefined {
 }
 
 async function loadPoster(path:string,signal:AbortSignal):Promise<string> {
-  await previewPreparation.prepare(path);
+  const src=await previewPreparation.prepare(path);
   signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
     const video=document.createElement('video');
@@ -46,7 +45,7 @@ async function loadPoster(path:string,signal:AbortSignal):Promise<string> {
       }));
     };
     video.onerror=()=>finish();
-    video.src=convertFileSrc(path);video.load();
+    video.src=src;video.load();
   });
 }
 export const videoPosters=createPosterCache(loadPoster);

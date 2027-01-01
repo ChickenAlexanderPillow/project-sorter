@@ -59,8 +59,8 @@ export function CopyMediaPreview({ path, name }: { path: string; name: string })
       {failed ? <span>Preview unavailable for this file</span>
         : !kind ? <span>No preview available</span>
         : !prepared ? <span>Loading preview…</span>
-        : kind === 'video' ? <video ref={attachMedia} src={convertFileSrc(path)} playsInline preload="metadata" muted={muted} aria-label={name} {...events}/>
-        : kind === 'audio' ? <><AudioLines size={42} aria-hidden="true"/><audio ref={attachMedia} src={convertFileSrc(path)} preload="metadata" muted={muted} aria-label={name} {...events}/></>
+        : kind === 'video' ? <video ref={attachMedia} src={previewPreparation.playbackSrc(path)} playsInline preload="metadata" muted={muted} aria-label={name} {...events}/>
+        : kind === 'audio' ? <><AudioLines size={42} aria-hidden="true"/><audio ref={attachMedia} src={previewPreparation.playbackSrc(path)} preload="metadata" muted={muted} aria-label={name} {...events}/></>
         : <img src={convertFileSrc(path)} alt={name} loading="lazy" onError={() => setFailed(true)}/>}
     </div>
     <div className="pph-copy-playback">

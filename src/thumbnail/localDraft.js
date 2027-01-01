@@ -1,4 +1,5 @@
 import { previewPreparation } from "../components/previewPreparation";
+import { joinFsPath } from "../components/fsPath";
 // Dev-only drafts live in this WebView. Never send a real client path to the fixture writer.
 function transaction(mode, fn) {
   return new Promise((resolve, reject) => {
@@ -108,7 +109,7 @@ export function localDraft({
   const folder = projectRoot.split(/[\\/]/).filter(Boolean).at(-1) || "";
   const event = eventName(folder);
   const file = clean
-    ? clientPath + "\\03_EXPORTS\\" + clean.relative_path.replaceAll("/", "\\")
+    ? joinFsPath(clientPath, "03_EXPORTS", clean.relative_path)
     : "";
   const initial = {
     id: source,

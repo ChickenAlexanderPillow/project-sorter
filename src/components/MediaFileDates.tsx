@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { previewPreparation } from './previewPreparation';
 
 function formatDate(raw?: string | null, full = false) {
   if (!raw) return 'Unavailable';
@@ -19,7 +19,7 @@ export function MediaFileDates({ created, modified, className, path, kind }: { c
     if(!path||!['video','audio'].includes(kind||''))return;
     let active=true,probe:HTMLMediaElement|null=null;
     const read=async()=>{
-      try{await invoke('media_prepare_preview',{path});if(!active)return;probe=document.createElement(kind==='video'?'video':'audio');probe.preload='metadata';probe.onloadedmetadata=()=>{if(Number.isFinite(probe?.duration)&&probe!.duration>0)setDuration(probe!.duration);};probe.onerror=()=>setDuration(null);probe.src=convertFileSrc(path);probe.load();}catch{/* Unavailable media keeps the compact placeholder. */}
+      try{const src=await previewPreparation.prepare(path);if(!active)return;probe=document.createElement(kind==='video'?'video':'audio');probe.preload='metadata';probe.onloadedmetadata=()=>{if(Number.isFinite(probe?.duration)&&probe!.duration>0)setDuration(probe!.duration);};probe.onerror=()=>setDuration(null);probe.src=src;probe.load();}catch{/* Unavailable media keeps the compact placeholder. */}
     };
     const node=host.current;if(!node)return;
     const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();void read();}});observer.observe(node);

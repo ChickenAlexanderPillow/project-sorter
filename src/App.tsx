@@ -28,7 +28,7 @@ import { type HuddleTemplate } from "./components/InterviewTypeSelect";
 import { memo, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, MouseEvent, RefObject, Dispatch, SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { LazyStore } from "@tauri-apps/plugin-store";
 import { cursorPosition, getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
@@ -40,7 +40,8 @@ import { prepareUpdate } from "./components/prepareUpdate";
 import { check } from "@tauri-apps/plugin-updater";
 import type { PepperUpdate } from "./components/updateProgress";
 import { UpdateDialog } from "./components/UpdateDialog";
-import { InlineVideoPlayer } from "./components/InlineVideoPlayer";
+import { PlaybackVideoPlayer } from "./components/usePlaybackSrc";
+import { joinFsPath } from "./components/fsPath";
 import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
 import { ArrowUpDown, ArrowUpRight, Bell, Columns3, List, Clapperboard, CloudUpload, Copy, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Settings2, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { useProjectSeasons } from "./components/MariyaSeasonSelect";
@@ -317,7 +318,7 @@ function reviewStatus(client: ClientInfo, latestApprovalVersion: ExportVersion |
   frameIoProgress: Record<string, FrameIoProgress>, frameIoBusyPath: string | null,
   frameIoConfig: {accountId: string; projectId: string}) {
   const latestApprovalPath = latestApprovalVersion
-    ? `${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${latestApprovalVersion.relative_path.replace(/[\\/]+/g, "\\")}`
+    ? joinFsPath(client.path, "03_EXPORTS", latestApprovalVersion.relative_path)
     : null;
   const latestFrameIoProgress = latestApprovalPath ? frameIoProgress[latestApprovalPath] : undefined;
   const latestFrameIoRecord = latestApprovalVersion?.frameio;
@@ -629,7 +630,7 @@ const ClientListRow = memo(function ClientListRow({
     (item) => item.relative_path === selectedVersion,
   ) ?? candidate?.copy ?? playableApprovalVersions[0];
   const selectedApprovalPath = selectedApprovalVersion
-    ? `${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${selectedApprovalVersion.relative_path.replace(/[\\/]+/g, "\\")}`
+    ? joinFsPath(client.path, "03_EXPORTS", selectedApprovalVersion.relative_path)
     : null;
   const pendingApprovalEntry = creatingApprovalVersion && exports.approval_progress_version !== null
     ? (
@@ -841,9 +842,9 @@ const ClientListRow = memo(function ClientListRow({
       ) : (
         <div className="version-browser">
           <article className="export-preview" aria-label={`V${selectedApprovalVersion.version} preview: ${selectedApprovalVersion.filename}`}>
-            <InlineVideoPlayer
+            <PlaybackVideoPlayer
               className="approval-video-player"
-              src={convertFileSrc(selectedApprovalPath)}
+              path={selectedApprovalPath}
               onContextMenu={(event) => {
                 const player = event.currentTarget.querySelector("video");
                 const video = ((event.target as HTMLElement).closest("video") ?? player) as HTMLVideoElement | null;
@@ -4303,7 +4304,7 @@ export default function App() {
           {(() => {
             const cleanVersion = pendingPromotion.export_status.versions.find(version=>version.version===pendingPromotion.export_status.latest_version);
             const previewClip = promotionClips.find(clip=>clip.path===promotionClipPreview);
-            const cleanPath = cleanVersion ? `${pendingPromotion.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${cleanVersion.relative_path.replace(/[\\/]+/g, "\\")}` : null;
+            const cleanPath = cleanVersion ? joinFsPath(pendingPromotion.path, "03_EXPORTS", cleanVersion.relative_path) : null;
             const previewPath = previewClip?.path ?? cleanPath;
             const filename = pendingPromotion.export_status.latest_filename ?? "";
             const output = pendingPromotion.name + "_FINAL" + filename.slice(filename.lastIndexOf("."));
@@ -4314,7 +4315,7 @@ export default function App() {
                 {previewClip && <button className="publish-edit" onClick={()=>setPromotionClipPreview(null)}>Back to V{cleanVersion?.version}</button>}
               </h3>
               <article className="export-preview promotion-preview">
-                {previewPath?<div className="clip-review-stage promotion-review-stage"><InlineVideoPlayer key={previewPath} className="promotion-video-player" src={convertFileSrc(previewPath)}/></div>:<p className="promotion-preview-empty">Clean master unavailable. Refresh exports.</p>}
+                {previewPath?<div className="clip-review-stage promotion-review-stage"><PlaybackVideoPlayer key={previewPath} className="promotion-video-player" path={previewPath}/></div>:<p className="promotion-preview-empty">Clean master unavailable. Refresh exports.</p>}
               </article>
               <div className="publish-filename">{previewClip ? "Clip · " + previewClip.name : output}</div>
               </section>

@@ -24,6 +24,8 @@ mod restream;
 mod studio_mail;
 mod ingest;
 mod media_browser;
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+mod media_playback;
 mod client_files;
 mod edit_project;
 mod media_drop;

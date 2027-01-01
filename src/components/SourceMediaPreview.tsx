@@ -36,6 +36,6 @@ function PreparedMedia({path,onReady,onError,seekTo,onPlaybackTimeChange,onAddTi
     return()=>{active=false;};
   },[path]);
   if(!prepared)return <div className="ig-preview-placeholder"/>;
-  const kind=mediaKind(path),src=convertFileSrc(path);
+  const kind=mediaKind(path),src=kind==='image'?convertFileSrc(path):previewPreparation.playbackSrc(path);
   return kind==='video'?<InlineVideoPlayer compact poster={poster} posterPath={path} src={src} onReady={onReady} onError={onError} seekTo={seekTo} onPlaybackTimeChange={onPlaybackTimeChange} timelineMarkers={timelineMarkers} onScrub={onScrub} markerFocusRequest={markerFocusRequest} onAddTimestamp={onAddTimestamp} expanded={expanded} onToggleExpanded={onToggleExpanded}/>:kind==='audio'?<InlineAudioPlayer expanded={expanded} onToggleExpanded={onToggleExpanded} src={src} onReady={onReady} onError={onError} seekTo={seekTo} onPlaybackTimeChange={onPlaybackTimeChange} timelineMarkers={timelineMarkers} onScrub={onScrub} markerFocusRequest={markerFocusRequest} onAddTimestamp={onAddTimestamp}/>:<img className="pepper-media-visual" alt={path.split(/[\\/]/).pop()||'Selected image'} src={src} onLoad={onReady} onError={onError}/>;
 }

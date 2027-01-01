@@ -89,8 +89,10 @@ pub async fn media_resolve_files(paths: Vec<String>) -> Result<Vec<MediaEntry>, 
 }
 
 #[tauri::command]
-pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Result<(), String> {
+pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(not(windows))]
+        let path = path.replace('\\', "/");
         let path = PathBuf::from(path);
         if media_kind(&path).is_none() || !path.is_file() {
             return Err("This recording is unavailable for preview.".into());
@@ -99,7 +101,18 @@ pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Resul
         let canonical = path.canonicalize().map_err(|e| e.to_string())?;
         let scope = app.asset_protocol_scope();
         scope.allow_file(&path).map_err(|e| e.to_string())?;
-        scope.allow_file(canonical).map_err(|e| e.to_string())
+        scope.allow_file(&canonical).map_err(|e| e.to_string())?;
+        // WKWebView cannot play truncated asset-protocol ranges. Serve Mac media
+        // over loopback HTTP so the player receives each requested range in full.
+        #[cfg(target_os = "macos")]
+        {
+            return crate::media_playback::playback_url(&canonical);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = canonical;
+            Ok(String::new())
+        }
     })
     .await
     .map_err(|e| e.to_string())?
