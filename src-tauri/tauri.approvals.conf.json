@@ -1,6 +1,6 @@
 {
   "bundle": {
-    "resources": ["resources/media-tools/*", "resources/approvals/*", "resources/audio/*", "resources/audio-runtime/**/*"],
+    "resources": ["resources/media-tools/*", "resources/approvals/*", "resources/audio/*", "resources/audio-runtime/"],
     "windows": {
       "nsis": {
         "compression": "zlib"

@@ -227,6 +227,28 @@ def make_executable(path: Path) -> None:
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+def materialize_symlinks(root: Path) -> None:
+    """Replace file symlinks with copies so Tauri resource staging and install keep a regular tree.
+
+    Python-build-standalone ships python3 -> python3.12 and similar links. Pepper's
+    installer copies manifest paths with fs::copy, and runtime verification rejects
+    unexpected symlink entries. Content hashes stay the same because the pin already
+    follows those links.
+    """
+    links = [path for path in root.rglob("*") if path.is_symlink()]
+    for path in links:
+        if path.is_dir():
+            raise SystemExit(f"Refusing directory symlink in audio runtime: {path}")
+        target = path.resolve()
+        if not target.is_file():
+            raise SystemExit(f"Broken audio runtime symlink: {path}")
+        tmp = path.with_name(path.name + ".materialized")
+        shutil.copy2(target, tmp)
+        path.unlink()
+        tmp.replace(path)
+        make_executable(path)
+
+
 def assemble(platform_id: str, cache: Path, dest: Path) -> str:
     if dest.exists():
         shutil.rmtree(dest)
@@ -265,6 +287,7 @@ def assemble(platform_id: str, cache: Path, dest: Path) -> str:
         python_bin = dest / "python" / "bin" / "python3"
         make_executable(python_bin)
         make_executable(dest / "python" / "bin" / "python3.12")
+        materialize_symlinks(dest)
     elif platform_id == "linux-x64":
         # Local verification uses the host interpreter; ship packages are Mac/Windows.
         pass
@@ -282,13 +305,23 @@ def assemble(platform_id: str, cache: Path, dest: Path) -> str:
     return digest
 
 
-def runtime_matches_pin(platform_id: str, dest: Path) -> bool:
+def runtime_ready(platform_id: str, dest: Path) -> bool:
     runtime = dest / "runtime.json"
     pin_path = PIN_FILES.get(platform_id)
     if not runtime.is_file() or pin_path is None or not pin_path.is_file():
         return False
+    if not (dest / "denoiser.onnx").is_file():
+        return False
+    if platform_id.startswith("macos-") and not (dest / "python" / "bin" / "python3").is_file():
+        return False
+    if platform_id == "windows-x64" and not (dest / "python" / "python.exe").is_file():
+        return False
     expected = pin_path.read_text(encoding="utf-8").strip()
-    return bool(expected) and sha256_file(runtime) == expected
+    if not expected or sha256_file(runtime) != expected:
+        return False
+    if platform_id.startswith("macos-") and any(path.is_symlink() for path in dest.rglob("*")):
+        return False
+    return True
 
 
 def zip_package(src: Path, dest: Path) -> int:
@@ -324,7 +357,7 @@ def main() -> int:
     report = []
     for platform_id in platforms:
         dest = TAURI / "resources" / "audio-runtime" / platform_id
-        if args.ensure and runtime_matches_pin(platform_id, dest):
+        if args.ensure and runtime_ready(platform_id, dest):
             digest = sha256_file(dest / "runtime.json")
             print(
                 json.dumps(
@@ -338,6 +371,34 @@ def main() -> int:
                 )
             )
             continue
+        if (
+            args.ensure
+            and platform_id.startswith("macos-")
+            and (dest / "runtime.json").is_file()
+            and (dest / "denoiser.onnx").is_file()
+        ):
+            pin_path = PIN_FILES.get(platform_id)
+            expected = pin_path.read_text(encoding="utf-8").strip() if pin_path and pin_path.is_file() else ""
+            if expected and sha256_file(dest / "runtime.json") == expected:
+                materialize_symlinks(dest)
+                digest = write_runtime(dest, platform_id)
+                if digest != expected:
+                    raise SystemExit(
+                        f"{platform_id} runtime.json {digest} does not match pin {expected}"
+                    )
+                print(
+                    json.dumps(
+                        {
+                            "platform": platform_id,
+                            "runtime_sha256": digest,
+                            "path": str(dest),
+                            "ensured": True,
+                            "materialized": True,
+                        },
+                        indent=2,
+                    )
+                )
+                continue
         digest = assemble(platform_id, cache, dest)
         installed = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file())
         compressed = None

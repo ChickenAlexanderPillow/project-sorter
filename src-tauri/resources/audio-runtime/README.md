@@ -8,9 +8,9 @@ python3 scripts/fetch-audio-runtime.py
 ```
 
 On macOS, `pnpm tauri dev` and `pnpm tauri build` restore the runtime when it is
-missing or the pin does not match. `scripts/fetch-macos-media-tools.sh` also
-runs that fetch. Each platform package is pinned by the SHA-256 of its
-`runtime.json`:
+missing, the pin does not match, or the Mac Python tree still contains file
+symlinks. `scripts/fetch-macos-media-tools.sh` also runs that fetch. Each
+platform package is pinned by the SHA-256 of its `runtime.json`:
 
 - `src-tauri/audio-runtime-windows-x64.sha256`
 - `src-tauri/audio-runtime-macos-arm64.sha256`

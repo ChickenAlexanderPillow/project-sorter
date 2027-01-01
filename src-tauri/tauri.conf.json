@@ -54,7 +54,7 @@
         "installerHooks": "./update-hooks.nsh"
       }
     },
-    "resources": ["resources/media-tools/*", "resources/audio/*", "resources/audio-runtime/**/*"],
+    "resources": ["resources/media-tools/*", "resources/audio/*", "resources/audio-runtime/"],
     "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "icon": [

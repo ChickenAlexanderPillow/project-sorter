@@ -62,6 +62,7 @@ fn main() {
         None
     };
     if let Some((runtime, pin_file)) = audio_pin {
+        println!("cargo:rerun-if-changed=resources/audio-runtime");
         println!("cargo:rerun-if-changed={runtime}");
         println!("cargo:rerun-if-changed={pin_file}");
         let expected = std::fs::read_to_string(pin_file)

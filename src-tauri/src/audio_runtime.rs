@@ -70,21 +70,31 @@ fn package_share() -> PathBuf {
     }
 }
 
-fn bundled_runtime() -> Option<PathBuf> {
+fn runtime_complete(path: &Path) -> bool {
+    path.join("runtime.json").is_file() && path.join("denoiser.onnx").is_file()
+}
+
+fn bundled_runtime_candidates() -> Vec<PathBuf> {
     let leaf = format!("resources/audio-runtime/{}", platform_id());
+    let stripped = format!("audio-runtime/{}", platform_id());
     let mut candidates = Vec::new();
-    if cfg!(debug_assertions) {
-        candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(&leaf));
-    }
+    // Local Mac checkouts keep the fetched package in src-tauri, including release
+    // binaries launched from that tree. Camera-sync already searches this path.
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(&leaf));
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join(&leaf));
             candidates.push(dir.join("..").join("Resources").join(&leaf));
+            candidates.push(dir.join("..").join("Resources").join(&stripped));
         }
     }
     candidates
+}
+
+fn bundled_runtime() -> Option<PathBuf> {
+    bundled_runtime_candidates()
         .into_iter()
-        .find(|path| path.join("runtime.json").is_file())
+        .find(|path| runtime_complete(path))
 }
 
 fn install_source() -> Result<PathBuf> {
@@ -197,7 +207,13 @@ fn verify_files(root: &Path, install: bool, mut report: impl FnMut(usize)) -> Re
             .map_err(err)?
             .to_string_lossy()
             .replace('\\', "/");
-        if !e.file_type().is_file() || name != "runtime.json" && !files.contains_key(&name) {
+        if name.split('/').any(|part| part == "__pycache__") || name.ends_with(".pyc") {
+            continue;
+        }
+        // File symlinks are part of the Mac Python layout. WalkDir reports them as
+        // non-files unless they are followed; hash() already reads the target bytes.
+        let regular = e.file_type().is_file() || (e.path().is_symlink() && e.path().is_file());
+        if !regular || name != "runtime.json" && !files.contains_key(&name) {
             return Err(format!("Unexpected runtime file {name}. Repair audio."));
         }
     }
@@ -470,6 +486,7 @@ pub fn worker_command(root: &Path) -> Result<std::process::Command> {
         cmd.arg(&packaged);
         cmd.env("PEPPER_AUDIO_RUNTIME", root);
         cmd.env("PEPPER_DENOISER_MODEL", root.join("denoiser.onnx"));
+        cmd.env("PYTHONDONTWRITEBYTECODE", "1");
         cmd.env(
             "PYTHONPATH",
             root.join("site-packages").to_string_lossy().as_ref(),
@@ -523,16 +540,21 @@ fn macos_worker_script() -> Result<PathBuf> {
     if debug.is_file() {
         return Ok(debug);
     }
-    let installed = std::env::current_exe()
+    let exe_dir = std::env::current_exe()
         .map_err(err)?
         .parent()
         .ok_or("Application folder unavailable")?
-        .join("resources/audio/pepper_audio_macos.py");
-    if installed.is_file() {
-        Ok(installed)
-    } else {
-        Err("The macOS audio worker is missing from this Pepper build.".into())
+        .to_path_buf();
+    for candidate in [
+        exe_dir.join("resources/audio/pepper_audio_macos.py"),
+        exe_dir.join("../Resources/resources/audio/pepper_audio_macos.py"),
+        exe_dir.join("../Resources/audio/pepper_audio_macos.py"),
+    ] {
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
     }
+    Err("The macOS audio worker is missing from this Pepper build.".into())
 }
 
 #[cfg(test)]

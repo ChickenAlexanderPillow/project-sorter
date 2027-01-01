@@ -116,7 +116,7 @@ The Windows build outputs an NSIS installer. A macOS build uses `src-tauri/tauri
 scripts/fetch-macos-media-tools.sh
 ```
 
-macOS microphone sync uses the bundled Python worker. Camera sync uses the helper installed by that script. Cleanup uses the bundled Resemble denoiser. The denoiser binaries stay out of Git and are pinned by `runtime.json` SHA-256. On macOS, `pnpm tauri dev` and `pnpm tauri build` restore that runtime when `runtime.json` is missing or does not match the pin. Windows setup copies the same trimmed package; the 4.4 GB NAS CUDA tree is no longer the default install. Distribution still needs an Apple Developer ID, code signing, and notarization; this repository does not contain those credentials.
+macOS microphone sync uses the bundled Python worker. Camera sync uses the helper installed by that script. Cleanup uses the bundled Resemble denoiser. The denoiser binaries stay out of Git and are pinned by `runtime.json` SHA-256. On macOS, `pnpm tauri dev` and `pnpm tauri build` restore that runtime when `runtime.json` is missing, does not match the pin, or the Mac Python tree still contains file symlinks. Windows setup copies the same trimmed package; the 4.4 GB NAS CUDA tree is no longer the default install. Distribution still needs an Apple Developer ID, code signing, and notarization; this repository does not contain those credentials.
 
 Windows packaging still needs the audio runtime fetch before `tauri build` or `cargo test`. Mac `cargo test` also needs the runtime present:
 

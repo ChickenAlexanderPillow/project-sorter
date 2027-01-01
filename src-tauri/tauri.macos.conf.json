@@ -35,7 +35,7 @@
       "resources/media-tools/*",
       "resources/darwin-media-tools/*",
       "resources/audio/*",
-      "resources/audio-runtime/**/*",
+      "resources/audio-runtime/",
       "resources/camera-sync/"
     ],
     "createUpdaterArtifacts": true,

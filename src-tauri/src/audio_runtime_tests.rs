@@ -132,6 +132,76 @@ fn real_incremental_upgrade() {
     assert_eq!(config(dir).unwrap()["active"], next["active"]);
 }
 
+#[test]
+fn bundled_runtime_search_includes_checkout_and_mac_resource_dirs() {
+    let leaf = format!("resources/audio-runtime/{}", platform_id());
+    let candidates = bundled_runtime_candidates();
+    assert!(
+        candidates
+            .iter()
+            .any(|path| path == &Path::new(env!("CARGO_MANIFEST_DIR")).join(&leaf)),
+        "local checkout package must be searchable: {candidates:?}"
+    );
+    assert!(
+        candidates.iter().any(|path| path.ends_with(&leaf)),
+        "copied resource package must be searchable: {candidates:?}"
+    );
+    assert!(
+        candidates.iter().any(|path| {
+            path.ends_with(format!("Resources/resources/audio-runtime/{}", platform_id()))
+                || path
+                    .to_string_lossy()
+                    .contains(&format!("Resources/resources/audio-runtime/{}", platform_id()))
+        }),
+        "macOS app Resources package must be searchable: {candidates:?}"
+    );
+}
+
+#[test]
+fn runtime_complete_requires_manifest_and_denoiser() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    assert!(!runtime_complete(root));
+    fs::write(root.join("runtime.json"), b"{}").unwrap();
+    assert!(!runtime_complete(root));
+    fs::write(root.join("denoiser.onnx"), b"onnx").unwrap();
+    assert!(runtime_complete(root));
+}
+
+#[test]
+fn verify_walk_accepts_python_file_symlinks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("python/bin")).unwrap();
+    fs::write(root.join("python/bin/python3.12"), b"python").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("python3.12", root.join("python/bin/python3")).unwrap();
+    #[cfg(windows)]
+    fs::write(root.join("python/bin/python3"), b"python").unwrap();
+    let files = [
+        "python/bin/python3.12".to_string(),
+        "python/bin/python3".to_string(),
+    ]
+    .into_iter()
+    .collect::<std::collections::BTreeSet<_>>();
+    for entry in walkdir::WalkDir::new(root) {
+        let entry = entry.unwrap();
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        let name = entry
+            .path()
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let regular =
+            entry.file_type().is_file() || (entry.path().is_symlink() && entry.path().is_file());
+        assert!(regular, "{name} should count as a runtime file");
+        assert!(files.contains(&name), "unexpected {name}");
+    }
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn dev_update_does_not_switch_installed_pepper() {
