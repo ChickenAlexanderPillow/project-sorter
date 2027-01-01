@@ -191,7 +191,7 @@ Export the clean video to the client's **03_EXPORTS** folder. Wait for the revie
 ## Frame.io links
 <!-- frameio -->
 
-Go to **Approval → Main video**. Check the client and play the latest version before sharing it. If Pepper asks you to connect Frame.io, open **Settings → Integrations** and check the account and project.
+Frame.io is optional. Pepper runs without it. If you use review links, go to **Approval → Main video**. Check the client and play the latest version before sharing it. To connect Frame.io, open **Settings → Integrations**, add the Adobe Client ID and scopes, then choose the account and project.
 
 ### Send for review
 

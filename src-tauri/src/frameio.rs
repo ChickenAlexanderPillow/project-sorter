@@ -24,8 +24,6 @@ use uuid::Uuid;
 
 const API: &str = "https://api.frame.io/v4";
 const IMS: &str = "https://ims-na1.adobelogin.com/ims";
-const PEPPER_FRAMEIO_ACCOUNT_ID: &str = "e44a308c-5a20-4f8b-ba14-f56d0fb8c50c";
-const PEPPER_FRAMEIO_ACCOUNT_NAME: &str = "Callum's Account";
 pub const REDIRECT_URI: &str = "adobe+4694cbd42914a67015f420c3d5241c8540f26611://adobeid/5bfe79c1be7d40af8ed450499e30c2c7";
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -119,6 +117,23 @@ struct OAuthTokens {
     expires_in: Option<u64>,
 }
 
+fn configured_value(value: &str) -> Option<&str> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() { None } else { Some(trimmed) }
+}
+
+fn require_frameio_client(client_id: &str) -> Result<&str, String> {
+    configured_value(client_id).ok_or_else(|| "Frame.io is not configured.".to_string())
+}
+
+fn require_frameio_account(account_id: &str) -> Result<&str, String> {
+    configured_value(account_id).ok_or_else(|| "Select a Frame.io account.".to_string())
+}
+
+fn require_frameio_project(project_id: &str) -> Result<&str, String> {
+    configured_value(project_id).ok_or_else(|| "Select a Frame.io project.".to_string())
+}
+
 fn token_entry(client_id: &str, suffix: &str) -> Result<Entry, String> {
     Entry::new("Pepper.FrameIO", &format!("{client_id}:{suffix}"))
         .map_err(|error| format!("Unable to access the OS credential store: {error}"))
@@ -140,6 +155,7 @@ fn save_tokens(client_id: &str, tokens: &OAuthTokens) -> Result<(), String> {
 }
 
 async fn access_token(client_id: &str) -> Result<String, String> {
+    let client_id = require_frameio_client(client_id)?;
     let access = token_entry(client_id, "access")?.get_password().ok();
     let expiry = token_entry(client_id, "expires")?.get_password().ok().and_then(|value| value.parse::<u64>().ok());
     if let (Some(access), Some(expiry)) = (access, expiry) {
@@ -459,18 +475,19 @@ fn option_from(value: &Value, workspace_name: Option<String>) -> Option<FrameIoO
 
 #[tauri::command]
 pub async fn frameio_list_accounts(client_id: String) -> Result<Vec<FrameIoOption>, String> {
+    if configured_value(&client_id).is_none() {
+        return Ok(Vec::new());
+    }
     let token = access_token(&client_id).await?;
     let client = Client::new();
     let accounts = list_api_data(&client, &token, format!("{API}/accounts?page_size=100")).await?;
-    Ok(accounts.iter()
-        .filter(|item| item.get("id").and_then(Value::as_str) == Some(PEPPER_FRAMEIO_ACCOUNT_ID)
-            && item.get("name").and_then(Value::as_str)
-                .or_else(|| item.get("display_name").and_then(Value::as_str)) == Some(PEPPER_FRAMEIO_ACCOUNT_NAME))
-        .filter_map(|item| option_from(item, None)).collect())
+    Ok(accounts.iter().filter_map(|item| option_from(item, None)).collect())
 }
 
 #[tauri::command]
 pub async fn frameio_get_storage(client_id: String, account_id: String) -> Result<FrameIoStorage, String> {
+    let client_id = require_frameio_client(&client_id)?.to_string();
+    let account_id = require_frameio_account(&account_id)?.to_string();
     let token = access_token(&client_id).await?;
     let client = Client::new();
     // Frame.io V4 exposes account storage fields on GET /accounts; the
@@ -488,8 +505,8 @@ pub async fn frameio_get_storage(client_id: String, account_id: String) -> Resul
 
 #[tauri::command]
 pub async fn frameio_list_projects(client_id: String, account_id: String) -> Result<Vec<FrameIoOption>, String> {
-    if account_id != PEPPER_FRAMEIO_ACCOUNT_ID {
-        return Err("The selected Frame.io account is not Callum's shared account. Select the shared account to continue.".into());
+    if configured_value(&client_id).is_none() || configured_value(&account_id).is_none() {
+        return Ok(Vec::new());
     }
     let token = access_token(&client_id).await?;
     let client = Client::new();
@@ -702,12 +719,12 @@ pub async fn frameio_upload(
     production_project_path: String,
     client_key: String,
 ) -> Result<SharedRecord, String> {
-    if account_id != PEPPER_FRAMEIO_ACCOUNT_ID {
-        return Err("Frame.io upload blocked: select Callum's Account.".into());
-    }
+    require_frameio_client(&client_id)?;
+    require_frameio_account(&account_id)?;
+    require_frameio_project(&project_id)?;
     let allowed_projects = frameio_list_projects(client_id.clone(), account_id.clone()).await?;
     if !allowed_projects.iter().any(|project| project.id == project_id) {
-        return Err("Frame.io upload blocked: Pepper could not verify that this project belongs to Callum's Account.".into());
+        return Err("Frame.io upload blocked: Pepper could not verify that this project belongs to the selected account.".into());
     }
     let path = PathBuf::from(&approval_path).canonicalize().map_err(|error| format!("Approval copy is unavailable: {error}"))?;
     if path.parent().and_then(Path::file_name).is_none_or(|name| !name.to_string_lossy().eq_ignore_ascii_case("APPROVAL")) {
@@ -912,12 +929,12 @@ pub async fn frameio_remove_upload(
     project_id: String,
     production_project_path: String,
 ) -> Result<(), String> {
-    if account_id != PEPPER_FRAMEIO_ACCOUNT_ID {
-        return Err("Frame.io removal blocked: select Callum's Account.".into());
-    }
+    require_frameio_client(&client_id)?;
+    require_frameio_account(&account_id)?;
+    require_frameio_project(&project_id)?;
     let allowed_projects = frameio_list_projects(client_id.clone(), account_id.clone()).await?;
     if !allowed_projects.iter().any(|project| project.id == project_id) {
-        return Err("Frame.io removal blocked: Pepper could not verify this project belongs to Callum's Account.".into());
+        return Err("Frame.io removal blocked: Pepper could not verify this project belongs to the selected account.".into());
     }
     let path = PathBuf::from(&approval_path).canonicalize().map_err(|error| format!("Approval copy is unavailable: {error}"))?;
     let parent = path.parent();
@@ -1218,6 +1235,18 @@ mod auth_tests {
         assert!(runtime.accept_auth_callback(&callback));
         assert_eq!(runtime.auth_callback.lock().unwrap().as_deref(), Some(callback.as_str()));
         assert!(!runtime.accept_auth_callback("adobe+wrong://adobeid/not-this-client?code=fake&state=fake"));
+    }
+
+    #[test]
+    fn unconfigured_frameio_ids_are_treated_as_absent() {
+        assert!(configured_value("").is_none());
+        assert!(configured_value("   ").is_none());
+        assert_eq!(configured_value(" account ").unwrap(), "account");
+        assert!(require_frameio_client("").unwrap_err().contains("not configured"));
+        assert!(require_frameio_account("").unwrap_err().contains("account"));
+        assert!(require_frameio_project("").unwrap_err().contains("project"));
+        assert_eq!(require_frameio_account("e44a308c-5a20-4f8b-ba14-f56d0fb8c50c").unwrap(), "e44a308c-5a20-4f8b-ba14-f56d0fb8c50c");
+        assert_eq!(require_frameio_account("another-account").unwrap(), "another-account");
     }
 
     #[test]

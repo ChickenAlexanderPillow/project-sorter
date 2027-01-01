@@ -35,6 +35,7 @@ type Props = {
   review: (client: ClientInfo, copy: ClientInfo["export_status"]["approval_versions"][number]) => {
     latestFrameIoBusy: boolean; latestFrameIoState?: string | null; approvalProgressPercent: number;
   };
+  frameIoEnabled?: boolean;
   onClientMenu?: (event: MouseEvent, client: ClientInfo, label: string) => void;
   visit: (project: Project, client: ClientInfo) => void;
 };
@@ -163,7 +164,7 @@ function Decision({client, report}: {client: ClientInfo; report:(key:string,valu
   return null;
 }
 
-export function WorkspaceBoard({order = "priority", active, opening, typeNames, currentRoot, currentClients, query, workspace, projects, manual, published, publishing, progress, pool, review, onClientMenu, visit}: Props) {
+export function WorkspaceBoard({order = "priority", active, opening, typeNames, currentRoot, currentClients, query, workspace, projects, manual, published, publishing, progress, pool, review, frameIoEnabled = false, onClientMenu, visit}: Props) {
   const approvalTimes = useApprovalTimes();
   const {snapshots, errors, loaded} = useBoardScan(projects, active, currentClients?.length ? currentRoot : "");
   const legacyRows = useMemo(() => import.meta.env.DEV && active
@@ -228,11 +229,11 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
       else if (pair) {
         const decision = decisions[pair.key];
         const upload = review(client, pair.copy);
-        group = upload.latestFrameIoBusy ? "Uploading" : decision === "approved" ? "Ready to publish"
+        group = frameIoEnabled && upload.latestFrameIoBusy ? "Uploading" : decision === "approved" ? "Ready to publish"
           : decision === "error" ? "Needs attention"
-          : upload.latestFrameIoState === "ready" ? "With client"
-          : decision ? "Send for review" : "Checking approval";
-        if (upload.latestFrameIoBusy) {
+          : frameIoEnabled && upload.latestFrameIoState === "ready" ? "With client"
+          : decision ? (frameIoEnabled ? "Send for review" : "Checking approval") : "Checking approval";
+        if (frameIoEnabled && upload.latestFrameIoBusy) {
           percent = upload.approvalProgressPercent;
           detail = "Uploading";
         } else if (!decision) detail = "Checking approval";

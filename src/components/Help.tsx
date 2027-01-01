@@ -63,7 +63,7 @@ const shortcuts: [Topic, string, string][] = [
   ["client", "New client", "Companies, guests and bookings"],
   ["import", "Import media", "Choose files and check the transfer"],
   ["files", "Editing", "Projects, media and shared notes"],
-  ["frameio", "Send for review", "Share a version through Frame.io"],
+  ["frameio", "Send for review", "Optional Frame.io review links"],
   ["thumbnail", "Delivery", "Artwork, description and transcript"],
   ["publish", "Publish the final", "Check the video, clips and destination"],
 ];
