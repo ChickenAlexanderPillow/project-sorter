@@ -16,6 +16,7 @@ import {
 } from './audioQueue';
 import { AudioSetup, Panel, Warnings } from './AudioTools';
 import { audioActions, draftAudio, microphone, suggestTake, type AudioMode } from './audioSelection';
+import { collapsePairedSelection } from './fileSelection';
 
 function Sponge() {
   return (
@@ -103,6 +104,7 @@ export function useAudioWorkspace(
   files: ClientAsset[] | undefined,
   selection: ClientAsset[],
   jump: (path: string) => void,
+  focus: string | null = null,
 ) {
   const pairs = usePairs(clientPath, files);
   const { info, jobs, progress, checking, paused } = useAudio(!!files);
@@ -126,17 +128,18 @@ export function useAudioWorkspace(
     if (menu.current) menu.current.open = false;
   }, [selectionKey]);
   const selected = new Set(selection.map((f) => f.path));
-  const actions = audioActions(selection, pairs);
+  const chosen = collapsePairedSelection(selection, pairs, focus);
+  const actions = audioActions(chosen, pairs);
   const current = jobs.filter((j) => active(j) && key(j.plan.clean_dir).startsWith(key(clientPath) + '/'));
   const pending = checking.filter((d) => d.clientPath === clientPath);
   const reserved = [...current.map((j) => j.plan.group || ''), ...pending.map((d) => d.group)];
-  const suggest = (mode: AudioMode) => suggestTake(selection, files || [], jobs, mode, reserved);
+  const suggest = (mode: AudioMode) => suggestTake(chosen, files || [], jobs, mode, reserved);
   const inFlight = (path: string) =>
     pending.some((d) => d.tracks.some((t) => t.path === path)) ||
     current.some((j) =>
       j.plan.tracks.some((t) => key(t.source.path) === key(path) || key(t.output) === key(path)),
     );
-  const busy = selection.some((f) => inFlight(f.path));
+  const busy = chosen.some((f) => inFlight(f.path));
   async function send(draft: AudioDraft, approval?: AudioReview) {
     if (menu.current) menu.current.open = false;
     if (!info?.installed || info.disabled) {
@@ -154,7 +157,7 @@ export function useAudioWorkspace(
       else fail(e);
     }
   }
-  function run(mode: AudioMode, inputs = selection, again = false, wet = 100) {
+  function run(mode: AudioMode, inputs = chosen, again = false, wet = 100) {
     const groupName = mode === 'clean' ? '' : group.trim() || suggest(mode);
     void send(draftAudio(clientPath, inputs, mode, groupName, wet, again));
   }
@@ -228,18 +231,18 @@ export function useAudioWorkspace(
     ) : (
       <div className="au-batch">
         <small>
-          {selection.length} selected
+          {chosen.length} selected
           {actions.sync !== 'sync' && batchWet !== 100 ? ' · ' + batchWet + '% wet' : ''}
         </small>
         {actions.clean && (
-          <button disabled={busy} onClick={() => run('clean', selection, false, batchWet)}>
+          <button disabled={busy} onClick={() => run('clean', chosen, false, batchWet)}>
             Clean
           </button>
         )}
         <button
           className="au-primary"
           disabled={busy}
-          onClick={() => run(actions.sync, selection, false, batchWet)}
+          onClick={() => run(actions.sync, chosen, false, batchWet)}
         >
           {actions.sync === 'sync' ? 'Sync' : 'Clean & sync'}
         </button>

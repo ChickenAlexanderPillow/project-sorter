@@ -2,7 +2,7 @@ import type { ClientIdentity } from './clientIdentity';
 import { Fragment, useId, useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowUpRight, NotebookPen, ChartNoAxesGantt, Files, CircleAlert, FileVideo, FolderOpen, Headphones, Image, LoaderCircle, Package, RefreshCw, Search, SquarePen, X, PanelsTopLeft } from 'lucide-react';
-import { selectFilePaths } from './fileSelection';
+import { applyPairedSelection, selectFilePaths } from './fileSelection';
 import { startNativeFileDrag } from './nativeFileDrag';
 import { AudioCompare } from './AudioCompare';
 import { Reveal } from './AudioTools';
@@ -23,7 +23,7 @@ import { formatNoteTime as timestamp, parseNoteTime as timestampSeconds } from '
 import { markerMenu } from './NoteIssues';
 import { ClientEditNotes, type ClientNotePreview, type ClientNoteMarker } from './ClientEditNotes';
 
-import { clientRecordingFiles, clientOverlapGroups, clientAssetCategory, clientFileTooltip, type ClientAsset as Asset, type ClientRecordingAsset } from './clientFileGroups';
+import { clientRecordingFiles, clientOverlapGroups, clientAllMediaGroups, clientAssetCategory, clientFileTooltip, videoCounterpartPairs, type ClientAsset as Asset, type ClientRecordingAsset } from './clientFileGroups';
 import { RecordingTimeline, RecordingPill, type RecordingPlacement } from './RecordingTimeline';
 import type { RecordingMetadata } from './recordingGroups';
 import { gangPreviewFiles } from './gangPreview';
@@ -297,32 +297,37 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
   const gangFiles=gangPreviewEnabled&&displaySection==='video'&&gangMetadata?.key===intervalKey
     ?gangPreviewFiles(listing?.files||[],selected?.path||null,gangMetadata.data):[];
   const gangLoading=gangPreviewEnabled&&gangPreview&&displaySection==='video'&&selected?.kind==='video'&&selected.variant==='Raw'&&gangMetadata?.key!==intervalKey&&(listing?.files.filter(file=>file.kind==='video'&&file.variant==='Raw').length??0)>1;
-  const variantOrder=displaySection==='all'?['Projects','Video','Audio','Stills','Other']:displaySection==='video'?['Raw','Proxy']:displaySection==='audio'?['Synced','Clean','Raw','Music']:displaySection==='stills'?['Stills','Graphics']:['Stock'];
+  const variantOrder=displaySection==='video'?['Raw','Proxy']:displaySection==='audio'?['Synced','Clean','Raw','Music']:displaySection==='stills'?['Stills','Graphics']:['Stock'];
   const showIntervals=displaySection==='all'&&overlap&&intervals?.key===intervalKey;
-  const groups=showIntervals?clientOverlapGroups(visible):variantOrder.map(variant=>({variant,timeline:false,files:visible.filter(file=>(displaySection==='all'?clientAssetCategory(file):displaySection==='audio'&&synced(file)?'Synced':file.variant)===variant)})).filter(group=>group.files.length>0);
-  const ordered=groups.flatMap(group=>group.files.map(file=>file.path));
+  const audioView=displaySection==='audio'||displaySection==='all';
+  const groups=showIntervals?clientOverlapGroups(visible).map(group=>({...group,subgroups:undefined as {variant:string;files:ClientRecordingAsset[]}[]|undefined})):displaySection==='all'?clientAllMediaGroups(visible):variantOrder.map(variant=>({variant,timeline:false,files:visible.filter(file=>(displaySection==='audio'&&synced(file)?'Synced':file.variant)===variant),subgroups:undefined as {variant:string;files:ClientRecordingAsset[]}[]|undefined})).filter(group=>group.files.length>0);
+  const ordered=groups.flatMap(group=>(group.subgroups||[group]).flatMap(part=>part.files.map(file=>file.path)));
   const visibleVideoPaths=useVisibleVideoPaths(fileList,ordered.join('\0'));
   const visibleSelection=selectedPaths.filter(path=>ordered.includes(path));
   const audioPane=useRef<HTMLElement>(null);
   const resume=useRef<{path:string;time:number;playing:boolean;volume:number;muted:boolean}|null>(null);
-  const audioSelection=displaySection==='audio'?ordered.filter(p=>visibleSelection.includes(p)).map(p=>visible.find(f=>f.path===p)!):[];
-  const audio=useAudioWorkspace(clientPath,displaySection==='audio'?listing?.files:undefined,audioSelection,jumpAudio);
-  const match=selected&&visibleSelection.length===1&&visibleSelection[0]===selected.path?audio.pairs.get(selected.path):undefined;
+  const selectedFiles=ordered.filter(p=>visibleSelection.includes(p)).map(p=>visible.find(f=>f.path===p)!);
+  const audio=useAudioWorkspace(clientPath,audioView?listing?.files:undefined,audioView?selectedFiles.filter(microphone):[],jumpAudio,selectedPath);
+  const pairs=new Map([...videoCounterpartPairs(listing?.files||[]),...audio.pairs]);
+  const pairedSelection=visibleSelection.length===1||(visibleSelection.length===2&&!!selected&&pairs.get(selected.path)&&visibleSelection.includes(pairs.get(selected.path)!));
+  const match=selected&&pairedSelection?pairs.get(selected.path):undefined;
   function jumpAudio(path:string){
     const target=listing?.files.find(f=>f.path===path);
     if(!target)return;
     const media=audioPane.current?.querySelector('audio');
-    resume.current=media&&selected&&audio.pairs.get(selected.path)===path?{path,time:media.currentTime,playing:!media.paused,volume:media.volume,muted:media.muted}:null;
+    resume.current=media&&selected&&pairs.get(selected.path)===path?{path,time:media.currentTime,playing:!media.paused,volume:media.volume,muted:media.muted}:null;
     if(!ordered.includes(path))setQuery('');
-    setSelectedPath(path);setSelectedPaths([path]);selection.current.set('audio',path);selections.current.set('audio',[path]);anchor.current=path;
+    const next=applyPairedSelection([], [path], path, pairs, ordered);
+    setSelectedPath(path);setSelectedPaths(next);selection.current.set(displaySection,path);selections.current.set(displaySection,next);anchor.current=path;
     requestAnimationFrame(()=>{
       const row=Array.from(fileList.current?.querySelectorAll<HTMLButtonElement>('[data-preview-path]')||[]).find(el=>el.dataset.previewPath===path);
       row?.focus({preventScroll:true});row?.scrollIntoView({block:'nearest'});
     });
   }
   const choose=(file:Asset,extend=false,toggle=false)=>{
-    const next=selectFilePaths(selectedPaths,ordered,file.path,anchor.current,extend,toggle);
-    if(!extend&&!toggle&&match===file.path){jumpAudio(file.path);return next}
+    const picked=selectFilePaths(selectedPaths,ordered,file.path,anchor.current,extend,toggle);
+    if(!extend&&!toggle&&match===file.path){jumpAudio(file.path);return picked}
+    const next=audioView||displaySection==='video'?applyPairedSelection(selectedPaths,picked,file.path,pairs,ordered,toggle):picked;
     const focus=next.length&&!next.includes(file.path)?next[next.length-1]:file.path;
     if(focus!==resume.current?.path)resume.current=null;
     setSelectedPaths(next);selections.current.set(displaySection,next);
@@ -354,11 +359,13 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
     if(opening)return;setOpening(true);setError('');
     try{await invoke('client_files_open_project',{clientPath,path:file.path});}catch(error){setError(String(error));}finally{setOpening(false);}
   };
-  const fileRow=(file:ClientRecordingAsset,placement?:RecordingPlacement)=>{const Icon=file.kind==='project'?SquarePen:file.kind==='audio'?Headphones:file.kind==='image'?Image:FileVideo;const duplicate=(nameCounts.get(`${file.variant}/${file.name.toLowerCase()}`)||0)>1;const parent=duplicate?file.relative_path.replace(/[\\/][^\\/]*$/,''):'';const detail=parent&&parent!==file.name?parent:'';const fileButton=<button type="button" className={`cf-file ${visibleSelection.includes(file.path)?'selected':''} ${placement?'cf-interval-file':''}`} key={file.path} data-preview-path={file.path} data-preview-kind={file.kind} aria-pressed={visibleSelection.includes(file.path)} title={clientFileTooltip(file)} onContextMenu={event=>{if(!visibleSelection.includes(file.path))choose(file);onContextMenu(event,file.name,[...(displaySection==='audio'&&file.variant==='Raw'&&microphone(file)?audio.presets(file):[]),...(file.kind==='project'?[{label:projectAction(file.name),action:()=>void openProject(file)}]:[]),...(file.name.toLowerCase().endsWith('.prproj')?[{label:'Check media',action:()=>{onHealth(file.path);}}]:[]),...(['video','audio','image'].includes(file.kind)?[{label:'Change media type',action:()=>setMoving(file)}]:[]),{label:'Open file location',action:()=>void openFileLocation(file.path)}]);}} onPointerEnter={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onFocus={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onPointerDown={event=>pointerDown(event,file)} onPointerMove={pointerMove} onPointerUp={()=>{pointer.current=null;}} onPointerCancel={()=>{pointer.current=null;}} onDragStart={event=>event.preventDefault()} onClick={event=>{
+  const fileRow=(file:ClientRecordingAsset,placement?:RecordingPlacement)=>{const Icon=file.kind==='project'?SquarePen:file.kind==='audio'?Headphones:file.kind==='image'?Image:FileVideo;const duplicate=(nameCounts.get(`${file.variant}/${file.name.toLowerCase()}`)||0)>1;const parent=duplicate?file.relative_path.replace(/[\\/][^\\/]*$/,''):'';const detail=parent&&parent!==file.name?parent:'';const fileButton=<button type="button" className={`cf-file ${visibleSelection.includes(file.path)?'selected':''} ${placement?'cf-interval-file':''}`} key={file.path} data-preview-path={file.path} data-preview-kind={file.kind} aria-pressed={visibleSelection.includes(file.path)} title={clientFileTooltip(file)} onContextMenu={event=>{if(!visibleSelection.includes(file.path))choose(file);onContextMenu(event,file.name,[...(audioView&&file.variant==='Raw'&&microphone(file)?audio.presets(file):[]),...(file.kind==='project'?[{label:projectAction(file.name),action:()=>void openProject(file)}]:[]),...(file.name.toLowerCase().endsWith('.prproj')?[{label:'Check media',action:()=>{onHealth(file.path);}}]:[]),...(['video','audio','image'].includes(file.kind)?[{label:'Change media type',action:()=>setMoving(file)}]:[]),{label:'Open file location',action:()=>void openFileLocation(file.path)}]);}} onPointerEnter={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onFocus={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onPointerDown={event=>pointerDown(event,file)} onPointerMove={pointerMove} onPointerUp={()=>{pointer.current=null;}} onPointerCancel={()=>{pointer.current=null;}} onDragStart={event=>event.preventDefault()} onClick={event=>{
               if(dragged.current){dragged.current=false;return;}
               if(event.detail===0||(!event.shiftKey&&!event.ctrlKey&&!event.metaKey))choose(file,event.shiftKey,event.ctrlKey||event.metaKey);
             }} onDoubleClick={()=>{if(!dragged.current&&file.kind==='project')void openProject(file);}}><Icon size={15}/><span>{file.name}</span>{placement?<RecordingPill {...placement}/>:detail&&<small>{detail}</small>}</button>;
-    if(displaySection==='audio'&&microphone(file))return audio.row(file,fileButton,onContextMenu);
+    if(audioView&&microphone(file))return audio.row(file,fileButton,onContextMenu);
+    const pair=pairs.get(file.path);
+    if(pair&&visibleSelection.includes(pair)&&!visibleSelection.includes(file.path))return <div className="au-row related">{fileButton}</div>;
     return fileButton;
   };
   return <><section className="client-files" aria-label="Client media">
@@ -372,7 +379,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
       }} onPointerMove={pointerMove} onPointerUp={()=>{pointer.current=null;}} onPointerCancel={()=>{pointer.current=null;}} onDragStart={event=>event.preventDefault()} onClick={()=>{if(dragged.current){dragged.current=false;return;}if(id!==section){setLoading(true);setSection(id);setQuery('');}}}>{name}</button>)}</nav>
       {listing && displaySection === section && <div className="cf-list-summary"><span>{query?`${visible.length} of ${listing.files.length}`:listing.files.length} {(listing.files.length===1?'file':'files')}</span>{listing.truncated&&<span title="Open the folder to see the full collection">First 2,000 shown</span>}</div>}
       <div className="cf-tools">
-        {displaySection==='audio'&&audio.toolbar}
+        {audioView&&audio.toolbar}
         {searchOpen&&<input autoFocus aria-label="Search client files" placeholder="Find a file" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'){setQuery('');setSearchOpen(false);}}}/>}
         <button type="button" title={searchOpen?'Close file search':'Find a file'} aria-label={searchOpen?'Close file search':'Find a file'} aria-expanded={searchOpen} onClick={()=>{setSearchOpen(!searchOpen);if(searchOpen)setQuery('');}}><Search size={15}/></button>
         {section==='all'&&<button type="button" className="cf-overlap-toggle" role="switch" aria-checked={overlap} aria-label="Show overlapping recordings" title="Overlapping recordings" onClick={()=>setOverlap(value=>!value)}>{intervalsLoading?<LoaderCircle size={15} className="cf-spin"/>:<ChartNoAxesGantt size={15}/>}<span aria-hidden="true"><i/></span></button>}
@@ -381,7 +388,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
       </div>
     </header>
     <div className="cf-body" inert={cached}>
-    {displaySection==='audio'&&audio.feedback}
+    {audioView&&audio.feedback}
     {error&&<div className="cf-error" role="alert"><CircleAlert size={15}/><span>{error}</span></div>}
     {loading&&!listing?<div className="cf-layout" aria-busy="true">
       <div className="cf-list-pane">
@@ -394,7 +401,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
           if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){event.preventDefault();setSelectedPaths(ordered);selections.current.set(displaySection,ordered);}
           if(event.key==='Escape'){pointer.current=null;setSelectedPaths([]);selections.current.set(displaySection,[]);}
         }} aria-label={`${category.name} files`}>
-          {groups.map(({variant,files,timeline})=>{const Icon=mediaRoleIcon(files[0].path,variant);return <section className={`cf-variant ${timeline?'cf-overlap-group':''}`} key={`${variant}:${files[0].path}`} aria-label={variant}><h3><Icon size={13} aria-hidden="true"/>{variant}{displaySection==='audio'&&variant==='Raw'&&files.filter(microphone).length>1&&<button className="au-select" onClick={()=>{const paths=files.filter(microphone).map(f=>f.path);setSelectedPaths(paths);setSelectedPath(paths[0]);selections.current.set('audio',paths);selection.current.set('audio',paths[0]);anchor.current=paths[0]}}>Select raw</button>}</h3>{timeline?<RecordingTimeline files={files} className="cf-recording-timeline">{(file,placement)=><Fragment key={file.path}>{file.path===files.find(item=>item.kind===file.kind)?.path&&<h4 className="cf-overlap-type">{clientAssetCategory(file)}</h4>}{fileRow(file,placement)}</Fragment>}</RecordingTimeline>:showIntervals?(['Projects','Video','Audio','Stills','Other'].map(type=>{const typed=files.filter(file=>clientAssetCategory(file)===type);return typed.length?<div className="cf-overlap-kind" key={type}><h4 className="cf-overlap-type">{type}</h4>{typed.map(file=>fileRow(file))}</div>:null;})):files.map(file=>fileRow(file))}</section>;})}
+          {groups.map(({variant,files,timeline,subgroups})=>{const Icon=mediaRoleIcon(files[0].path,variant);const selectRaw=(rows:ClientRecordingAsset[])=>{const paths=rows.filter(microphone).map(f=>f.path);if(!paths.length)return;const next=paths.flatMap(path=>applyPairedSelection([], [path], path, pairs, ordered));const unique=ordered.filter(path=>next.includes(path));setSelectedPaths(unique);setSelectedPath(paths[0]);selections.current.set(displaySection,unique);selection.current.set(displaySection,paths[0]);anchor.current=paths[0]};return <section className={`cf-variant ${timeline?'cf-overlap-group':''}`} key={`${variant}:${files[0].path}`} aria-label={variant}><h3><Icon size={13} aria-hidden="true"/>{variant}{audioView&&variant==='Raw'&&files.filter(microphone).length>1&&<button className="au-select" onClick={()=>selectRaw(files)}>Select raw</button>}</h3>{timeline?<RecordingTimeline files={files} className="cf-recording-timeline">{(file,placement)=><Fragment key={file.path}>{file.path===files.find(item=>item.kind===file.kind)?.path&&<h4 className="cf-overlap-type">{clientAssetCategory(file)}</h4>}{fileRow(file,placement)}</Fragment>}</RecordingTimeline>:showIntervals?(['Projects','Video','Audio','Stills','Other'].map(type=>{const typed=files.filter(file=>clientAssetCategory(file)===type);if(!typed.length)return null;const nested=clientAllMediaGroups(typed).find(group=>group.variant===type)?.subgroups||[{variant:type,files:typed}];return <div className="cf-overlap-kind" key={type}><h4 className="cf-overlap-type">{type}</h4>{nested.map(part=><div key={part.variant}>{part.variant!==type&&<h4 className="cf-overlap-type">{part.variant}</h4>}{part.files.map(file=>fileRow(file))}</div>)}</div>})):subgroups?subgroups.map(part=><div className="cf-overlap-kind" key={part.variant}>{part.variant!==variant&&<h4 className="cf-overlap-type">{part.variant}{audioView&&part.variant==='Raw'&&part.files.filter(microphone).length>1&&<button className="au-select" onClick={()=>selectRaw(part.files)}>Select raw</button>}</h4>}{part.files.map(file=>fileRow(file))}</div>):files.map(file=>fileRow(file))}</section>;})}
           {!visible.length&&<div className="cf-no-results">No matching files</div>}
         </div>
       </div>
@@ -402,7 +409,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
         {selected.name.toLowerCase().endsWith('.prproj')?<PremiereProjectHealth key={`${clientPath}/${selected.path}/${selected.modified_ms}`} projectRoot={projectRoot} clientPath={clientPath} projectPath={selected.path}/>:<div className="cf-health-unsupported"><h3>Project health</h3><p>Media checks are available for Premiere Pro projects.</p></div>}
       </aside>}
       {selected&&selected.kind!=='project'&&<aside className="cf-preview" ref={audioPane}>
-        <header className="cf-preview-heading"><strong title={selected.relative_path}>{gangFiles.length>1&&gangPreview?`${gangFiles.length} videos · Together`:selected.name}</strong>{match&&<button className="au-jump" onClick={()=>jumpAudio(match)}>Jump to {selected.variant==='Raw'?'clean':'raw'} <ArrowUpRight size={13}/></button>}{displaySection==='audio'&&<Reveal path={selected.path}/>}{gangLoading&&<LoaderCircle size={13} className="cf-spin" aria-label="Checking matching video durations"/>}{gangFiles.length>1&&<button type="button" className="cf-gang-toggle" aria-pressed={gangPreview} aria-label={gangPreview?'Preview separately':'Preview together'} title={gangPreview?'Preview separately':'Preview together'} onClick={()=>setGangPreview(value=>!value)}><PanelsTopLeft size={14}/></button>}</header>
+        <header className="cf-preview-heading"><strong title={selected.relative_path}>{gangFiles.length>1&&gangPreview?`${gangFiles.length} videos · Together`:selected.name}</strong>{match&&<button className="au-jump" onClick={()=>jumpAudio(match)}>Jump to {(listing?.files.find(file=>file.path===match)?.variant||'pair').toLowerCase()} <ArrowUpRight size={13}/></button>}{audioView&&<Reveal path={selected.path}/>}{gangLoading&&<LoaderCircle size={13} className="cf-spin" aria-label="Checking matching video durations"/>}{gangFiles.length>1&&<button type="button" className="cf-gang-toggle" aria-pressed={gangPreview} aria-label={gangPreview?'Preview separately':'Preview together'} title={gangPreview?'Preview separately':'Preview together'} onClick={()=>setGangPreview(value=>!value)}><PanelsTopLeft size={14}/></button>}</header>
         <div className="cf-preview-content">{gangLoading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>:gangFiles.length>1&&gangPreview?<GangVideoPreview key={`${revision}:${gangFiles.map(file=>file.path).join('\0')}`} files={gangFiles}/>:selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:(displaySection==='audio'||displaySection==='all')&&selected.kind==='audio'&&selected.variant!=='Music'?<AudioCompare key={selected.path+selected.modified_ms} file={selected} resume={resume.current?.path===selected.path?resume.current:null} revision={audioRevision} clientPath={clientPath}/>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
         <footer className="cf-file-meta"><span>{bytes(gangFiles.length>1&&gangPreview?gangFiles.reduce((total,file)=>total+file.size,0):selected.size)}</span>{!(gangFiles.length>1&&gangPreview)&&selected.modified_ms!==null&&<time dateTime={new Date(selected.modified_ms).toISOString()} title={new Date(selected.modified_ms).toLocaleString()}>{new Date(selected.modified_ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</time>}</footer>
       </aside>}
