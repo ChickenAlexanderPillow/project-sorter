@@ -142,7 +142,7 @@ Choose **Media**. The Stills and Stock filters appear when those folders contain
 ## Studio sessions
 <!-- studio -->
 
-Open **Studio** for a supported video-call session. If prompted, connect Restream in **Settings → Integrations**. Other client types may have no Studio tab.
+Open **Studio** for a supported video-call session. If prompted, connect Restream in **Settings → Integrations** by choosing **Restream**. Other client types may have no Studio tab.
 
 ![A linked video-call session in the client workspace](docs/screenshots/studio.jpg "86,45 20,78 90,57")
 
@@ -191,7 +191,7 @@ Export the clean video to the client's **03_EXPORTS** folder. Wait for the revie
 ## Frame.io links
 <!-- frameio -->
 
-Frame.io is optional. Pepper runs without it. If you use review links, go to **Approval → Main video**. Check the client and play the latest version before sharing it. To connect Frame.io, open **Settings → Integrations**, add the Adobe Client ID and scopes, then choose the account and project.
+Frame.io is optional. Pepper runs without it. If you use review links, go to **Approval → Main video**. Check the client and play the latest version before sharing it. To connect Frame.io, open **Settings → Integrations**, choose **Frame.io**, add the Adobe Client ID and scopes, then choose the account and project.
 
 ### Send for review
 
@@ -339,7 +339,7 @@ Choose the cog next to Help in the title bar. Check which workspace you are usin
 
 1. **General** lets you check for updates. In Advanced mode, **Display** also includes **Float on top**, **Show non-client folders** and **Show project stats**. Stats are off by default.
 2. **Workspace** controls which projects, client types and folders your team sees. Ask the workspace owner about missing options.
-3. **Integrations** is where you check connections for review and recording services. Confirm the intended account and project before sharing.
+3. **Integrations** shows a grid of available connections. Choose one to connect. After it is added, the card shows that connection’s status. Confirm the intended account and project before sharing.
 
 ## Frequently Asked Questions
 <!-- faq -->
@@ -390,7 +390,7 @@ Yes. Tick the circle beside the note or timestamp. To reopen it, expand **Comple
 Notes are shared with other editors working on the same client. Add a timestamp to make the moment easy to find. Tick the note when done and look under **Completed** to find it again.
 
 ### Why can’t I see Studio?
-**Studio** appears for supported video-call sessions. Check the client and interview type first. If Studio asks you to connect Restream, open **Settings → Integrations**.
+**Studio** appears for supported video-call sessions. Check the client and interview type first. If Studio asks you to connect Restream, open **Settings → Integrations** and choose **Restream**.
 
 ### Does Send link open my email app?
 **Send link** sends the Studio invitation directly. Check the address before selecting it. To write your own message, use the copy icon instead.

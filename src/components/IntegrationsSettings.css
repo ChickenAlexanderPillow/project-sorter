@@ -1,0 +1,27 @@
+.integrations-intro { margin: 0 0 16px; color: var(--pepper-muted); font-size: 11px; line-height: 1.5; }
+.integrations-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.integration-card { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--pepper-line); border-radius: var(--pepper-radius-control); background: var(--pepper-bg); }
+.integration-card-main { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.pepper-settings .integration-card-main:hover:not(:disabled) { background: transparent; }
+.integration-card-icon { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; color: var(--pepper-muted); }
+.integration-card-copy { min-width: 0; display: grid; gap: 4px; }
+.integration-card-copy strong { font-size: 12px; font-weight: 600; }
+.integration-card-copy small { color: var(--pepper-muted); font-size: 11px; line-height: 1.45; }
+.integration-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.integration-card-status { color: var(--pepper-muted); font-size: 10px; }
+.integration-card-status-ready { color: var(--pepper-text); }
+.integration-card-status-issue { color: #d99a91; }
+.integration-card-brand { display: flex; min-width: 0; }
+.integration-card-brand .integration-brand { height: 22px; }
+.integration-card-brand .integration-brand span { font-size: 12px; }
+.integration-card-brand .integration-brand-restream svg { width: 84px; height: 12px; }
+.integration-back { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 16px; padding: 0; border: 0; background: transparent; color: var(--pepper-muted); font-size: 11px; }
+.pepper-settings .integration-back:hover:not(:disabled) { background: transparent; color: var(--pepper-text); }
+.integration-templates { display: grid; gap: 10px; }
+.integration-templates .workspace-resource-row { display: grid; gap: 7px; color: var(--pepper-muted); font-size: 11px; }
+.integration-templates .workspace-local-path { display: flex; gap: 8px; }
+.integration-templates .workspace-local-path input { flex: 1; min-width: 0; }
+.integration-templates .workspace-template-status { display: flex; flex-wrap: wrap; gap: 12px; color: var(--pepper-muted); font-size: 11px; }
+@media (max-width: 620px) {
+  .integrations-grid { grid-template-columns: 1fr; }
+}

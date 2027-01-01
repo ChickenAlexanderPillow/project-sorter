@@ -7,7 +7,7 @@ type MailStatus = { configured: boolean; sender?: string | null };
 type MailRecipient = { id: string; name: string; email: string };
 const sortPeople = (people: MailRecipient[]) => [...people].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.email.localeCompare(b.email, undefined, { sensitivity: "base" }));
 
-export function StudioMailSettings() {
+export function StudioMailSettings({ detail = false }: { detail?: boolean }) {
   const [status, setStatus] = useState<MailStatus>({ configured: false });
   const [sender, setSender] = useState("");
   const [password, setPassword] = useState("");
@@ -39,13 +39,7 @@ export function StudioMailSettings() {
     finally { setBusy(false); }
   };
 
-  return <section className="integration-provider" aria-labelledby="integration-gmail-title">
-    <header className="integration-heading">
-      <GmailBrand />
-      {!status.configured && <span className="integration-status integration-issues" role="status"><TriangleAlert size={12} aria-hidden="true" />1 Issue</span>}
-    </header>
-    <details className="integration-options">
-      <summary aria-label="Gmail connection options">Connection options</summary>
+  const form = <>
       <form className="studio-mail-settings" onSubmit={event => void saveCredentials(event)}>
       <label>Gmail address<input type="email" autoComplete="username" required={editing} disabled={!editing || busy} value={sender} onChange={event => setSender(event.target.value)} placeholder="studio.links@gmail.com" /></label>
       <label>Google app password<input type="password" autoComplete="new-password" required={editing} disabled={!editing || busy} value={editing ? password : "saved-app-password"} onChange={event => setPassword(event.target.value)} /></label>
@@ -57,6 +51,23 @@ export function StudioMailSettings() {
       {feedback && <p className="settings-feedback" role="status">{feedback}</p>}
       </form>
       <small className="studio-mail-recipient">Use a separate Gmail account with 2-Step Verification and an app password.</small>
+  </>;
+
+  if (detail) {
+    return <div className="integration-gmail-detail">
+      {status.configured && <p className="frameio-help">{status.sender ? `Sending as ${status.sender}.` : "Gmail is ready to send session links."}</p>}
+      {form}
+    </div>;
+  }
+
+  return <section className="integration-provider" aria-labelledby="integration-gmail-title">
+    <header className="integration-heading">
+      <GmailBrand />
+      {!status.configured && <span className="integration-status integration-issues" role="status"><TriangleAlert size={12} aria-hidden="true" />1 Issue</span>}
+    </header>
+    <details className="integration-options">
+      <summary aria-label="Gmail connection options">Connection options</summary>
+      {form}
     </details>
 
   </section>;

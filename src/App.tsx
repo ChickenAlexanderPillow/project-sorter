@@ -14,7 +14,6 @@ import { activityPercent, type NotificationActivity } from "./components/notific
 import { useBackgroundActivities } from "./components/useBackgroundActivities";
 import { usePreventSpaceScroll } from "./components/usePreventSpaceScroll";
 import { Jobs } from "./components/Jobs";
-import { AudioSetup } from "./components/AudioTools";
 import { audioBusy } from "./components/audioQueue";
 import { createCloseRequestHandler } from "./components/closeRequest";
 import { ClientDropConfirm, type DropPreview, type DropChoices } from "./components/ClientDropConfirm";
@@ -44,7 +43,7 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { PlaybackVideoPlayer } from "./components/usePlaybackSrc";
 import { joinFsPath } from "./components/fsPath";
 import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
-import { ArrowUpDown, ArrowUpRight, Bell, Columns3, List, Clapperboard, CloudUpload, Copy, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, ArrowUpRight, Bell, Columns3, List, Clapperboard, CloudUpload, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
 import { isNativeFileDragActive } from "./components/nativeFileDrag";
@@ -75,11 +74,11 @@ import { PublishMotion } from "./components/PublishMotion";
 import { clientSections } from "./components/clientSections";
 import { ClientGroup, type ReportStatus } from "./components/ClientGroup";
 import { ActivityTime, ClientSteps, ClientProgress, ExportStatusTooltip } from "./components/ClientStatus";
-import { IntegrationBrand } from "./components/IntegrationBrand";
 import { ApprovalWorker, useApprovalPool } from "./components/ApprovalWorker";
 import { approvalCopyProgress, approvalWaitReason } from "./components/approvalCopyProgress";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
-import { StudioMailPeopleSettings, StudioMailSettings } from "./components/StudioMailSettings";
+import { StudioMailPeopleSettings } from "./components/StudioMailSettings";
+import { IntegrationsSettings, type IntegrationId } from "./components/IntegrationsSettings";
 import { WorkspaceSettings } from "./components/WorkspaceSettings";
 import type { WorkspaceConfig, WorkspaceDiscovery } from "./components/workspaceTypes";
 
@@ -1109,6 +1108,7 @@ export default function App() {
   const frameIoReady = isFrameIoConfigured(frameIoConfig);
   const frameIoCredentialsReady = frameIoCredentialsConfigured(frameIoConfig);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  const [integrationsFocus, setIntegrationsFocus] = useState<IntegrationId | null>(null);
   const [frameIoStorageSnapshot, setFrameIoStorageSnapshot] = useState<FrameIoStorageSnapshot | null>(null);
   const frameIoStorage = frameIoReady && frameIoStorageSnapshot?.accountId === frameIoConfig.accountId && frameIoStorageSnapshot?.clientId === frameIoConfig.clientId ? frameIoStorageSnapshot : null;
   const frameIoStorageRequestRef = useRef(0);
@@ -1919,7 +1919,8 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [workspaceRoot, frameIoReady, frameIoConfig.accountId]);
 
-  const openFrameIoSettings = () => {
+  const openIntegrations = (focus: IntegrationId | null = null) => {
+    setIntegrationsFocus(focus);
     setSettingsSection("integrations");
     setShowAdvancedMenu(true);
     void loadNasStorage();
@@ -1927,7 +1928,7 @@ export default function App() {
     if (frameIoCredentialsReady) void loadFrameIoChoices().catch(() => undefined);
   };
   useEffect(() => {
-    const open = () => openFrameIoSettings();
+    const open = () => openIntegrations("restream");
     window.addEventListener('pepper-open-restream-settings', open);
     return () => window.removeEventListener('pepper-open-restream-settings', open);
   }, [frameIoCredentialsReady]);
@@ -4018,9 +4019,9 @@ export default function App() {
       </footer>}
 
       {showAdvancedMenu && (
-        <SettingsDialog section={settingsSection} workspaceAvailable onClose={() => setShowAdvancedMenu(false)} onNavigate={(section) => {
-          if (section === "integrations") openFrameIoSettings();
-          else setSettingsSection(section);
+        <SettingsDialog section={settingsSection} workspaceAvailable onClose={() => { setShowAdvancedMenu(false); setIntegrationsFocus(null); }} onNavigate={(section) => {
+          if (section === "integrations") openIntegrations();
+          else { setIntegrationsFocus(null); setSettingsSection(section); }
         }}>
           {settingsSection === "general" && <>
             {advancedMode && <section className="settings-group">
@@ -4120,99 +4121,46 @@ export default function App() {
               <div className="settings-row"><div><strong>Project log</strong><small>View the current project's operation history.</small></div><button type="button" className="ghost" onClick={() => void handleLogOpen()} disabled={!projectRoot}>View log <ArrowUpRight size={13} /></button></div>
             </section>}
           </>}
-          {settingsSection === "integrations" && <div className="settings-integrations">
-            <AudioSetup integration />
-            <StudioMailSettings />
-            <section className="integration-provider" aria-labelledby="integration-nas-title">
-              <header className="integration-heading">
-                <h4 className="integration-brand integration-brand-nas"><HardDrive size={18} aria-hidden="true" /><span id="integration-nas-title">{mediaLocationTitle}</span></h4>
-                <span className={`integration-status${nasStorage && nasStoragePath === workspaceRoot ? "" : " integration-issues"}`} role="status">
-                  {nasStorage && nasStoragePath === workspaceRoot ? "Connected" : nasStorageLoading ? "Checking" : "Unavailable"}
-                </span>
-              </header>
-              <div className="integration-storage" aria-live="polite">
-                <button type="button" className="integration-refresh" disabled={nasStorageLoading || !workspaceRoot} onClick={() => void loadNasStorage()} aria-label={mediaLocationRefreshLabel} title="Refresh storage"><RefreshCw size={13} className={nasStorageLoading ? "spinning" : ""} /></button>
-                {nasStorage && nasStoragePath === workspaceRoot && (() => {
-                  const percentage = nasStorage.total_bytes > 0 ? Math.min(100, nasStorage.used_bytes / nasStorage.total_bytes * 100) : 0;
-                  return <>
-                    <small className="frameio-storage-note" style={{overflowWrap: "anywhere"}}>{nasStoragePath}</small>
-                    <div className="integration-storage-numbers"><strong>{formatStorage(nasStorage.available_bytes)} free</strong><span>{formatStorage(nasStorage.used_bytes)} of {formatStorage(nasStorage.total_bytes)} used</span></div>
-                    <div className="frameio-storage-track" role="progressbar" aria-label={mediaLocationUsedLabel} aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
-                  </>;
-                })()}
-                {!nasStorageLoading && !(nasStorage && nasStoragePath === workspaceRoot) && <p className="frameio-storage-note">{nasStorageError ?? "Storage usage is unavailable."}</p>}
-              </div>
-              <details className="integration-options">
-                <summary aria-label={mediaLocationOptionsLabel}>Connection options</summary>
-                <div className="nas-connection-options">
-                  <label>{macApp ? "Media location" : "Shared workspace"}<input readOnly value={workspaceRoot || "No workspace selected"} aria-label={macApp ? "Media location path" : "Shared workspace path"} /></label>
-                  <p className="frameio-help">Pepper stores shared projects and workspace settings in this location.</p>
-                  <div className="settings-actions"><button type="button" className="ghost" onClick={() => setSettingsSection("workspace")}>Workspace settings</button></div>
-                </div>
-              </details>
-            </section>
-            <section className="integration-provider" aria-labelledby="integration-frameio-title">
-              <header className="integration-heading">
-                <IntegrationBrand provider="frameio" />
-                {frameIoIssues.length > 0 && <span className="integration-status integration-issues" role="status" title={frameIoIssues.join("\n")}><TriangleAlert size={12} aria-hidden="true" />{frameIoIssues.length} {frameIoIssues.length === 1 ? "Issue" : "Issues"}</span>}
-                {!frameIoConfigured && frameIoIssues.length === 0 && <span className="integration-status" role="status">Optional</span>}
-              </header>
-              {!frameIoCredentialsReady && <p className="frameio-help">Frame.io is optional. Pepper runs without it. Add a Client ID and OAuth scopes only if you want review links.</p>}
-              {frameIoCredentialsReady && frameIoAccounts.length === 0 && <div className="settings-actions integration-connect">
-                <button type="button" className="ghost" disabled={!frameIoConfig.clientId || !frameIoConfig.scopes || frameIoLoadingChoices || frameIoAuthBusy} onClick={() => void connectFrameIo()}>{frameIoAuthBusy ? "Waiting for Adobe..." : "Connect Adobe"}</button>
-              </div>}
-              {frameIoConfigured && <div className="integration-storage" aria-live="polite">
-                <button type="button" className="integration-refresh" disabled={frameIoStorageLoading || !frameIoConfig.accountId} onClick={() => void loadFrameIoStorage()} aria-label="Refresh Frame.io storage" title="Refresh storage"><RefreshCw size={13} className={frameIoStorageLoading ? "spinning" : ""} /></button>
-              {frameIoStorage && (() => {
-                const remaining = Math.max(0, frameIoStorage.limitBytes - frameIoStorage.usedBytes);
-                const percentage = frameIoStorage.limitBytes > 0 ? Math.min(100, frameIoStorage.usedBytes / frameIoStorage.limitBytes * 100) : 0;
-                return <>
-                  <div className="integration-storage-numbers"><strong>{formatStorage(remaining)} free</strong><span>{formatStorage(frameIoStorage.usedBytes)} of {formatStorage(frameIoStorage.limitBytes)} used</span></div>
-                  <div className="frameio-storage-track" role="progressbar" aria-label="Frame.io storage used" aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
-                </>;
-              })()}
-              {!frameIoStorageLoading && !frameIoStorage && <p className="frameio-storage-note">{frameIoStorageError ?? (frameIoConfig.accountId ? "Storage usage is unavailable." : "Select an account to view its storage quota.")}</p>}
-
-              </div>}
-              <details className="integration-options">
-                <summary aria-label="Frame.io connection options">Connection options</summary>
-                <div className="frameio-config-grid">
-                <label>Account<select value={frameIoConfig.accountId} onChange={(event) => void selectFrameIoAccount(event.target.value)} disabled={frameIoLoadingChoices || frameIoAccounts.length === 0}><option value="">{frameIoAccounts.length ? "Select an account" : "Connect Adobe to load accounts"}</option>{frameIoAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
-                <label>Project<select value={frameIoConfig.projectId} onChange={(event) => void saveFrameIoConfig({ ...frameIoConfig, projectId: event.target.value })} disabled={!frameIoConfig.accountId || frameIoLoadingChoices || frameIoProjects.length === 0}><option value="">{frameIoProjects.length ? "Select a project" : frameIoConfig.accountId ? "No projects returned for this account" : "Choose an account first"}</option>{frameIoProjects.map((project) => <option key={project.id} value={project.id}>{project.workspace_name ? `${project.workspace_name} — ` : ""}{project.name}</option>)}</select></label>
-              </div>
-
-            <div className="settings-actions">
-              {frameIoAccounts.length > 0 && <button type="button" className="ghost" disabled={frameIoLoadingChoices} onClick={() => void loadFrameIoChoices().catch(() => undefined)}>Refresh accounts</button>}
-              {frameIoAuthBusy && <button type="button" className="ghost" onClick={() => void cancelFrameIoAuth()}>Cancel sign-in</button>}
-              {frameIoAccounts.length > 0 && <button type="button" className="ghost" disabled={!frameIoConfig.clientId || !frameIoConfig.scopes || frameIoLoadingChoices || frameIoAuthBusy} onClick={() => void connectFrameIo()}>{frameIoAuthBusy ? "Waiting for Adobe…" : "Reconnect Adobe"}</button>}
-            </div>
-              <details className="integration-options integration-developer">
-                <summary>Developer settings</summary>
-              <div className="frameio-advanced-fields">
-                <label>Client ID<input value={frameIoConfig.clientId} onChange={(event) => void saveFrameIoConfig({ ...frameIoConfig, clientId: event.target.value })} placeholder="From Adobe Developer Console" /></label>
-                <label>OAuth scopes<input value={frameIoConfig.scopes} onChange={(event) => void saveFrameIoConfig({ ...frameIoConfig, scopes: event.target.value })} placeholder="Scopes enabled for this credential" /></label>
-                <p className="frameio-help">Pepper uses the Adobe Native App redirect URI assigned to this credential. Credentials stay in this computer’s secure credential store.</p>
-              </div>
-              </details>
-
-              </details>
-              {frameIoCredentialsReady && frameIoSetupError && <p className="frameio-setup-error" role="alert">{frameIoSetupError}</p>}
-            </section>
-            <section className="integration-provider" aria-labelledby="integration-restream-title">
-              <header className="integration-heading">
-                <IntegrationBrand provider="restream" />
-                {restreamError && <span className="integration-status integration-issues" role="status" title={restreamError}><TriangleAlert size={12} aria-hidden="true" />1 Issue</span>}
-              </header>
-              {restreamError && <div className="restream-error-row"><p className="frameio-setup-error" role="alert">{restreamError}</p><button type="button" className="frameio-storage-refresh" onClick={()=>void writeText(restreamError).then(()=>notify("Restream error copied to clipboard.","success")).catch(error=>notify(`Could not copy error: ${String(error)}`,"error"))}><Copy size={13}/> Copy error</button></div>}
-              {restreamStatus === "connected" ? <details className="integration-options">
-                <summary aria-label="Restream connection options">Connection options</summary>
-<div className="settings-actions">
-                {restreamStatus === "connected" && <button type="button" className="ghost" disabled={restreamBusy} onClick={()=>void invoke("restream_disconnect").then(()=>setRestreamStatus("disconnected")).catch(e=>setRestreamError(String(e)))}>Disconnect</button>}
-                <button type="button" className="primary" disabled={restreamBusy} onClick={()=>void connectRestream()}>{restreamBusy ? "Waiting for Restream…" : "Reconnect"}</button>
-              </div>
-              </details> : <div className="settings-actions integration-connect"><button type="button" className="ghost" disabled={restreamBusy} onClick={() => void connectRestream()}>{restreamBusy ? "Waiting for Restream..." : "Connect"}</button></div>}
-            </section>
-          </div>}
+          {settingsSection === "integrations" && <IntegrationsSettings
+            focus={integrationsFocus}
+            onFocusConsumed={() => setIntegrationsFocus(null)}
+            macApp={macApp}
+            mediaLocationTitle={mediaLocationTitle}
+            mediaLocationRefreshLabel={mediaLocationRefreshLabel}
+            mediaLocationUsedLabel={mediaLocationUsedLabel}
+            mediaLocationOptionsLabel={mediaLocationOptionsLabel}
+            workspaceRoot={workspaceRoot}
+            nasStorage={nasStorage}
+            nasStoragePath={nasStoragePath}
+            nasStorageLoading={nasStorageLoading}
+            nasStorageError={nasStorageError}
+            loadNasStorage={() => void loadNasStorage()}
+            onOpenWorkspace={() => setSettingsSection("workspace")}
+            frameIoConfig={frameIoConfig}
+            frameIoCredentialsReady={frameIoCredentialsReady}
+            frameIoConfigured={frameIoConfigured}
+            frameIoIssues={frameIoIssues}
+            frameIoAccounts={frameIoAccounts}
+            frameIoProjects={frameIoProjects}
+            frameIoLoadingChoices={frameIoLoadingChoices}
+            frameIoAuthBusy={frameIoAuthBusy}
+            frameIoSetupError={frameIoSetupError}
+            frameIoStorage={frameIoStorage}
+            frameIoStorageLoading={frameIoStorageLoading}
+            frameIoStorageError={frameIoStorageError}
+            saveFrameIoConfig={(next) => void saveFrameIoConfig(next)}
+            selectFrameIoAccount={(accountId) => void selectFrameIoAccount(accountId)}
+            loadFrameIoChoices={() => void loadFrameIoChoices().catch(() => undefined)}
+            loadFrameIoStorage={() => void loadFrameIoStorage()}
+            connectFrameIo={() => void connectFrameIo()}
+            cancelFrameIoAuth={() => void cancelFrameIoAuth()}
+            restreamStatus={restreamStatus}
+            restreamBusy={restreamBusy}
+            restreamError={restreamError}
+            connectRestream={() => void connectRestream()}
+            disconnectRestream={() => void invoke("restream_disconnect").then(() => setRestreamStatus("disconnected")).catch((error) => setRestreamError(String(error)))}
+            copyRestreamError={() => void writeText(restreamError).then(() => notify("Restream error copied to clipboard.", "success")).catch((error) => notify(`Could not copy error: ${String(error)}`, "error"))}
+          />}
           {settingsSection === "people" && <StudioMailPeopleSettings />}
           {settingsSection === "workspace" && <WorkspaceSettings
             root={workspaceRoot}
