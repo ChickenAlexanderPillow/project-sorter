@@ -105,9 +105,16 @@ pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Resul
         // WKWebView cannot play truncated asset-protocol ranges, and it can
         // refuse loopback HTTP media. Serve Mac files through peppermedia so
         // the player receives each requested range in full from this process.
+        // Camera files that WKWebView cannot decode are transcoded first.
         #[cfg(target_os = "macos")]
         {
-            return crate::media_playback::playback_url(&canonical);
+            let playable = if media_kind(&canonical) == Some("video") {
+                crate::media_playback::macos_preview_path(&app, &canonical)
+                    .unwrap_or_else(|_| canonical.clone())
+            } else {
+                canonical.clone()
+            };
+            return crate::media_playback::playback_url(&playable);
         }
         #[cfg(not(target_os = "macos"))]
         {

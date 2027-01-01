@@ -33,7 +33,10 @@ async function loadPoster(path:string,signal:AbortSignal):Promise<string> {
     const abort=()=>finish(undefined,new DOMException('Preview cancelled','AbortError'));
     const timeout=setTimeout(()=>finish(undefined,new Error('Preview timed out')),5000);
     signal.addEventListener('abort',abort,{once:true});
-    video.muted=true;video.playsInline=true;video.preload='metadata';video.crossOrigin='anonymous';
+    video.muted=true;video.playsInline=true;video.preload='metadata';
+    // crossOrigin turns the load into a CORS request. WKWebView audio plays
+    // without that flag; Mac video posters can skip canvas capture if needed.
+    if(!navigator.userAgent.includes("Mac"))video.crossOrigin='anonymous';
     video.onloadedmetadata=()=>{
       // Seeking is the normal thumbnail extraction path. Metadata/loadeddata can
       // precede the first composited frame in WebView2 hardware decoders.

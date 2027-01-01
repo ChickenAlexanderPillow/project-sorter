@@ -83,19 +83,27 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
     const key=owner.current;
     videoPosters.setForeground(key,true);
     const video=media.current;
-    const frame=video?.requestVideoFrameCallback(()=>{
-      if(!videoPosters.get(posterPath)){
+    const capture=()=>{
+      if(!videoPosters.get(posterPath) && video){
         const image=captureVideoPoster(video);
         if(image)videoPosters.put(posterPath,image);
       }
-    });
-    return()=>{if(frame!==undefined)video?.cancelVideoFrameCallback(frame);videoPosters.release(key);};
+    };
+    // Safari 15.4+ / WKWebView expose requestVideoFrameCallback. Older Mac
+    // WebViews would throw here and unmount the whole video player.
+    if(video && typeof video.requestVideoFrameCallback==='function'){
+      const frame=video.requestVideoFrameCallback(()=>capture());
+      return()=>{video.cancelVideoFrameCallback(frame);videoPosters.release(key);};
+    }
+    video?.addEventListener('loadeddata',capture);
+    return()=>{video?.removeEventListener('loadeddata',capture);videoPosters.release(key);};
   },[src,posterPath]);
+  const macPreview=navigator.userAgent.includes("Mac");
   return (
     <VideoPlayer poster={poster}>
       <div ref={skin} className={`${compact ? 'pepper-preview-player' : 'pepper-player-surface'} ${onToggleExpanded?'has-preview-expand':''} ${onAddTimestamp?'has-note-timing':''}`} onContextMenu={onContextMenu}>
         <NeutralVideoSkin renderPoster={(props,{src})=>src?<img {...props} src={src} className={`${props.className??''} pepper-media-visual`} onLoad={event=>{props.onLoad?.(event);onReady?.();}}/>:null} className={`pepper-video-skin ${compact ? 'pepper-video-compact' : ''} ${className ?? ''}`} style={{ width: '100%', aspectRatio: '16 / 9' }}>
-          <Video ref={media} className="pepper-media-visual" key={src} src={src} crossOrigin={posterPath?'anonymous':undefined} playsInline preload="metadata"
+          <Video ref={media} className="pepper-media-visual" key={src} src={src} crossOrigin={posterPath && !macPreview?'anonymous':undefined} playsInline preload="metadata"
             onError={()=>{videoPosters.setForeground(owner.current,false);onError?.();}}
             onLoadedData={()=>{
               if(posterPath){

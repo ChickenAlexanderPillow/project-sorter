@@ -6,7 +6,8 @@
 //! URL is also a poor fit: WKWebView can refuse `http://127.0.0.1` media, and
 //! Client Files keeps the preview invisible until the video reports loaded
 //! data. This protocol serves each requested range in full from the app
-//! process, with no listening socket.
+//! process, with no listening socket. Camera files WKWebView cannot decode
+//! are transcoded to H.264/AAC before they are registered.
 
 use std::{
     collections::HashMap,
@@ -242,6 +243,16 @@ pub fn protocol_response(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     serve_file(&path, request.method().as_str(), range, origin)
 }
 
+fn playback_href(token: &str, path: &Path) -> String {
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("bin")
+        .to_ascii_lowercase();
+    // AVFoundation uses the URL suffix when a custom-scheme response is typed.
+    format!("peppermedia://localhost/{token}/media.{ext}")
+}
+
 /// Registers a prepared file and returns the custom-protocol URL WKWebView can play.
 pub fn playback_url(path: &Path) -> Result<String, String> {
     let canonical = path.canonicalize().map_err(|error| error.to_string())?;
@@ -251,7 +262,7 @@ pub fn playback_url(path: &Path) -> Result<String, String> {
         .lock()
         .map_err(|_| "Media registry lock failed.".to_string())?;
     if let Some(token) = tokens.get(&canonical) {
-        return Ok(format!("peppermedia://localhost/{token}"));
+        return Ok(playback_href(token, &canonical));
     }
     let token = uuid::Uuid::new_v4().simple().to_string();
     registry
@@ -259,8 +270,193 @@ pub fn playback_url(path: &Path) -> Result<String, String> {
         .lock()
         .map_err(|_| "Media registry lock failed.".to_string())?
         .insert(token.clone(), canonical.clone());
-    tokens.insert(canonical, token.clone());
-    Ok(format!("peppermedia://localhost/{token}"))
+    tokens.insert(canonical.clone(), token.clone());
+    Ok(playback_href(&token, &canonical))
+}
+
+fn codec_name(value: &str) -> String {
+    value.trim().to_ascii_lowercase()
+}
+
+/// WKWebView's HTML video element decodes a smaller set than QuickTime or WebView2.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn webkit_can_play_video(
+    extension: &str,
+    video_codec: Option<&str>,
+    audio_codec: Option<&str>,
+) -> bool {
+    let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+    if !matches!(extension.as_str(), "mp4" | "m4v" | "mov" | "webm") {
+        return false;
+    }
+    let Some(video_codec) = video_codec.map(codec_name) else {
+        return false;
+    };
+    let video_ok = match extension.as_str() {
+        "webm" => matches!(video_codec.as_str(), "vp8" | "vp9" | "av1"),
+        _ => matches!(
+            video_codec.as_str(),
+            "h264" | "avc1" | "hevc" | "h265" | "vp9" | "av1"
+        ),
+    };
+    if !video_ok {
+        return false;
+    }
+    match audio_codec.map(codec_name) {
+        None => true,
+        Some(audio) if audio.is_empty() => true,
+        Some(audio) => match extension.as_str() {
+            "webm" => matches!(audio.as_str(), "opus" | "vorbis"),
+            _ => matches!(audio.as_str(), "aac" | "mp3" | "mp4a"),
+        },
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn which_tool(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn preview_ffprobe() -> Result<PathBuf, String> {
+    crate::media_tools::bundled_ffprobe()
+        .or_else(|_| which_tool("ffprobe").ok_or_else(|| "FFprobe is unavailable.".to_string()))
+}
+
+#[cfg(target_os = "macos")]
+fn preview_ffmpeg() -> Result<PathBuf, String> {
+    crate::media_tools::bundled_ffmpeg()
+        .or_else(|_| which_tool("ffmpeg").ok_or_else(|| "FFmpeg is unavailable.".to_string()))
+}
+
+#[cfg(target_os = "macos")]
+fn probe_preview_codecs(path: &Path) -> Result<(Option<String>, Option<String>), String> {
+    let output = std::process::Command::new(preview_ffprobe()?)
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,codec_name",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err("FFprobe could not read this recording.".into());
+    }
+    let json: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let mut video = None;
+    let mut audio = None;
+    if let Some(streams) = json.get("streams").and_then(|value| value.as_array()) {
+        for stream in streams {
+            let kind = stream.get("codec_type").and_then(|value| value.as_str());
+            let codec = stream
+                .get("codec_name")
+                .and_then(|value| value.as_str())
+                .map(ToOwned::to_owned);
+            match kind {
+                Some("video") if video.is_none() => video = codec,
+                Some("audio") if audio.is_none() => audio = codec,
+                _ => {}
+            }
+        }
+    }
+    Ok((video, audio))
+}
+
+#[cfg(target_os = "macos")]
+fn preview_cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| error.to_string())?
+        .join("mac-video-preview");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
+#[cfg(target_os = "macos")]
+fn preview_cache_key(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let mut hasher = Sha256::new();
+    hasher.update(path.to_string_lossy().as_bytes());
+    hasher.update(metadata.len().to_le_bytes());
+    hasher.update(modified.to_le_bytes());
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[cfg(target_os = "macos")]
+fn transcode_preview(source: &Path, destination: &Path) -> Result<(), String> {
+    let tmp = destination.with_extension("tmp.mp4");
+    let status = std::process::Command::new(preview_ffmpeg()?)
+        .args(["-nostdin", "-hide_banner", "-v", "error", "-y", "-i"])
+        .arg(source)
+        .args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "22",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&tmp)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("Could not make a Mac preview copy of this recording.".into());
+    }
+    std::fs::rename(&tmp, destination).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Returns a WKWebView-playable file for Mac video preview.
+#[cfg(target_os = "macos")]
+pub fn macos_preview_path(app: &tauri::AppHandle, path: &Path) -> Result<PathBuf, String> {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (video, audio) = probe_preview_codecs(path)?;
+    if webkit_can_play_video(&extension, video.as_deref(), audio.as_deref()) {
+        return Ok(path.to_path_buf());
+    }
+    let destination = preview_cache_dir(app)?.join(format!("{}.mp4", preview_cache_key(path)?));
+    if destination.is_file() {
+        return Ok(destination);
+    }
+    transcode_preview(path, &destination)?;
+    Ok(destination)
 }
 
 #[cfg(test)]
@@ -294,6 +490,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let url = playback_url(&path).unwrap();
         assert!(url.starts_with("peppermedia://localhost/"), "{url}");
+        assert!(url.ends_with("/media.mp4"), "{url}");
         let response = protocol_response(request(&url, "GET", &[("Range", "bytes=100-1400100")]));
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(
@@ -321,7 +518,7 @@ mod tests {
     #[test]
     fn cors_preflight_allows_range_requests_from_the_dev_origin() {
         let response = protocol_response(request(
-            "peppermedia://localhost/any-token",
+            "peppermedia://localhost/any-token/media.mp4",
             "OPTIONS",
             &[("Origin", "http://localhost:1420")],
         ));
@@ -340,5 +537,30 @@ mod tests {
             .to_str()
             .unwrap()
             .contains("Range"));
+    }
+
+    #[test]
+    fn playback_url_keeps_the_container_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("camera.mov");
+        std::fs::write(&path, b"moov").unwrap();
+        let url = playback_url(&path).unwrap();
+        assert!(url.ends_with("/media.mov"), "{url}");
+        let response = protocol_response(request(&url, "GET", &[]));
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "video/quicktime"
+        );
+    }
+
+    #[test]
+    fn wkwebview_rejects_camera_codecs_that_quicktime_can_play() {
+        assert!(webkit_can_play_video("mp4", Some("h264"), Some("aac")));
+        assert!(webkit_can_play_video("mov", Some("hevc"), Some("aac")));
+        assert!(!webkit_can_play_video("mov", Some("prores"), Some("pcm_s16le")));
+        assert!(!webkit_can_play_video("mov", Some("h264"), Some("pcm_s24le")));
+        assert!(!webkit_can_play_video("mxf", Some("h264"), Some("aac")));
+        assert!(!webkit_can_play_video("mkv", Some("h264"), Some("aac")));
     }
 }
