@@ -32,14 +32,25 @@ Created under each client folder:
 - `01_MEDIA/080_MISCELLANEOUS/`
 - Existing clients are not flagged as incomplete if they predate `070_GRAPHICS` or `080_MISCELLANEOUS`; new clients still get both folders.
 - `02_EDIT/`
-  - `EXHIBITOR`, `PRODUCT`, and physical `HUDDLE` clients copy `Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj`
-  - video-call `HUDDLE` clients copy `Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj`
+  - `EXHIBITOR`, `PRODUCT`, and physical `HUDDLE` clients copy the standard Premiere template. The Huddle default is `Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj`
+  - video-call `HUDDLE` clients copy the video-call Premiere template. The Huddle default is `Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj`
   - `MARIYAMEETS`, `SOCIAL`, and custom modes do not include a Premiere project
   - renames it to the client name, for example `DIGITAIN.prproj`
 - `03_EXPORTS/`
 - `03_EXPORTS/APPROVAL/`
 - `04_FINAL/`
 - `Changelog.txt` is never deleted if present
+
+## Site paths
+
+Pepper keeps the current Huddle NAS layout unless an environment variable replaces it:
+
+- `PEPPER_WORKSPACE_ROOT` defaults to `Z:\The Huddle\Production`
+- `PEPPER_TEMPLATE_STANDARD` defaults to the standard Huddle Premiere template
+- `PEPPER_TEMPLATE_VIDEO_CALL` defaults to the video-call Huddle Premiere template
+- `PEPPER_AUDIO_PACKAGE_SHARE` defaults to `\\NASPLUS\Vault\.pepper-packages\audio`
+
+Empty values keep the Huddle preset. Workspace resource mappings still override the template files on a given computer.
 
 ## Development
 

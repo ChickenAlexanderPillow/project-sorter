@@ -39,6 +39,7 @@ mod render_pool;
 mod pepper_update;
 mod computer_names;
 mod nas_storage;
+mod site_defaults;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 struct ClientInfo {
@@ -231,7 +232,6 @@ struct FinalPromotionAttempt {
 
 const FINAL_PROMOTION_RECORD: &str = ".pepper-final.json";
 const FINAL_PROMOTION_ATTEMPT: &str = ".pepper-publish-attempt.json";
-const PRODUCTION_PROJECTS_ROOT: &str = r"Z:\The Huddle\Production";
 const APPROVAL_PROGRESS_STALE_AFTER: Duration = Duration::from_secs(300);
 const UNVERSIONED_EXPORT_HANDOFF_WINDOW: Duration = Duration::from_secs(600);
 
@@ -487,8 +487,12 @@ const WINDOWS_NOT_SAME_DEVICE: i32 = 17;
 const VIDEO_EXTENSIONS: [&str; 9] = [
     "mp4", "mov", "mxf", "m4v", "webm", "avi", "mkv", "mpg", "mpeg",
 ];
-const CLIENT_TEMPLATE_PROJECT_SOURCE: &str = r#"Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj"#;
-const CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE: &str = r#"Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj"#;
+pub(crate) fn client_template_project_source() -> String {
+    site_defaults::template_standard()
+}
+pub(crate) fn client_scene_switching_template_source() -> String {
+    site_defaults::template_video_call()
+}
 const CLIENT_TYPES: [&str; 6] = ["EXHIBITOR", "HUDDLE", "PRODUCT", "MARIYAMEETS", "SOCIAL", "REPORT"];
 const TEMPLATE_DIRS: [&str; 15] = [
     "01_MEDIA",
@@ -1895,7 +1899,7 @@ async fn workspace_discover(root: String) -> Result<workspace::WorkspaceDiscover
 
 #[tauri::command]
 fn default_workspace_root() -> String {
-    PRODUCTION_PROJECTS_ROOT.to_string()
+    site_defaults::workspace_root()
 }
 
 #[tauri::command]
@@ -3821,6 +3825,10 @@ pub fn run() {
                     let _ = runtime.accept_auth_callback(url.as_str());
                 }
             });
+            // Keep the packaged Huddle asset scope, and also allow the configured
+            // workspace so another site can preview media after an override.
+            app.asset_protocol_scope()
+                .allow_directory(site_defaults::workspace_root(), true)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

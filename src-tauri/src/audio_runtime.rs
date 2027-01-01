@@ -21,11 +21,15 @@ pub fn hash(p: &Path) -> Result<String> {
     std::io::copy(&mut fs::File::open(p).map_err(err)?, &mut h).map_err(err)?;
     Ok(format!("{:x}", h.finalize()))
 }
-// Use the UNC path so installation does not depend on a drive mapping or project.
-const PACKAGE_SHARE: &str = r"\\NASPLUS\Vault\.pepper-packages\audio";
+// The Huddle preset uses the UNC path so installation does not depend on a drive
+// mapping. PEPPER_AUDIO_PACKAGE_SHARE replaces that folder for another site.
+fn package_share() -> PathBuf {
+    crate::site_defaults::audio_package_share()
+}
 
 fn install_source() -> Result<PathBuf> {
-    let shared = Path::new(PACKAGE_SHARE).join(PIN.trim());
+    let share = package_share();
+    let shared = share.join(PIN.trim());
     if shared.join("runtime.json").is_file() {
         return Ok(shared);
     }
@@ -34,10 +38,34 @@ fn install_source() -> Result<PathBuf> {
     if local.join("runtime.json").is_file() {
         return Ok(local);
     }
-    if Path::new(PACKAGE_SHARE).is_dir() {
-        return Err(format!("Audio package {VERSION} is missing from the NAS. Retry after it has been published."));
+    if share.is_dir() {
+        return Err(missing_package_message(&share));
     }
-    Err("Audio package unavailable. Connect to NASPLUS\\Vault and try again.".into())
+    Err(unavailable_package_message(&share))
+}
+
+fn missing_package_message(share: &Path) -> String {
+    if share == Path::new(crate::site_defaults::HUDDLE_AUDIO_PACKAGE_SHARE) {
+        format!(
+            "Audio package {VERSION} is missing from the NAS. Retry after it has been published."
+        )
+    } else {
+        format!(
+            "Audio package {VERSION} is missing from {}. Retry after it has been published.",
+            share.display()
+        )
+    }
+}
+
+fn unavailable_package_message(share: &Path) -> String {
+    if share == Path::new(crate::site_defaults::HUDDLE_AUDIO_PACKAGE_SHARE) {
+        "Audio package unavailable. Connect to NASPLUS\\Vault and try again.".into()
+    } else {
+        format!(
+            "Audio package unavailable. Connect to {} and try again.",
+            share.display()
+        )
+    }
 }
 
 fn staged() -> Result<PathBuf> {

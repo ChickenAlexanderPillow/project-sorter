@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn huddle_audio_share_keeps_the_original_windows_messages() {
+    let share = Path::new(crate::site_defaults::HUDDLE_AUDIO_PACKAGE_SHARE);
+    assert_eq!(
+        missing_package_message(share),
+        format!(
+            "Audio package {VERSION} is missing from the NAS. Retry after it has been published."
+        )
+    );
+    assert_eq!(
+        unavailable_package_message(share),
+        "Audio package unavailable. Connect to NASPLUS\\Vault and try again."
+    );
+}
+
+#[test]
+fn overridden_audio_share_is_named_in_setup_errors() {
+    let share = Path::new(r"\\OTHERNAS\Vault\audio");
+    assert!(missing_package_message(share).contains(r"\\OTHERNAS\Vault\audio"));
+    assert!(unavailable_package_message(share).contains(r"\\OTHERNAS\Vault\audio"));
+}
+
+#[test]
 fn partial_package_repairs_corrupt_and_missing_files_without_fetching_matches() {
     let temp = tempfile::tempdir().unwrap();
     let local = temp.path().join("local");

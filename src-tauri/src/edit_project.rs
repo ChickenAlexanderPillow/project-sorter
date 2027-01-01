@@ -1,6 +1,6 @@
 use crate::{
-    client_files, client_project_filename, ensure_client_destination_dir, workspace,
-    CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE, CLIENT_TEMPLATE_PROJECT_SOURCE,
+    client_files, client_project_filename, client_scene_switching_template_source,
+    client_template_project_source, ensure_client_destination_dir, workspace,
 };
 use std::{
     collections::HashMap,
@@ -28,14 +28,14 @@ pub(crate) fn template_source(
         (
             "video_call",
             "premiere_video_call",
-            CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE,
+            client_scene_switching_template_source(),
             "Video call",
         )
     } else {
         (
             "standard",
             "premiere_standard",
-            CLIENT_TEMPLATE_PROJECT_SOURCE,
+            client_template_project_source(),
             "Standard",
         )
     };
@@ -198,6 +198,39 @@ mod tests {
         fs::write(&dest, b"existing").unwrap();
         assert!(create(&project, &client, &HashMap::new()).is_err());
         assert_eq!(fs::read(dest).unwrap(), b"existing");
+    }
+
+    struct RestoreTemplate(Option<String>);
+
+    impl Drop for RestoreTemplate {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(value) => std::env::set_var("PEPPER_TEMPLATE_STANDARD", value),
+                None => std::env::remove_var("PEPPER_TEMPLATE_STANDARD"),
+            }
+        }
+    }
+
+    #[test]
+    fn configured_site_template_is_used_when_no_mapping_is_set() {
+        let _lock = crate::site_defaults::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let _restore = RestoreTemplate(std::env::var("PEPPER_TEMPLATE_STANDARD").ok());
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("1_Event");
+        fs::create_dir_all(&project).unwrap();
+        let template = temp.path().join("site-standard.prproj");
+        fs::write(&template, b"site-standard").unwrap();
+        std::env::set_var("PEPPER_TEMPLATE_STANDARD", &template);
+        let root = temp.path().to_string_lossy();
+        let projects = workspace::projects_from_filesystem(temp.path()).unwrap();
+        let config = workspace::starter(&root, projects, vec![], "Test".into());
+        let kind = workspace::client_type(&config, "exhibitor").unwrap();
+        assert_eq!(
+            template_source(&project, &config, kind, None, &HashMap::new()).unwrap(),
+            Some(template)
+        );
     }
 
     #[test]
