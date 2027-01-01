@@ -28,6 +28,7 @@ mod media_browser;
 mod media_playback;
 mod client_files;
 mod edit_project;
+mod camera_sync;
 mod media_drop;
 mod sort_transfer;
 mod premiere_health;
@@ -3915,6 +3916,7 @@ pub fn run() {
             premiere_templates::get_premiere_templates_location,
             premiere_templates::set_premiere_templates_location,
             premiere_templates::upload_premiere_template,
+            camera_sync::sync_camera_recordings,
             set_client_identity,
             override_company_name,
             add_client_person,

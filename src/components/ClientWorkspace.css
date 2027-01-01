@@ -119,7 +119,7 @@
   margin-bottom:10px;
 }
 .editing-header .cw-child-tabs {margin:0}
-.editing-project-actions {min-width:0;display:flex;justify-content:flex-end}
+.editing-project-actions {min-width:0;display:flex;justify-content:flex-end;align-items:center}
 @media(max-width:560px) {
   .editing-header {grid-template-columns:minmax(0,1fr);grid-template-rows:auto 28px}
   .editing-project-actions {justify-content:flex-start}
