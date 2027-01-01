@@ -282,6 +282,15 @@ def assemble(platform_id: str, cache: Path, dest: Path) -> str:
     return digest
 
 
+def runtime_matches_pin(platform_id: str, dest: Path) -> bool:
+    runtime = dest / "runtime.json"
+    pin_path = PIN_FILES.get(platform_id)
+    if not runtime.is_file() or pin_path is None or not pin_path.is_file():
+        return False
+    expected = pin_path.read_text(encoding="utf-8").strip()
+    return bool(expected) and sha256_file(runtime) == expected
+
+
 def zip_package(src: Path, dest: Path) -> int:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
@@ -297,6 +306,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--platform", choices=sorted(WHEELS), default=None)
     parser.add_argument("--all-ship", action="store_true", help="Fetch Windows and both Mac packages")
+    parser.add_argument(
+        "--ensure",
+        action="store_true",
+        help="Skip assembly when runtime.json already matches the platform pin",
+    )
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--cache", default=str(ROOT / "src-tauri" / "target" / "audio-runtime-cache"))
     args = parser.parse_args()
@@ -310,6 +324,20 @@ def main() -> int:
     report = []
     for platform_id in platforms:
         dest = TAURI / "resources" / "audio-runtime" / platform_id
+        if args.ensure and runtime_matches_pin(platform_id, dest):
+            digest = sha256_file(dest / "runtime.json")
+            print(
+                json.dumps(
+                    {
+                        "platform": platform_id,
+                        "runtime_sha256": digest,
+                        "path": str(dest),
+                        "ensured": True,
+                    },
+                    indent=2,
+                )
+            )
+            continue
         digest = assemble(platform_id, cache, dest)
         installed = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file())
         compressed = None
