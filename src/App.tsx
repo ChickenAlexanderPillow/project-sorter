@@ -43,7 +43,7 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { PlaybackVideoPlayer } from "./components/usePlaybackSrc";
 import { joinFsPath } from "./components/fsPath";
 import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
-import { ArrowUpDown, ArrowUpRight, Bell, Columns3, Copy, List, Clapperboard, CloudUpload, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, ArrowUpRight, Bell, Columns3, Copy, LayoutGrid, List, Clapperboard, CloudUpload, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
 import { isNativeFileDragActive } from "./components/nativeFileDrag";
@@ -68,6 +68,7 @@ import { NewProjectForm } from "./components/NewProjectForm";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { projectTitle } from "./components/projectTitle";
 import { WorkspaceBoard } from "./components/WorkspaceBoard";
+import { BatchView } from "./components/BatchView";
 import { frameIoConfigured as isFrameIoConfigured, frameIoCredentialsConfigured } from "./frameIoConfig";
 import { approvalCopyPath, approvalFolderPath } from "./localApproval";
 import "./components/WorkspaceBoard.css";
@@ -1105,7 +1106,10 @@ export default function App() {
     setVideoTypeFilter("");
     setBookingFilter(null);
   }, [projectRoot]);
-  const [boardOpen, setBoardOpen] = useState(false);
+  const [workspaceView, setWorkspaceView] = useState<"list" | "board" | "batch">("list");
+  const boardOpen = workspaceView === "board";
+  const batchOpen = workspaceView === "batch";
+  const setBoardOpen = (open: boolean) => setWorkspaceView(open ? "board" : "list");
   const [boardTarget, setBoardTarget] = useState<{root:string;path:string} | null>(null);
   const [showProjectCreate, setShowProjectCreate] = useState(false);
   const [projectShowCatalog, setProjectShowCatalog] = useState<ProjectShowCatalog | null>(null);
@@ -1325,7 +1329,7 @@ export default function App() {
   const [huddleTemplate, setHuddleTemplate] = useState<HuddleTemplate>("VIDEO_CALL");
   const projectRootRef = useRef(projectRoot);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
-  useClientScrollPosition(tableScrollRef, expandedClients.values().next().value as string | undefined, JSON.stringify([videoTypeFilter, bookingFilter]), boardOpen);
+  useClientScrollPosition(tableScrollRef, expandedClients.values().next().value as string | undefined, JSON.stringify([videoTypeFilter, bookingFilter]), boardOpen || batchOpen);
   const [dragTarget, setDragTarget] = useState<string | null>(null);
   const [dragKinds, setDragKinds] = useState<string[] | null>(null);
   const dragSessionRef = useRef(0);
@@ -2952,14 +2956,14 @@ export default function App() {
 
   // A network share can miss Premiere's replace-on-save notification.
   useEffect(() => {
-    if (!projectRoot || !expandedClients.size || boardOpen) return;
+    if (!projectRoot || !expandedClients.size || boardOpen || batchOpen) return;
     const refreshOpen = () => {
       if (!busyRef.current && !clientsScansInFlightRef.current)
         void refreshClients(projectRoot, false, false, false, [...expandedClients]).catch(console.error);
     };
     window.addEventListener("focus", refreshOpen);
     return () => window.removeEventListener("focus", refreshOpen);
-  }, [projectRoot, expandedClients, boardOpen]);
+  }, [projectRoot, expandedClients, boardOpen, batchOpen]);
 
   const toggleClientExpanded = (name: string) => {
     if (!expandedClients.has(name)) {
@@ -3748,9 +3752,12 @@ export default function App() {
               </div>}
             </div>
             <div className="ps-tabs" role="group" aria-label="Workspace view">
-              <button aria-label="Clients" data-pepper-tooltip="Clients" aria-pressed={!boardOpen} onClick={() => { setBoardTarget(null); setBoardOpen(false); }}><List size={15} strokeWidth={1.75}/></button>
-              <button aria-label="Board" data-pepper-tooltip="Board" aria-pressed={boardOpen} onClick={() => { setShowProjectMenu(false); if (!boardOpen) setBoardQuery(""); setBoardOpen(true); }}>
+              <button aria-label="Clients" data-pepper-tooltip="Clients" aria-pressed={workspaceView === "list"} onClick={() => { setBoardTarget(null); setWorkspaceView("list"); }}><List size={15} strokeWidth={1.75}/></button>
+              <button aria-label="Board" data-pepper-tooltip="Board" aria-pressed={boardOpen} onClick={() => { setShowProjectMenu(false); if (!boardOpen) setBoardQuery(""); setBoardTarget(null); setWorkspaceView("board"); }}>
                 <Columns3 size={15} strokeWidth={1.75}/>
+              </button>
+              <button aria-label="Batch" data-pepper-tooltip="Batch" aria-pressed={batchOpen} onClick={() => { setShowProjectMenu(false); setBoardTarget(null); setWorkspaceView("batch"); }}>
+                <LayoutGrid size={15} strokeWidth={1.75}/>
               </button>
             </div>
           </div>
@@ -3774,7 +3781,8 @@ export default function App() {
               setBoardTarget({root:project.path,path:client.path});
               void changeProjectRoot(project.path);
             }}/>
-          <div className="ps-clients-view" hidden={boardOpen}>
+          <BatchView active={batchOpen} projectRoot={projectRoot} clients={visibleClients} typeNames={workspaceTypeNames} />
+          <div className="ps-clients-view" hidden={boardOpen || batchOpen}>
           {advancedStats && (
             <details className="advanced-stats-disclosure">
               <summary>Project stats</summary>
@@ -3870,7 +3878,7 @@ export default function App() {
             onDragOver={screen === "sort" ? handleSortDragOver : undefined}
             scrollRef={tableScrollRef}
           >
-            <PublishMotion published={publishedRows} enabled={clientListReady && !boardOpen && !cachedClientNames.size}
+            <PublishMotion published={publishedRows} enabled={clientListReady && !boardOpen && !batchOpen && !cachedClientNames.size}
               className={`table client-list client-compact ${advancedMode ? "client-list-advanced" : ""}`}>
               {showNewClientForm && <NewClientForm
                 project={activeProject && projectTitle(activeProject.name)}
