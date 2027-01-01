@@ -4,6 +4,8 @@ import "@videojs/react/video/neutral-skin.css";
 import { useEffect, useLayoutEffect, useRef, type MouseEvent } from "react";
 import { TimelineNotes, type NoteTimelineProps } from './TimelineNotes';
 import { useTimeReadoutScrub } from './useTimeReadoutScrub';
+import { useMacTimelineScrub } from './useMacTimelineScrub';
+import { bindPreviewSeekRetry, isMacPreview, seekPreviewMedia } from './previewSeek';
 
 import { MediaTransition } from './MediaTransition';
 import { captureVideoPoster,videoPosters } from './videoPosters';
@@ -60,6 +62,7 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
   const skin=useRef<HTMLDivElement>(null);
   usePlayerSpace(skin);
   useTimeReadoutScrub(skin);
+  useMacTimelineScrub(skin);
   const playbackCallback=useRef(onPlaybackTimeChange);
   playbackCallback.current=onPlaybackTimeChange;
   useEffect(()=>{
@@ -67,7 +70,8 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
     if(!video)return;
     const report=()=>playbackCallback.current?.(video.currentTime,Number.isFinite(video.duration)?video.duration:0);
     video.addEventListener('seeking',report);video.addEventListener('timeupdate',report);video.addEventListener('loadedmetadata',report);video.addEventListener('durationchange',report);
-    return()=>{video.removeEventListener('seeking',report);video.removeEventListener('timeupdate',report);video.removeEventListener('loadedmetadata',report);video.removeEventListener('durationchange',report);};
+    const stopRetry=bindPreviewSeekRetry(video);
+    return()=>{stopRetry();video.removeEventListener('seeking',report);video.removeEventListener('timeupdate',report);video.removeEventListener('loadedmetadata',report);video.removeEventListener('durationchange',report);};
   },[src]);
   useEffect(()=>{
     // Review players use the same invisible-until-ready transition. Reveal the
@@ -76,8 +80,11 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
   },[src]);
   useEffect(()=>{
     const video=media.current;
-    if(video&&seekTo!==undefined&&Number.isFinite(seekTo)&&Math.abs(video.currentTime-seekTo)>.05)video.currentTime=Math.max(0,Math.min(seekTo,Number.isFinite(video.duration)?video.duration:seekTo));
+    if(video&&seekTo!==undefined&&Number.isFinite(seekTo)&&Math.abs(video.currentTime-seekTo)>.05)seekPreviewMedia(video,seekTo);
   },[seekTo,src,markerFocusRequest]);
+  useEffect(()=>{
+    skin.current?.querySelector('.pepper-video-skin')?.classList.remove('pepper-preview-positioned');
+  },[src]);
   useLayoutEffect(()=>{
     if(!posterPath)return;
     const key=owner.current;
@@ -101,12 +108,12 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
     }
     return()=>{video?.removeEventListener('loadeddata',capture);videoPosters.release(key);};
   },[src,posterPath]);
-  const macPreview=navigator.userAgent.includes("Mac");
+  const macPreview=isMacPreview();
   return (
     <VideoPlayer poster={poster}>
       <div ref={skin} className={`${compact ? 'pepper-preview-player' : 'pepper-player-surface'} ${onToggleExpanded?'has-preview-expand':''} ${onAddTimestamp?'has-note-timing':''}`} onContextMenu={onContextMenu}>
         <NeutralVideoSkin renderPoster={(props,{src})=>src?<img {...props} src={src} className={`${props.className??''} pepper-media-visual`} onLoad={event=>{props.onLoad?.(event);onReady?.();}}/>:null} className={`pepper-video-skin ${compact ? 'pepper-video-compact' : ''} ${className ?? ''}`} style={{ width: '100%', aspectRatio: '16 / 9' }}>
-          <Video ref={media} className="pepper-media-visual" key={src} src={src} crossOrigin={posterPath && !macPreview?'anonymous':undefined} playsInline preload="metadata"
+          <Video ref={media} className="pepper-media-visual" key={src} src={src} crossOrigin={posterPath && !macPreview?'anonymous':undefined} playsInline preload={macPreview?'auto':'metadata'}
             onError={()=>{videoPosters.setForeground(owner.current,false);onError?.();}}
             onLoadedData={()=>{
               if(posterPath){

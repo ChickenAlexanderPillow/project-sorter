@@ -2985,6 +2985,12 @@ html.is-macos .topbar {
   --media-controls-before-start: visible;
 }
 
+/* PosterCore keeps the still visible until play. A pre-play seek must uncover the frame. */
+.pepper-video-skin.pepper-preview-positioned .media-poster {
+  opacity: 0 !important;
+  visibility: hidden;
+}
+
 .pepper-video-skin:focus-visible,
 .pepper-video-skin .media-container:focus-visible,
 .pepper-video-skin.media-container:focus-visible {

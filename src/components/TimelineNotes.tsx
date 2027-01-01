@@ -6,6 +6,7 @@ import type { Drawing, NoteReference, IssueType } from './clientNotesSync';
 import { Repeat, PenLine, RotateCcw, Ellipsis, Maximize2, Minimize2, Pause, Play, BookmarkPlus, Volume2, VolumeX, X } from 'lucide-react';
 import { NoteTimelineTrack } from './NoteTimelineTrack';
 import { formatNoteTime, parseNoteTime, validNoteRange } from './noteTiming';
+import { seekPreviewMedia } from './previewSeek';
 
 export type NoteTimelineMarker={
   onContextMenu?:(event:React.MouseEvent)=>void;
@@ -41,7 +42,7 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
     if(!media||!Number.isFinite(media.duration))return;
     const start=marker.seconds;
     const end=Math.min(media.duration,marker.endSeconds??marker.seconds+3);
-    setDrawing(false);setReview({start,end});media.currentTime=start;
+    setDrawing(false);setReview({start,end});seekPreviewMedia(media,start);
     void media.play().catch(()=>setError('Press Play to review this issue.'));
   };
   useEffect(()=>{
@@ -50,7 +51,7 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
     if(!media||!selected?.contextRequest||!clock.duration)return;
     const frame=requestAnimationFrame(()=>{
       media.pause();
-      media.currentTime=selected.seconds;
+      seekPreviewMedia(media,selected.seconds);
       setSeekText(null);
       root.current?.focus({preventScroll:true});
     });
@@ -128,7 +129,7 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
   },[root,media,!!onAddTimestamp]);
   const seek=(seconds:number)=>{
     if(!media||!clock.duration)return;
-    setDrawing(false);setReview(null);media.pause();media.currentTime=Math.max(0,Math.min(clock.duration,seconds));
+    setDrawing(false);setReview(null);media.pause();seekPreviewMedia(media,Math.max(0,Math.min(clock.duration,seconds)));
     setClock(current=>({...current,time:media.currentTime}));setSeekText(null);setError('');
   };
   const scrubTo=(seconds:number)=>{
@@ -151,7 +152,7 @@ export function TimelineNotes({root,onScrub,timelineMarkers=[],onAddTimestamp,ma
     const at=Math.max(0,Math.min(Math.floor(clock.duration),Math.floor(seconds)));
 
     setError('');
-    media.currentTime=at;
+    seekPreviewMedia(media,at);
     addTimestamp.current?.(at,until,undefined,issue);
   };
   const annotate=()=>{
