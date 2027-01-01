@@ -32,6 +32,10 @@ function PreparedMedia({path,onReady,onError,seekTo,onPlaybackTimeChange,onAddTi
   const [prepared,setPrepared]=useState(()=>previewPreparation.isPrepared(path));
   useEffect(()=>{
     let active=true;
+    // Client Files keeps the preview layer invisible until ready. On Mac, show
+    // the player as soon as this layer mounts so a stalled load cannot leave
+    // only the filename heading on screen.
+    if(navigator.userAgent.includes("Mac"))onReady();
     void previewPreparation.prepare(path).then(()=>{if(active)setPrepared(true);}).catch(()=>{if(active)onError();});
     return()=>{active=false;};
   },[path]);

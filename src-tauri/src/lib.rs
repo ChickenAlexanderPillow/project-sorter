@@ -24,7 +24,6 @@ mod restream;
 mod studio_mail;
 mod ingest;
 mod media_browser;
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 mod media_playback;
 mod client_files;
 mod edit_project;
@@ -3804,6 +3803,11 @@ async fn undo_batch(entries: Vec<UndoEntry>) -> Result<UndoResult, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("peppermedia", |_ctx, request, responder| {
+            std::thread::spawn(move || {
+                responder.respond(crate::media_playback::protocol_response(request));
+            });
+        })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let runtime = app.state::<frameio::Runtime>();
             for argument in argv {

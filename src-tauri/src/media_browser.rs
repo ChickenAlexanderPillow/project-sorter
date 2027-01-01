@@ -102,8 +102,9 @@ pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Resul
         let scope = app.asset_protocol_scope();
         scope.allow_file(&path).map_err(|e| e.to_string())?;
         scope.allow_file(&canonical).map_err(|e| e.to_string())?;
-        // WKWebView cannot play truncated asset-protocol ranges. Serve Mac media
-        // over loopback HTTP so the player receives each requested range in full.
+        // WKWebView cannot play truncated asset-protocol ranges, and it can
+        // refuse loopback HTTP media. Serve Mac files through peppermedia so
+        // the player receives each requested range in full from this process.
         #[cfg(target_os = "macos")]
         {
             return crate::media_playback::playback_url(&canonical);

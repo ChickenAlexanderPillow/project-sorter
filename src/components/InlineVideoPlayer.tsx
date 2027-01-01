@@ -70,6 +70,11 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
     return()=>{video.removeEventListener('seeking',report);video.removeEventListener('timeupdate',report);video.removeEventListener('loadedmetadata',report);video.removeEventListener('durationchange',report);};
   },[src]);
   useEffect(()=>{
+    // Review players use the same invisible-until-ready transition. Reveal the
+    // Mac controls immediately so a blocked media URL cannot hide the player.
+    if(navigator.userAgent.includes("Mac"))onReady?.();
+  },[src]);
+  useEffect(()=>{
     const video=media.current;
     if(video&&seekTo!==undefined&&Number.isFinite(seekTo)&&Math.abs(video.currentTime-seekTo)>.05)video.currentTime=Math.max(0,Math.min(seekTo,Number.isFinite(video.duration)?video.duration:seekTo));
   },[seekTo,src,markerFocusRequest]);
