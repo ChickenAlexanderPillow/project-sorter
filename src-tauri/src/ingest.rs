@@ -1211,7 +1211,7 @@ fn file_with_lease(root:&Path, state:&mut Manifest, eligible_client_paths:Option
             let client_root=root.join(&relative);if !client_root.is_dir(){return Err(format!("Client no longer exists: {client} ({relative})"));}
             if f.destinations.iter().any(|d|Path::new(d).parent().map(|p|p.starts_with(&client_root)).unwrap_or(false)){check_inbox(&mut inbox_checked, completed)?;completed+=1;continue;}
             let rel=if let Some(purpose)=role_purpose(&f.role){crate::workspace::destination_for_client_in_config(&client_root,purpose,None)?.unwrap_or_else(||legacy_rel.to_string())}else{legacy_rel.to_string()};
-            let dir=client_root.join(rel);if !dir.is_dir(){return Err(format!("Client destination folder is missing: {}",dir.display()));}
+            let dir=crate::workspace::join_relative(&client_root,&rel);if !dir.is_dir(){return Err(format!("Client destination folder is missing: {}",dir.display()));}
             let canonical_root=root.canonicalize().map_err(|e|e.to_string())?;let canonical_client=client_root.canonicalize().map_err(|e|e.to_string())?;let canonical_dir=dir.canonicalize().map_err(|e|e.to_string())?;
             if !canonical_client.starts_with(&canonical_root)||!canonical_dir.starts_with(&canonical_client){return Err(format!("Destination escapes its project client folder: {}",dir.display()));}
             report_progress(root,"filing",&f.name,completed,total);

@@ -1,8 +1,8 @@
 import { clientRecordingMetadataLookup, type ClientAsset } from './clientFileGroups.ts';
 import type { RecordingMetadata } from './recordingGroups';
 
-export const isVideoCallHuddle = (clientType?:string|null, template?:string|null) =>
-  clientType?.toUpperCase()==='HUDDLE' && template==='VIDEO_CALL';
+export const isVideoCallHuddle = (clientType?:string|null, template?:string|null, studioSession = clientType?.toUpperCase()==='HUDDLE') =>
+  Boolean(studioSession) && template==='VIDEO_CALL';
 
 // Restream primary cameras can finish a few seconds apart when someone leaves.
 function cameraStart(name:string){

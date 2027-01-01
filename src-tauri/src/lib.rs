@@ -24,8 +24,10 @@ mod restream;
 mod studio_mail;
 mod ingest;
 mod media_browser;
+mod media_playback;
 mod client_files;
 mod edit_project;
+mod camera_sync;
 mod media_drop;
 mod sort_transfer;
 mod premiere_health;
@@ -33,12 +35,18 @@ mod file_drag;
 mod file_locations;
 mod takehome;
 mod workspace;
+mod premiere_templates;
 mod background;
 mod render_pool;
+mod local_approval;
 #[cfg(windows)]
 mod pepper_update;
 mod computer_names;
 mod nas_storage;
+mod media_tools;
+#[cfg(target_os = "macos")]
+mod macos_menu;
+mod site_defaults;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 struct ClientInfo {
@@ -158,6 +166,32 @@ struct ProjectRootOption {
     number: u32,
 }
 
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct AddableWorkspaceProject {
+    name: String,
+    path: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct AddedWorkspaceProject {
+    project: ProjectRootOption,
+    config: Option<workspace::WorkspaceConfig>,
+}
+
+fn project_root_option(path: &Path, name: &str) -> ProjectRootOption {
+    let number = name
+        .split_once('_')
+        .and_then(|(prefix, _)| prefix.parse::<u32>().ok())
+        .unwrap_or(0);
+    ProjectRootOption {
+        name: name.to_string(),
+        path: path.to_string_lossy().to_string(),
+        number,
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 struct ProjectShow {
     name: String,
@@ -231,7 +265,6 @@ struct FinalPromotionAttempt {
 
 const FINAL_PROMOTION_RECORD: &str = ".pepper-final.json";
 const FINAL_PROMOTION_ATTEMPT: &str = ".pepper-publish-attempt.json";
-const PRODUCTION_PROJECTS_ROOT: &str = r"Z:\The Huddle\Production";
 const APPROVAL_PROGRESS_STALE_AFTER: Duration = Duration::from_secs(300);
 const UNVERSIONED_EXPORT_HANDOFF_WINDOW: Duration = Duration::from_secs(600);
 
@@ -306,7 +339,7 @@ fn has_adobe_export_intermediate(exports_dir: &Path) -> bool {
 
 // Match the Render Pool's MP4 intake and creation cutoff. Only live render
 // markers expire. A finished source can wait indefinitely for a worker.
-fn waiting_source(exports: &Path) -> Option<String> {
+pub(crate) fn waiting_source(exports: &Path) -> Option<String> {
     let cutoff = std::time::UNIX_EPOCH + Duration::from_secs(1_792_080_203);
     fs::read_dir(exports).ok()?.flatten().filter_map(|entry| {
         let path = entry.path();
@@ -487,8 +520,6 @@ const WINDOWS_NOT_SAME_DEVICE: i32 = 17;
 const VIDEO_EXTENSIONS: [&str; 9] = [
     "mp4", "mov", "mxf", "m4v", "webm", "avi", "mkv", "mpg", "mpeg",
 ];
-const CLIENT_TEMPLATE_PROJECT_SOURCE: &str = r#"Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj"#;
-const CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE: &str = r#"Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj"#;
 const CLIENT_TYPES: [&str; 6] = ["EXHIBITOR", "HUDDLE", "PRODUCT", "MARIYAMEETS", "SOCIAL", "REPORT"];
 const TEMPLATE_DIRS: [&str; 15] = [
     "01_MEDIA",
@@ -619,7 +650,7 @@ fn is_video_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn versioned_stem(stem: &str) -> Result<(String, Option<u32>), String> {
+pub(crate) fn versioned_stem(stem: &str) -> Result<(String, Option<u32>), String> {
     let upper = stem.to_ascii_uppercase();
     let version_marker = upper.char_indices().rev().find_map(|(index, character)| {
         if character != 'V' || index == 0 {
@@ -1506,8 +1537,7 @@ fn promote_latest_export_for_client_with_progress(
 
 fn signal_thumbnail(client: &Path) -> std::io::Result<()> {
     if thumbnail::enabled(client) { return Ok(()); }
-    let name = client.file_name().unwrap_or_default().to_string_lossy().to_ascii_uppercase();
-    if !["_EXHIBITOR", "_HUDDLE", "_PRODUCT"].iter().any(|suffix| name.ends_with(suffix)) {
+    if !workspace::client_output_enabled(client, "thumbnail") {
         return Ok(());
     }
     for root in client.ancestors().skip(2) {
@@ -1693,14 +1723,32 @@ fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
     false
 }
 
+fn season_client_folder(path: &Path, upper_name: &str, suffixes: Option<&[String]>) -> bool {
+    if path.join(".pepper-client.json").is_file() {
+        return true;
+    }
+    let list = suffixes.unwrap_or(&[]);
+    if list.is_empty() {
+        return upper_name.ends_with("_MARIYAMEETS") || upper_name.ends_with("_HUDDLE");
+    }
+    list.iter().any(|suffix| upper_name.ends_with(&format!("_{suffix}")))
+}
+
 fn client_project_filename(client_name: &str) -> String {
+    client_project_filename_with_suffixes(client_name, &CLIENT_TYPES)
+}
+
+fn client_project_filename_with_suffixes(client_name: &str, suffixes: &[&str]) -> String {
     let parts: Vec<&str> = client_name
         .split('_')
         .filter(|part| !part.is_empty())
         .collect();
-    let base_parts = match parts.last().copied() {
-        Some(last) if CLIENT_TYPES.contains(&last) && parts.len() > 1 => &parts[..parts.len() - 1],
-        _ => &parts[..],
+    let last = parts.last().copied().unwrap_or("");
+    let matched = suffixes.iter().any(|suffix| suffix.eq_ignore_ascii_case(last));
+    let base_parts = if matched && parts.len() > 1 {
+        &parts[..parts.len() - 1]
+    } else {
+        &parts[..]
     };
     let stem = if base_parts.is_empty() {
         client_name.trim()
@@ -1895,18 +1943,23 @@ async fn workspace_discover(root: String) -> Result<workspace::WorkspaceDiscover
 
 #[tauri::command]
 fn default_workspace_root() -> String {
-    PRODUCTION_PROJECTS_ROOT.to_string()
+    site_defaults::workspace_root()
 }
 
 #[tauri::command]
-async fn workspace_starter(root: String, display_name: String, project_show_names: Vec<String>) -> Result<workspace::WorkspaceConfig, String>{
-    crate::background::run(move || workspace_starter_sync(root, display_name, project_show_names)).await?
+async fn workspace_starter(root: String, display_name: String, project_show_names: Vec<String>, pack_id: Option<String>) -> Result<workspace::WorkspaceConfig, String>{
+    crate::background::run(move || workspace_starter_sync(root, display_name, project_show_names, pack_id)).await?
 }
 
-fn workspace_starter_sync(root: String, display_name: String, project_show_names: Vec<String>) -> Result<workspace::WorkspaceConfig, String>{
+fn workspace_starter_sync(root: String, display_name: String, project_show_names: Vec<String>, pack_id: Option<String>) -> Result<workspace::WorkspaceConfig, String>{
     let path = PathBuf::from(&root).canonicalize().map_err(|error| format!("Workspace root is unavailable: {error}"))?;
     let projects = workspace::projects_from_filesystem(&path)?;
-    Ok(workspace::starter(&root, projects, project_show_names, display_name))
+    workspace::starter_from_pack(&root, projects, project_show_names, display_name, pack_id.as_deref().unwrap_or("huddle"))
+}
+
+#[tauri::command]
+fn workspace_packs() -> Vec<workspace::WorkspacePackSummary> {
+    workspace::pack_summaries()
 }
 
 #[tauri::command]
@@ -1954,6 +2007,8 @@ fn workspace_import_read_sync(path: String) -> Result<workspace::WorkspaceConfig
     let config: workspace::WorkspaceConfig = serde_json::from_slice(&fs::read(&path).map_err(|error| format!("Could not read import file: {error}"))?)
         .map_err(|error| format!("Import file is not valid workspace configuration: {error}"))?;
     workspace::validate(&config)?;
+    let mut config = config;
+    workspace::infer_config(&mut config);
     Ok(config)
 }
 
@@ -2202,10 +2257,15 @@ async fn scan_project_root(
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(&project_root);
+        crate::local_approval::kick_project(root.clone());
         let partial = client_names.is_some();
         let requested_names: HashSet<String> =
             client_names.unwrap_or_default().into_iter().collect();
         let is_mariya_meets = workspace::season_support_available(&root).unwrap_or(false);
+        let config_suffixes = workspace::load_for_project(&root)
+            .ok()
+            .flatten()
+            .map(|config| workspace::configured_suffixes(&config));
         let mut client_paths = Vec::new();
         let mut removed_names = Vec::new();
         if partial {
@@ -2267,7 +2327,7 @@ async fn scan_project_root(
                         let Some(name) = path.file_name().and_then(|value| value.to_str()) else { continue };
                         let upper_name = name.to_ascii_uppercase();
                         if name.starts_with("XX")
-                            || !(upper_name.ends_with("_MARIYAMEETS") || upper_name.ends_with("_HUDDLE")) {
+                            || !season_client_folder(&path, &upper_name, config_suffixes.as_deref()) {
                             continue;
                         }
                         client_paths.push((name.to_string(), path));
@@ -2433,6 +2493,7 @@ async fn scan_approval_progress(
         if !root.is_dir() {
             return Err("Project root is not a directory".to_string());
         }
+        crate::local_approval::kick_project(root.clone());
         let season_names = if workspace::season_support_available(&root).unwrap_or(false) {
             mariya_meets_seasons(&root).unwrap_or_default()
         } else {
@@ -2478,20 +2539,10 @@ async fn list_project_roots(workspace_root: String) -> Result<Vec<ProjectRootOpt
             let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
                 continue;
             };
-            let Some((number, _)) = name.split_once('_') else {
-                continue;
-            };
-            if number.is_empty() || !number.chars().all(|character| character.is_ascii_digit()) {
+            if !workspace::is_workspace_project_dir(&path, name) {
                 continue;
             }
-            let Ok(number) = number.parse::<u32>() else {
-                continue;
-            };
-            projects.push(ProjectRootOption {
-                name: name.to_string(),
-                path: path.to_string_lossy().to_string(),
-                number,
-            });
+            projects.push(project_root_option(&path, name));
         }
         projects.sort_by(|left, right| {
             left.number
@@ -2546,6 +2597,62 @@ fn get_project_show_catalog(app: tauri::AppHandle) -> Result<ProjectShowCatalog,
 }
 
 #[tauri::command]
+async fn list_addable_workspace_projects(workspace_root: String) -> Result<Vec<AddableWorkspaceProject>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let folders = workspace::addable_workspace_project_dirs(Path::new(&workspace_root))?;
+        Ok(folders
+            .into_iter()
+            .map(|(name, path)| AddableWorkspaceProject {
+                name,
+                path: path.to_string_lossy().to_string(),
+            })
+            .collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn add_workspace_project(workspace_root: String, project_path: String) -> Result<AddedWorkspaceProject, String> {
+    crate::background::run(move || add_workspace_project_sync(workspace_root, project_path)).await?
+}
+
+fn add_workspace_project_sync(workspace_root: String, project_path: String) -> Result<AddedWorkspaceProject, String> {
+    let canonical_root = Path::new(&workspace_root)
+        .canonicalize()
+        .map_err(|error| format!("Workspace root is unavailable: {error}"))?;
+    let canonical_project = Path::new(&project_path)
+        .canonicalize()
+        .map_err(|error| format!("Project folder is unavailable: {error}"))?;
+    if canonical_project.parent() != Some(canonical_root.as_path()) || !canonical_project.is_dir() {
+        return Err("Project must be a direct child of this workspace folder".into());
+    }
+    let name = canonical_project
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Project folder name is invalid")?
+        .to_string();
+    if name.eq_ignore_ascii_case(".pepper") || name.starts_with('.') || name.starts_with('_') {
+        return Err("This folder cannot be added to the project picker".into());
+    }
+    workspace::mark_pepper_project(&canonical_project)?;
+    let discovery = workspace::discover(&canonical_root.to_string_lossy());
+    let config = if discovery.status == "valid" {
+        Some(workspace::register_project(
+            &canonical_root.to_string_lossy(),
+            &canonical_project.to_string_lossy(),
+            &name,
+        )?)
+    } else {
+        None
+    };
+    Ok(AddedWorkspaceProject {
+        project: project_root_option(&canonical_project, &name),
+        config,
+    })
+}
+
+#[tauri::command]
 async fn create_project_folder(workspace_root: String, show_name: String, year: u32) -> Result<ProjectRootOption, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let show_name = show_name.trim();
@@ -2570,7 +2677,10 @@ async fn create_project_folder(workspace_root: String, show_name: String, year: 
             let name = format!("{next_number:02}_{show_name} {year}");
             let path = production.join(&name);
             match fs::create_dir(&path) {
-                Ok(()) => return Ok(ProjectRootOption { name, path: path.to_string_lossy().to_string(), number: next_number }),
+                Ok(()) => {
+                    workspace::mark_pepper_project(&path)?;
+                    return Ok(project_root_option(&path, &name));
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => next_number = next_number.saturating_add(1),
                 Err(error) => return Err(format!("Could not create project folder: {error}")),
             }
@@ -2924,12 +3034,14 @@ fn set_watch_root_sync(
     state.watcher = Some(watcher);
     state.stop_tx = Some(stop_tx);
     state.thread = Some(handle);
+    crate::local_approval::kick_project(root_canon);
     Ok(())
 }
 
 #[tauri::command]
-async fn create_client(project_root:String,client_name:String,client_type:String,huddle_template:Option<String>,season:Option<String>,resource_mappings:HashMap<String,String>,sponsored:Option<bool>,identity:Option<ClientIdentity>)->Result<(),String>{
-    tauri::async_runtime::spawn_blocking(move||create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored.unwrap_or(false),identity)).await.map_err(|error|error.to_string())?
+async fn create_client(app:tauri::AppHandle,project_root:String,client_name:String,client_type:String,huddle_template:Option<String>,season:Option<String>,resource_mappings:HashMap<String,String>,sponsored:Option<bool>,identity:Option<ClientIdentity>)->Result<(),String>{
+    let templates_location = premiere_templates::saved_location(&app)?;
+    tauri::async_runtime::spawn_blocking(move||create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored.unwrap_or(false),identity,templates_location)).await.map_err(|error|error.to_string())?
 }
 
 #[tauri::command]
@@ -2950,12 +3062,24 @@ fn set_client_huddle_template_sync(client_path:String,huddle_template:String)->R
             serde_json::from_slice::<serde_json::Value>(&fs::read(&metadata_path).map_err(|e|e.to_string())?)
                 .map_err(|e|format!("Client metadata is invalid and was left unchanged: {e}"))?
         }else{serde_json::json!({"schema_version":1})};
-        let existing_type=metadata.get("client_type").and_then(|v|v.as_str());
-        let legacy_huddle=root.file_name().and_then(|v|v.to_str()).map(|v|v.to_ascii_uppercase().ends_with("_HUDDLE")).unwrap_or(false);
-        if !existing_type.is_some_and(|value| value.eq_ignore_ascii_case("HUDDLE"))&&!legacy_huddle{return Err("This action is only available for Huddle clients".into())}
+        let existing_type=metadata.get("client_type").and_then(|v|v.as_str()).map(str::to_string);
+        let folder_name=root.file_name().and_then(|v|v.to_str()).unwrap_or("").to_string();
+        let config=workspace::config_for_client(&root);
+        let recipe=config.as_ref().and_then(|config| {
+            existing_type.as_deref().and_then(|id| workspace::client_type(config, id)).or_else(|| {
+                let upper=folder_name.to_ascii_uppercase();
+                config.client_types.iter().find(|item| upper.ends_with(&format!("_{}", workspace::folder_suffix(item))))
+            })
+        });
+        let interview=recipe.is_some_and(workspace::interview_choice_enabled)
+            || existing_type.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("HUDDLE"))
+            || folder_name.to_ascii_uppercase().ends_with("_HUDDLE");
+        if !interview {return Err("This action is only available for types with an interview choice".into())}
         let object=metadata.as_object_mut().ok_or("Client metadata must be a JSON object")?;
         object.insert("schema_version".into(),serde_json::json!(1));
-        object.insert("client_type".into(),serde_json::json!("HUDDLE"));
+        if existing_type.is_none() {
+            object.insert("client_type".into(),serde_json::json!(recipe.map(|item| item.id.to_ascii_uppercase()).unwrap_or_else(|| "HUDDLE".into())));
+        }
         object.insert("huddle_template".into(),serde_json::json!(huddle_template));
         object.insert("details_updated_ms".into(), chrono::Utc::now().timestamp_millis().into());
         let temp=root.join(format!(".pepper-client-{}.tmp",uuid::Uuid::new_v4()));
@@ -2990,7 +3114,9 @@ async fn request_approval_identity_refresh(client_path:String)->Result<(),String
         let source=if pending.is_file(){format!("APPROVAL/PENDING/{filename}")}else if exports.join(&filename).is_file(){filename}else{return Err("The original clean export is unavailable".into())};
         let marker=exports.join(".pepper-approval-refresh.json");
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(marker).map_err(|e|format!("An approval refresh is already pending or cannot be requested ({e})"))?;
-        file.write_all(&serde_json::to_vec(&serde_json::json!({"request_id":uuid::Uuid::new_v4().to_string(),"source":source})).map_err(|e|e.to_string())?).and_then(|_|file.sync_all()).map_err(|e|e.to_string())
+        file.write_all(&serde_json::to_vec(&serde_json::json!({"request_id":uuid::Uuid::new_v4().to_string(),"source":source})).map_err(|e|e.to_string())?).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
+        crate::local_approval::kick_client(root);
+        Ok(())
     }).await?
 }
 
@@ -3176,7 +3302,7 @@ fn create_client_with_resources(
     resource_mappings: HashMap<String, String>,
     sponsored: bool,
 ) -> Result<(), String> {
-    create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored,None)
+    create_client_with_identity(project_root,client_name,client_type,huddle_template,season,resource_mappings,sponsored,None,None)
 }
 
 fn create_client_with_identity(
@@ -3188,6 +3314,7 @@ fn create_client_with_identity(
     resource_mappings: HashMap<String, String>,
     sponsored: bool,
     identity: Option<ClientIdentity>,
+    templates_location: Option<String>,
 ) -> Result<(), String> {
     let identity=Some(identity.unwrap_or_else(||ClientIdentity {
         companies:vec![IdentityCompany{id:uuid::Uuid::new_v4().to_string(),name:client_name.strip_suffix(&format!("_{}",client_type.to_uppercase())).unwrap_or(&client_name).replace('_'," ")}],people:vec![]
@@ -3212,7 +3339,7 @@ fn create_client_with_identity(
         || client_name.chars().any(|character| matches!(character, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' ) || character.is_control())
         || client_name.ends_with('.') || client_name.ends_with(' ')
     { return Err("Choose a valid client folder name".into()); }
-    let has_season_feature = selected_type.is_some_and(|item| item.features.iter().any(|feature| feature == "seasons"));
+    let has_season_feature = selected_type.is_some_and(|item| workspace::type_has_output(item, "seasons"));
     let is_season_project = if config.is_some() { has_season_feature } else { workspace::season_support_available(&project_root)? && client_type.eq_ignore_ascii_case("MARIYAMEETS") };
     if season.is_some() && !is_season_project {
         return Err("Season selection is available only for a client type with season support".into());
@@ -3242,7 +3369,7 @@ fn create_client_with_identity(
     }
     let template_source = match (&config, selected_type) {
         (Some(config), Some(kind)) => edit_project::template_source(
-            &project_root, config, kind, huddle_template.as_deref(), &resource_mappings,
+            &project_root, config, kind, huddle_template.as_deref(), &resource_mappings, templates_location.as_deref(),
         )?,
         _ => None,
     };
@@ -3263,7 +3390,7 @@ fn create_client_with_identity(
         let folder_template = config.as_ref().and_then(|config| selected_type.and_then(|kind| config.folder_templates.iter().find(|template| template.id == kind.folder_template_id)));
         if let Some(template) = folder_template {
             for folder in template.folders.iter().filter(|folder| folder.enabled) {
-                ensure_dir(&stage.join(&folder.path)).map_err(|error| error.to_string())?;
+                ensure_dir(&workspace::join_relative(&stage, &folder.path)).map_err(|error| error.to_string())?;
             }
         } else {
             for dir in TEMPLATE_DIRS.iter() { ensure_dir(&stage.join(dir)).map_err(|error| error.to_string())?; }
@@ -3274,7 +3401,7 @@ fn create_client_with_identity(
                     .folders
                     .iter()
                     .filter(|folder| folder.enabled && folder.purpose != "other")
-                    .map(|folder| (folder.purpose.clone(), folder.path.clone()))
+                    .map(|folder| (folder.purpose.clone(), folder.path.replace('\\', "/")))
                     .collect()
             })
             .unwrap_or_default();
@@ -3284,13 +3411,19 @@ fn create_client_with_identity(
             "video_number": video_number,
             "client_type": client_type,
             "sponsored": sponsored,
-            "huddle_template": if client_type.eq_ignore_ascii_case("HUDDLE") { huddle_template.as_deref() } else { None },
+            "huddle_template": if selected_type.is_some_and(workspace::interview_choice_enabled) || client_type.eq_ignore_ascii_case("HUDDLE") { huddle_template.as_deref() } else { None },
             "folder_destinations": folder_destinations,
         });
         fs::write(stage.join(".pepper-client.json"), serde_json::to_vec_pretty(&metadata).map_err(|e|e.to_string())?)
             .map_err(|e|format!("Unable to save client type metadata: {e}"))?;
         if let Some(template_source) = template_source {
-            let template_dest = stage.join("02_EDIT").join(client_project_filename(&client_name));
+            let suffixes = config.as_ref().map(workspace::configured_suffixes).unwrap_or_default();
+            let suffix_refs: Vec<&str> = if suffixes.is_empty() {
+                CLIENT_TYPES.to_vec()
+            } else {
+                suffixes.iter().map(String::as_str).collect()
+            };
+            let template_dest = stage.join("02_EDIT").join(client_project_filename_with_suffixes(&client_name, &suffix_refs));
             fs::copy(&template_source, &template_dest).map_err(|e| format!("Failed to copy Premiere template from {}: {}", template_source.display(), e))?;
         }
         Ok(())
@@ -3482,7 +3615,7 @@ async fn sort_files(
                 workspace_destinations.insert(route_key, destination.clone());
                 destination
             };
-            let dest_dir = client_path.join(destination_rel);
+            let dest_dir = workspace::join_relative(&client_path, &destination_rel);
             if !dry_run && ensured_dirs.insert(dest_dir.clone()) {
                 ensure_client_destination_dir(&client_path, &dest_dir)?;
             }
@@ -3795,6 +3928,11 @@ async fn undo_batch(entries: Vec<UndoEntry>) -> Result<UndoResult, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("peppermedia", |_ctx, request, responder| {
+            std::thread::spawn(move || {
+                responder.respond(crate::media_playback::protocol_response(request));
+            });
+        })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let runtime = app.state::<frameio::Runtime>();
             for argument in argv {
@@ -3814,6 +3952,9 @@ pub fn run() {
             use tauri_plugin_deep_link::DeepLinkExt;
             #[cfg(windows)]
             app.deep_link().register_all()?;
+            camera_sync::prepare_runtime();
+            #[cfg(target_os = "macos")]
+            macos_menu::install(app)?;
             let app_handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 let runtime = app_handle.state::<frameio::Runtime>();
@@ -3821,6 +3962,10 @@ pub fn run() {
                     let _ = runtime.accept_auth_callback(url.as_str());
                 }
             });
+            // Keep the packaged Huddle asset scope, and also allow the configured
+            // workspace so another site can preview media after an override.
+            app.asset_protocol_scope()
+                .allow_directory(site_defaults::workspace_root(), true)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -3839,6 +3984,7 @@ pub fn run() {
             media_browser::media_browse_folder,
             media_browser::media_resolve_files,
             media_browser::media_prepare_preview,
+            media_browser::media_preview_poster,
             media_drop::client_media_drop_folders,
             media_drop::media_drop_kinds,
             media_drop::media_drop_preview,
@@ -3879,6 +4025,7 @@ pub fn run() {
             workspace_discover,
             default_workspace_root,
             workspace_starter,
+            workspace_packs,
             workspace_register_project,
             workspace_save,
             workspace_history,
@@ -3887,6 +4034,8 @@ pub fn run() {
             workspace_export,
             workspace_restore,
             list_project_roots,
+            list_addable_workspace_projects,
+            add_workspace_project,
             get_project_show_catalog,
             create_project_folder,
             create_mariya_meets_season,
@@ -3902,6 +4051,10 @@ pub fn run() {
             set_watch_root,
             create_client,
             edit_project::create_client_edit_project,
+            premiere_templates::get_premiere_templates_location,
+            premiere_templates::set_premiere_templates_location,
+            premiere_templates::upload_premiere_template,
+            camera_sync::sync_camera_recordings,
             set_client_identity,
             override_company_name,
             add_client_person,

@@ -6,7 +6,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-const mount = '/mnt/production/The Huddle/Production';
+function envOr(name, fallback) {
+	const value = process.env[name];
+	return value && value.trim() ? value.trim() : fallback;
+}
+
+const mount = envOr('PEPPER_THUMBNAIL_MOUNT', '/mnt/production/The Huddle/Production').replace(/\/+$/, '');
 const cutoff = '2026-02-16T00:00:00'; // Locked ingestion-cutoff.json, sha256 73c12803053411a26b8c6dc3a9c6d51eb22256857d985e07d1a7c3ece8e2cda3
 const pool = '.pepper/render-pool/v1';
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -192,7 +197,7 @@ function projectBaseIdFromRelativeKey(relativeKey) {
 
 function canonicalizeRelativeKey(relativeKey) {
 	const normalized = relativeKey.replace(/\\/g, '/').replace(/^\/+/, '');
-	const legacyPrefix = 'The Huddle/Production/';
+	const legacyPrefix = envOr('PEPPER_WORKSPACE_LEGACY_PREFIX', 'The Huddle/Production/').replace(/\\/g, '/').replace(/\/?$/, '/');
 	if (normalized.startsWith(legacyPrefix)) {
 		return normalized.slice(legacyPrefix.length);
 	}
@@ -625,7 +630,7 @@ async function ingest(opts, key, name, client, final, counts) {
 	if (
 		!stat.isFile() ||
 		!stat.size ||
-		formatInTimeZone(new Date(Math.max(stat.birthtimeMs, stat.mtimeMs)), 'Europe/London') < cutoff
+		formatInTimeZone(new Date(Math.max(stat.birthtimeMs, stat.mtimeMs)), envOr('PEPPER_INGEST_TIMEZONE', 'Europe/London')) < cutoff
 	)
 		return;
 	const remote = mount + '/' + key;
@@ -814,8 +819,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 				recovery: mode === 'recover',
 				dryRun: mode === 'audit',
 				ffmpeg: process.env.PEPPER_FFMPEG,
-				api: 'http://127.0.0.1:9000',
-				notify: 'http://127.0.0.1:8999/open',
+				api: envOr('PEPPER_THUMBNAIL_API', 'http://127.0.0.1:9000'),
+				notify: envOr('PEPPER_THUMBNAIL_NOTIFY', 'http://127.0.0.1:8999/open'),
 			}),
 		),
 	);

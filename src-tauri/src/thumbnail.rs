@@ -33,14 +33,7 @@ fn production_activity_reads_the_native_draft_pointer() {
 }
 
 pub(super) fn enabled(client: &Path) -> bool {
-    let name = client
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_ascii_uppercase();
-    ["_HUDDLE", "_EXHIBITOR", "_PRODUCT"]
-        .iter()
-        .any(|s| name.ends_with(s))
+    crate::workspace::client_output_enabled(client, "thumbnail")
         && client
             .ancestors()
             .nth(2)
@@ -69,10 +62,10 @@ fn run_tool(
     #[cfg(debug_assertions)]
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let script = root.join("resources/media-tools").join(tool);
-    let runtime = script.parent().unwrap().join("../approvals/node.exe");
-    let mut cmd = if runtime.is_file() {
+    let approvals = script.parent().unwrap().join("../approvals");
+    let mut cmd = if let Some(runtime) = crate::media_tools::bundled_node(&approvals) {
         Command::new(runtime)
-    } else if cfg!(debug_assertions) {
+    } else if cfg!(debug_assertions) || cfg!(target_os = "macos") {
         Command::new("node")
     } else {
         return Err("The packaged thumbnail runtime is missing".into());

@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from 'react';
+import { seekPreviewMedia } from './previewSeek';
 
 /** Drag any player's time readout to seek; Shift gives finer whole-second control. */
 export function useTimeReadoutScrub(root: RefObject<HTMLElement|null>) {
@@ -28,7 +29,7 @@ export function useTimeReadoutScrub(root: RefObject<HTMLElement|null>) {
       // Accumulate small deltas so changing Shift mid-drag never jumps the playhead.
       const secondsPerPixel=event.shiftKey ? .05 : .25;
       drag.time=Math.max(0,Math.min(drag.media.duration,drag.time+(event.clientX-drag.lastX)*secondsPerPixel));
-      drag.lastX=event.clientX;drag.media.currentTime=Math.min(Math.floor(drag.media.duration),Math.round(drag.time));
+      drag.lastX=event.clientX;seekPreviewMedia(drag.media,Math.min(Math.floor(drag.media.duration),Math.round(drag.time)));
       node.dispatchEvent(new Event('pepper-time-scrub'));
       event.preventDefault();event.stopPropagation();
     };

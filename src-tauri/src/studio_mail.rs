@@ -18,12 +18,44 @@ pub struct StudioMailRecipient {
     email: String,
 }
 
-fn default_recipients() -> Vec<StudioMailRecipient> {
+fn workplace_default_recipients() -> Vec<StudioMailRecipient> {
     vec![
         StudioMailRecipient { id: "mariya".into(), name: "Mariya".into(), email: "mariya@playerspublishing.com".into() },
         StudioMailRecipient { id: "tim".into(), name: "Tim".into(), email: "tim.poole@globalgaminginsider.com".into() },
         StudioMailRecipient { id: "will".into(), name: "Will".into(), email: "will.underwood@globalgaminginsider.com".into() },
     ]
+}
+
+fn recipients_from_override(raw: &str) -> Option<Vec<StudioMailRecipient>> {
+    let parsed: Vec<StudioMailRecipient> = serde_json::from_str(raw.trim()).ok()?;
+    if parsed.is_empty() || parsed.len() > 100 {
+        return None;
+    }
+    let mut ids = HashSet::new();
+    let mut emails = HashSet::new();
+    let mut recipients = Vec::with_capacity(parsed.len());
+    for recipient in parsed {
+        let id = recipient.id.trim().to_string();
+        let name = recipient.name.trim().to_string();
+        let email = recipient.email.trim().to_string();
+        if id.is_empty() || name.is_empty() || name.chars().count() > 100 {
+            return None;
+        }
+        let _: Address = email.parse().ok()?;
+        if !ids.insert(id.clone()) || !emails.insert(email.to_ascii_lowercase()) {
+            return None;
+        }
+        recipients.push(StudioMailRecipient { id, name, email });
+    }
+    sort_recipients(&mut recipients);
+    Some(recipients)
+}
+
+fn default_recipients() -> Vec<StudioMailRecipient> {
+    match std::env::var("PEPPER_STUDIO_MAIL_RECIPIENTS") {
+        Ok(raw) if !raw.trim().is_empty() => recipients_from_override(&raw).unwrap_or_else(workplace_default_recipients),
+        _ => workplace_default_recipients(),
+    }
 }
 
 fn sort_recipients(recipients: &mut [StudioMailRecipient]) {
@@ -189,4 +221,39 @@ pub async fn studio_mail_send_link(app: AppHandle, session_title: String, sessio
         .build();
     mailer.send(message).await.map_err(|e| format!("Gmail could not send the message: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_workplace_recipients_remain_the_default() {
+        let recipients = workplace_default_recipients();
+        assert_eq!(recipients.len(), 3);
+        assert_eq!(recipients[0].email, "mariya@playerspublishing.com");
+        assert_eq!(recipients[1].email, "tim.poole@globalgaminginsider.com");
+        assert_eq!(recipients[2].email, "will.underwood@globalgaminginsider.com");
+    }
+
+    #[test]
+    fn recipient_override_json_is_accepted() {
+        let parsed = recipients_from_override(
+            r#"[{"id":"alex","name":"Alex","email":"alex@example.com"}]"#,
+        )
+        .unwrap();
+        assert_eq!(parsed[0].email, "alex@example.com");
+        assert_eq!(parsed[0].name, "Alex");
+    }
+
+    #[test]
+    fn invalid_recipient_override_is_rejected() {
+        assert!(recipients_from_override("not-json").is_none());
+        assert!(recipients_from_override("[]").is_none());
+        assert!(recipients_from_override(r#"[{"id":"alex","name":"Alex","email":"not-an-email"}]"#).is_none());
+        assert!(recipients_from_override(
+            r#"[{"id":"alex","name":"Alex","email":"alex@example.com"},{"id":"alex","name":"Other","email":"other@example.com"}]"#,
+        )
+        .is_none());
+    }
 }

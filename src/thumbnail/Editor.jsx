@@ -30,7 +30,8 @@ import {
   Ellipsis,
 } from "lucide-react";
 import React, { useState, useEffect, useRef } from "react";
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { playbackSrc } from "../components/previewPreparation";
 import { FlipHorizontal, RotateCcw, Undo2 } from "lucide-react";
 import { drawPreview, pickPortrait, highlightPortrait } from "./render";
 import { resolveCopy, splitDescription, titleCase } from "../../src-tauri/resources/media-tools/copy.mjs?sections";
@@ -187,6 +188,7 @@ export function ThumbnailEditor({
     [library, showLibrary] = useState(),
     [preview, show] = useState(),
     [file, source] = useState(""),
+    [fileUrl, setFileUrl] = useState(null),
     [busy, wait] = useState(false);
   const d = prior?.draft ?? live;
   const [before, compare] = useState();
@@ -463,6 +465,23 @@ export function ThumbnailEditor({
     if (!shouldStart || dirty.current || saving.current || inFlight.current) return;
     void runEditorial("delivery");
   });
+  useEffect(() => {
+    if (!file) {
+      setFileUrl(null);
+      return;
+    }
+    let active = true;
+    void playbackSrc(file)
+      .then((next) => {
+        if (active) setFileUrl(next);
+      })
+      .catch(() => {
+        if (active) setFileUrl(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [file]);
   if (!d) return (
     <div className="nt"><p role="status">
       {message.startsWith("Preparing") && <LoaderCircle className="nt-spin" size={14} />} {message}
@@ -488,7 +507,7 @@ export function ThumbnailEditor({
       tag,
     );
   const error = (e) => status(String(e));
-  const url = prior?.url || videoUrl || (file ? convertFileSrc(file) : null);
+  const url = prior?.url || videoUrl || fileUrl;
   const awaitingSpeech = !prior && (job === "transcript" || transcribing ||
     (ready && canTranscribe && !hasTranscript && !speechError));
   const generating = awaitingSpeech || shouldStart || job === "delivery";
@@ -764,7 +783,7 @@ export function ThumbnailEditor({
     if (!(await flush())) return;
     const result = await call("open", { compare: true });
     if (!result.before) return status("Previous clean video unavailable");
-    choose({ draft: splitDescription(previous), url: convertFileSrc(result.before) });
+    choose({ draft: splitDescription(previous), url: await playbackSrc(result.before) });
     show(null);
     tab("Artwork");
     select(undefined);
@@ -1580,8 +1599,8 @@ export function ThumbnailEditor({
                         </button>
                         <button
                           onClick={() => call("open", { compare: true })
-                            .then((res) => res.before
-                              ? compare(convertFileSrc(res.before) + "#t=" + c.priorTime)
+                            .then(async (res) => res.before
+                              ? compare((await playbackSrc(res.before)) + "#t=" + c.priorTime)
                               : status("Previous clean video unavailable"))
                             .catch(error)}
                         >

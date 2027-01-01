@@ -740,6 +740,9 @@ button.accent {
   position: fixed;
   z-index: 30000;
   display: grid;
+  /* UA popover height is fit-content; WebKit then stretches this grid to the viewport. */
+  height: auto;
+  align-content: start;
   width: max-content;
   max-width: min(340px, calc(100vw - 32px));
   max-height: calc(100vh - 16px);
@@ -2061,6 +2064,15 @@ button.ghost,
   color: var(--pepper-text);
 }
 
+html.is-macos {
+  /* Overlay traffic lights sit at y=18 and are 12px tall. Keep the brand below them. */
+  --topbar-height: 72px;
+}
+
+html.is-macos .topbar {
+  padding: 40px 10px 8px 20px;
+}
+
 .topbar-brand {
   display: flex;
   flex: 0 0 auto;
@@ -2968,6 +2980,15 @@ button.ghost,
 .pepper-video-skin {
   --media-border-color: transparent;
   --media-ring: transparent;
+  /* NeutralVideoSkin hides the bar until playback unless this is visible.
+     Pepper already keeps idle opacity at 1; WebKit still honours visibility. */
+  --media-controls-before-start: visible;
+}
+
+/* PosterCore keeps the still visible until play. A pre-play seek must uncover the frame. */
+.pepper-video-skin.pepper-preview-positioned .media-poster {
+  opacity: 0 !important;
+  visibility: hidden;
 }
 
 .pepper-video-skin:focus-visible,
@@ -3110,6 +3131,10 @@ button.ghost,
   filter: none !important;
 }
 
+.pepper-media-layer.controls-current .video-controls-content {
+  visibility: visible !important;
+}
+
 @media (pointer: fine) {
   .pepper-video-skin.video-skin:not([data-controls-visible]) {
     cursor: default !important;
@@ -3127,6 +3152,10 @@ button.ghost,
   gap: 0;
   width: 56px;
   justify-content: flex-end;
+}
+.frameio-inline-row:has(.frameio-icon-button:nth-child(2)) {
+  width: auto;
+  max-width: 84px;
 }
 
 .frameio-link-warning-modal {

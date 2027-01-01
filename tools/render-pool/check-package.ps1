@@ -24,6 +24,17 @@ $mediaTools = @(
 foreach ($name in $mediaTools) {
     $expected["resources\media-tools\$name"] = (Get-FileHash "src-tauri/resources/media-tools/$name").Hash
 }
+$audioRoot = 'src-tauri/resources/audio-runtime/windows-x64'
+if (!(Test-Path -LiteralPath "$audioRoot/runtime.json" -PathType Leaf)) {
+    throw 'Fetch the pinned Windows audio runtime before checking the installer'
+}
+Get-ChildItem -LiteralPath 'src-tauri/resources/audio' -File | ForEach-Object {
+    $expected["resources\audio\$($_.Name)"] = (Get-FileHash $_.FullName).Hash
+}
+Get-ChildItem -LiteralPath $audioRoot -Recurse -File | ForEach-Object {
+    $relative = $_.FullName.Substring((Resolve-Path $audioRoot).Path.Length).TrimStart('\')
+    $expected["resources\audio-runtime\windows-x64\$relative"] = (Get-FileHash $_.FullName).Hash
+}
 foreach ($path in $expected.Keys) {
     if ((Get-FileHash -LiteralPath "$out\$path").Hash -ne $expected[$path]) {
         throw "Installer mismatch at $path"

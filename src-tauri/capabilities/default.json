@@ -19,6 +19,12 @@
         },
         {
           "path": "Z:\\\\The Huddle\\\\Production\\\\**"
+        },
+        {
+          "path": "/Volumes/**"
+        },
+        {
+          "path": "$HOME/**"
         }
       ]
     },

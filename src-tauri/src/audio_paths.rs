@@ -71,9 +71,18 @@ fn drive_kind(p: &Path) -> u32 {
     }
 }
 #[cfg(not(windows))]
-fn drive_kind(_: &Path) -> u32 {
-    0
+fn drive_kind(p: &Path) -> u32 {
+    if !p.is_absolute() {
+        return 0;
+    }
+    // 4 matches Windows DRIVE_REMOTE so NAS completion checks stay share-aware.
+    if crate::premiere_health::is_network_path(p) {
+        4
+    } else {
+        3
+    }
 }
+
 fn remote_drive(p: &Path) -> bool {
     drive_kind(p) == 4
 }
@@ -157,7 +166,7 @@ impl Routes {
             let relative = crate::workspace::destination_for_client(client, key)?
                 .or_else(|| legacy.then(|| default.to_owned()))
                 .ok_or_else(|| format!("Enable {key} in this client's folder template first."))?;
-            let p = client.join(relative.replace('/', "\\"));
+            let p = crate::workspace::join_relative(client, &relative);
             if !p.starts_with(client)
                 || p.strip_prefix(client)
                     .unwrap()
@@ -189,7 +198,7 @@ impl Routes {
             {
                 let other = crate::workspace::destination_for_client(client, key)?
                     .unwrap_or_else(|| default.into());
-                let p = client.join(other);
+                let p = crate::workspace::join_relative(client, &other);
                 if [&raw, &clean]
                     .iter()
                     .any(|dir| dir.starts_with(&p) || p.starts_with(dir))
@@ -290,7 +299,7 @@ impl Routes {
                 t["path"]
                     .as_str()
                     .ok_or("Missing audio track")?
-                    .replace('/', "\\"),
+                    .replace('/', std::path::MAIN_SEPARATOR_STR),
             );
             let path = self.shared_path(&path)?;
             let kind = self.source(&path)?;
@@ -350,3 +359,32 @@ impl Routes {
 #[cfg(all(test, windows))]
 #[path = "audio_paths_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(windows)))]
+mod unix_tests {
+    use super::*;
+
+    #[test]
+    fn macos_and_unix_project_paths_are_accepted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        assert!(matches!(drive_kind(root), 3 | 4));
+        assert!(ProjectPaths::new(root).is_ok());
+        assert_eq!(drive_kind(Path::new("relative")), 0);
+        assert!(ProjectPaths::new(Path::new("relative")).is_err());
+    }
+
+    #[test]
+    fn local_volume_paths_are_fixed_drives_until_the_mount_is_network() {
+        assert_eq!(drive_kind(Path::new("/Volumes/CallumDrive/Production")), 3);
+        assert!(!crate::premiere_health::is_network_path(Path::new(
+            "/Volumes/CallumDrive/Client/mic.wav"
+        )));
+        assert!(!crate::premiere_health::is_network_path(Path::new(
+            "/Users/editor/Movies/clip.mp4"
+        )));
+        assert!(crate::premiere_health::is_network_path(Path::new(
+            "/Network/Servers/nas/mic.wav"
+        )));
+    }
+}

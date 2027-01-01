@@ -173,11 +173,19 @@ fn absolute_reference(value: &str, project_path: &Path) -> String {
 }
 
 fn clean_project_path(value: &str) -> String {
-    let normalized = value.trim().replace('/', "\\");
-    if let Some(unc) = normalized.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else {
-        normalized.strip_prefix(r"\\?\").unwrap_or(&normalized).to_owned()
+    let trimmed = value.trim();
+    #[cfg(not(windows))]
+    {
+        return trimmed.to_owned();
+    }
+    #[cfg(windows)]
+    {
+        let normalized = trimmed.replace('/', "\\");
+        if let Some(unc) = normalized.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            normalized.strip_prefix(r"\\?\").unwrap_or(&normalized).to_owned()
+        }
     }
 }
 
@@ -190,6 +198,21 @@ mod location_tests {
         let project = Path::new(r"Z:\Client\Edit.prproj");
         assert!(is_nas_reference(Path::new(r"\\NASPLUS\Production\Media\clip.mp4"), project));
         assert!(is_nas_reference(Path::new(r"\\?\UNC\NASPLUS\Production\Media\clip.mp4"), project));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn volumes_are_not_assumed_to_be_network_locations() {
+        let project = Path::new("/Volumes/Vault/Client/Edit.prproj");
+        assert!(!is_nas_reference(Path::new("/Volumes/CallumDrive/Client/Media/clip.mp4"), project));
+        assert!(!is_nas_reference(Path::new("/Users/editor/clip.mp4"), project));
+        assert!(is_nas_reference(Path::new("/Network/Servers/nas/clip.mp4"), project));
+        assert!(unix_mount_is_network("smbfs", "//nas/share"));
+        assert!(unix_mount_is_network("nfs", "nas:/export"));
+        assert!(!unix_mount_is_network("apfs", "/dev/disk3s1"));
+        assert!(!unix_mount_is_network("exfat", "/dev/disk4s1"));
+        let local = tempfile::tempdir().unwrap();
+        assert!(!is_network_path(local.path()));
     }
 
     #[cfg(windows)]
@@ -251,7 +274,162 @@ pub(crate) fn is_network_path(original: &Path) -> bool {
             return unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_REMOTE;
         }
     }
+    #[cfg(not(windows))]
+    {
+        return unix_is_network_path(Path::new(&original_text));
+    }
+    #[cfg(windows)]
     false
+}
+
+#[cfg(not(windows))]
+fn unix_is_network_path(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    if text.starts_with("/Network/") || text.starts_with("/net/") {
+        return true;
+    }
+    let Some(probe) = unix_existing_ancestor(path) else {
+        return false;
+    };
+    unix_mounted_path_is_network(&probe)
+}
+
+#[cfg(not(windows))]
+fn unix_existing_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut current = path.to_path_buf();
+    loop {
+        if current.exists() {
+            return Some(current);
+        }
+        if !current.pop() {
+            return None;
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn unix_mount_is_network(fstype: &str, source: &str) -> bool {
+    let fstype = fstype.to_ascii_lowercase();
+    let source = source.to_ascii_lowercase();
+    matches!(
+        fstype.as_str(),
+        "nfs"
+            | "nfs4"
+            | "cifs"
+            | "smb3"
+            | "smbfs"
+            | "ncp"
+            | "ncpfs"
+            | "afs"
+            | "coda"
+            | "9p"
+            | "ceph"
+            | "davfs"
+            | "davfs2"
+            | "afpfs"
+            | "webdav"
+            | "ftp"
+            | "sshfs"
+            | "fuse.sshfs"
+            | "fuse.davfs"
+    ) || ((fstype == "fuse" || fstype.starts_with("fuse.") || fstype == "osxfuse" || fstype == "macfuse")
+        && (source.contains("sshfs")
+            || source.contains("davfs")
+            || source.starts_with("//")
+            || source.contains("smb")))
+}
+
+#[cfg(target_os = "linux")]
+fn unix_mounted_path_is_network(path: &Path) -> bool {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let text = canonical.to_string_lossy();
+    let Ok(mounts) = fs::read_to_string("/proc/self/mountinfo") else {
+        return false;
+    };
+    let mut best: Option<(usize, String, String)> = None;
+    for line in mounts.lines() {
+        let Some((left, right)) = line.split_once(" - ") else {
+            continue;
+        };
+        let left_fields: Vec<&str> = left.split_whitespace().collect();
+        let right_fields: Vec<&str> = right.split_whitespace().collect();
+        if left_fields.len() < 5 || right_fields.is_empty() {
+            continue;
+        }
+        let mount_point = unix_unescape_mount_field(left_fields[4]);
+        if !unix_path_is_under(&text, &mount_point) {
+            continue;
+        }
+        let fstype = right_fields[0].to_string();
+        let source = right_fields
+            .get(1)
+            .map(|value| unix_unescape_mount_field(value))
+            .unwrap_or_default();
+        let length = mount_point.len();
+        if best.as_ref().map(|current| length > current.0).unwrap_or(true) {
+            best = Some((length, fstype, source));
+        }
+    }
+    best.map(|(_, fstype, source)| unix_mount_is_network(&fstype, &source))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn unix_mounted_path_is_network(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c_path.as_ptr(), &mut stat) } != 0 {
+        return false;
+    }
+    let fstype = unsafe { std::ffi::CStr::from_ptr(stat.f_fstypename.as_ptr()) }
+        .to_string_lossy()
+        .into_owned();
+    let source = unsafe { std::ffi::CStr::from_ptr(stat.f_mntfromname.as_ptr()) }
+        .to_string_lossy()
+        .into_owned();
+    if unix_mount_is_network(&fstype, &source) {
+        return true;
+    }
+    const MNT_LOCAL: u32 = 0x0000_1000;
+    (stat.f_flags & MNT_LOCAL) == 0
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn unix_mounted_path_is_network(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn unix_unescape_mount_field(value: &str) -> String {
+    let mut chars = value.chars();
+    let mut out = String::new();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        let octal: String = chars.by_ref().take(3).collect();
+        if octal.len() == 3 {
+            if let Ok(byte) = u8::from_str_radix(&octal, 8) {
+                out.push(byte as char);
+                continue;
+            }
+        }
+        out.push('\\');
+        out.push_str(&octal);
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn unix_path_is_under(path: &str, mount_point: &str) -> bool {
+    if mount_point == "/" {
+        return path.starts_with('/');
+    }
+    path == mount_point || path.starts_with(&format!("{mount_point}/"))
 }
 
 fn inspect_path(original: &str, project_path: &Path) -> (String, Option<String>) {

@@ -32,14 +32,29 @@ Created under each client folder:
 - `01_MEDIA/080_MISCELLANEOUS/`
 - Existing clients are not flagged as incomplete if they predate `070_GRAPHICS` or `080_MISCELLANEOUS`; new clients still get both folders.
 - `02_EDIT/`
-  - `EXHIBITOR`, `PRODUCT`, and physical `HUDDLE` clients copy `Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj`
-  - video-call `HUDDLE` clients copy `Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj`
+  - `EXHIBITOR`, `PRODUCT`, and physical `HUDDLE` clients copy the standard Premiere template from the templates folder
+  - video-call `HUDDLE` clients copy the video-call Premiere template from the templates folder
+  - When no templates folder is saved, Windows uses `Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj` and `Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj`
+  - When no templates folder is saved on macOS, Pepper uses the matching files under `/Volumes/The Huddle/Templates`
+  - `PEPPER_TEMPLATE_STANDARD` and `PEPPER_TEMPLATE_VIDEO_CALL` replace those default template files for another site
+  - Workspace settings → Templates can point Pepper at another folder and upload `.prproj` files into that folder
   - `MARIYAMEETS`, `SOCIAL`, and custom modes do not include a Premiere project
   - renames it to the client name, for example `DIGITAIN.prproj`
 - `03_EXPORTS/`
 - `03_EXPORTS/APPROVAL/`
 - `04_FINAL/`
 - `Changelog.txt` is never deleted if present
+
+## Site paths
+
+Pepper keeps the current Huddle NAS layout unless an environment variable replaces it:
+
+- `PEPPER_WORKSPACE_ROOT` defaults to `Z:\The Huddle\Production` on Windows and `/Volumes/The Huddle/Production` on macOS
+- `PEPPER_TEMPLATE_STANDARD` defaults to the standard Huddle Premiere template
+- `PEPPER_TEMPLATE_VIDEO_CALL` defaults to the video-call Huddle Premiere template
+- `PEPPER_AUDIO_PACKAGE_SHARE` defaults to `\\NASPLUS\Vault\.pepper-packages\audio` on Windows and the mounted Mac package shares on macOS
+
+Empty values keep the Huddle preset. Workspace resource mappings still override the template files on a given computer.
 
 ## Development
 
@@ -94,6 +109,20 @@ Pepper displays update download progress and signature verification in the app. 
 Existing MSI installations need a one-time migration: close Pepper, run the new NSIS `-setup.exe`, and allow removal of the old MSI installation (Windows may request administrator approval). Install for the current user. Subsequent updates run through Pepper without the Windows installer UI. Do not use the old MSI updater to perform this migration silently: the old machine-wide product must be removed successfully before relying on per-user updates. Pepper's app data remains under the same `com.project.sorter` identifier.
 
 Development mode shows a simulated update dialog on startup. **Check for updates** reopens it; the preview runs through download, verification, and completion without installing or restarting the app.
+
+The Windows build outputs an NSIS installer. A macOS build uses `src-tauri/tauri.macos.conf.json` and produces an `.app` and `.dmg`. Before a Mac package or `tauri dev` on macOS, fetch the bundled media tools. The same script silently installs the camera-sync helper Pepper uses:
+
+```bash
+scripts/fetch-macos-media-tools.sh
+```
+
+macOS microphone sync uses the bundled Python worker. Camera sync uses the helper installed by that script. Cleanup uses the bundled Resemble denoiser fetched by `python3 scripts/fetch-audio-runtime.py` (also run from the Mac media-tools script). The denoiser binaries stay out of Git and are pinned by `runtime.json` SHA-256. Windows setup copies the same trimmed package; the 4.4 GB NAS CUDA tree is no longer the default install. Distribution still needs an Apple Developer ID, code signing, and notarization; this repository does not contain those credentials.
+
+Windows and Mac packaging both need the audio runtime fetch before `tauri build` or `cargo test` on those platforms:
+
+```bash
+python3 scripts/fetch-audio-runtime.py
+```
 
 The build outputs native installers/bundles for Windows/macOS (no external runtime required).
 

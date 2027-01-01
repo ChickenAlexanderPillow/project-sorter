@@ -37,9 +37,13 @@ form.nc-form > header strong {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 12px;
   }
-  .nc-options > :is(.nc-types, .mariya-season-picker) { grid-column: 1 / -1; }
+  .nc-options > :is(.nc-types, .mariya-season-picker, .nc-folders) { grid-column: 1 / -1; }
 }
-.nc-form fieldset.nc-types { border: 0; min-width: 0; padding: 0; margin: 0; }
+.nc-form fieldset.nc-types { display: block; border: 0; min-width: 0; padding: 0; margin: 0; }
+.nc-folders { min-width: 0; }
+.nc-folders strong { display: block; margin: 0 0 8px; color: var(--pepper-muted); font-size: 12px; font-weight: 550; }
+.nc-folders ul { list-style: none; margin: 0; padding: 8px 10px; max-height: 148px; overflow: auto; background: var(--pepper-bg); border-radius: var(--pepper-radius-control); }
+.nc-folders li { color: var(--pepper-muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .nc-form fieldset legend { margin: 0 0 8px; padding: 0; color: var(--pepper-muted); font-size: 12px; font-weight: 550; }
 
 .nc-form fieldset.identity-editor { display: block; }

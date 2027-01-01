@@ -1,10 +1,25 @@
 export type WorkspaceProject = { id: string; name: string; relativePath: string };
+export type WorkspaceChoiceOption = { id: string; name: string; storedValue?: string | null };
+export type WorkspaceChoice = { id: string; name: string; options: WorkspaceChoiceOption[] };
+export type WorkspaceAppliesTo = { choiceId: string; optionIds: string[] };
+export type WorkspaceOutput = {
+  enabled: boolean;
+  templateByChoice?: Record<string, string>;
+  choiceId?: string | null;
+  appliesTo?: WorkspaceAppliesTo | null;
+  layout?: string | null;
+  promptId?: string | null;
+};
+export type WorkspaceOutputOverride = { enabled: boolean };
 export type WorkspaceClientType = {
   id: string;
   name: string;
   folderTemplateId: string;
   features: string[];
   featureOptions: Record<string, string[]>;
+  folderSuffix?: string;
+  choices?: WorkspaceChoice[];
+  outputs?: Record<string, WorkspaceOutput>;
 };
 export type WorkspaceProfile = {
   id: string;
@@ -12,6 +27,7 @@ export type WorkspaceProfile = {
   projectIds: string[];
   allowedClientTypeIds: string[];
   defaultClientTypeId: string;
+  outputOverrides?: Record<string, WorkspaceOutputOverride>;
 };
 export type WorkspaceFolder = { id: string; path: string; purpose: string; enabled: boolean; required: boolean };
 export type WorkspaceFolderTemplate = { id: string; name: string; folders: WorkspaceFolder[] };
@@ -22,6 +38,7 @@ export type WorkspaceConfig = {
   contentHash: string;
   workspaceId: string;
   displayName: string;
+  packId?: string | null;
   projects: WorkspaceProject[];
   projectShowNames: string[];
   clientTypes: WorkspaceClientType[];
@@ -38,6 +55,7 @@ export type WorkspaceDiscovery = {
   lock: { path: string; content: string; modified: string | null; canOfferRecovery: boolean } | null;
 };
 export type WorkspaceHistoryEntry = { fileName: string; revision: number; contentHash: string; modified: string | null };
+export type WorkspacePackSummary = { packId: string; displayName: string };
 
 export const WORKSPACE_FEATURES = [
   { id: "premiere_project", title: "Premiere project", description: "Create a Premiere project in the edit folder." },

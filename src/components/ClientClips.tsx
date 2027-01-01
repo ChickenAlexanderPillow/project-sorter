@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
-import { InlineVideoPlayer } from './InlineVideoPlayer';
+import { PlaybackVideoPlayer } from './usePlaybackSrc';
 import { ClipReviewList } from './ClipReviewList';
 import type { ClientClip } from './useClientClips';
 import { ArrowUpRight } from 'lucide-react';
@@ -13,7 +12,7 @@ export function ClientClips({approved,clips,mainPublished,disabled,publishStates
   if(!chosen)return null;
   return <section ref={root} className="client-clips" aria-label="Client clips">
     <div className="version-browser client-clips-layout">
-      <article className="export-preview" aria-label={chosen.name}><div className="clip-review-stage"><InlineVideoPlayer src={convertFileSrc(chosen.path)}/></div></article>
+      <article className="export-preview" aria-label={chosen.name}><div className="clip-review-stage"><PlaybackVideoPlayer path={chosen.path}/></div></article>
       <ClipReviewList label="Clips" items={clips.map(clip=>({id:clip.path,name:clip.name,status:publishStates[clip.path]??(clip.current?'Published':clip.published?'Changed':undefined)}))} selected={chosen.path} onSelect={setSelected} renderAction={id=>{
         if(!approved)return null;
         const clip=clips.find(item=>item.path===id)!;

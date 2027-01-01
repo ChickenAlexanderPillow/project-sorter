@@ -35,4 +35,5 @@ test("waiting status distinguishes worker availability from active jobs", () => 
   assert.equal(approvalWaitReason(root, path, {...pool, jobs: [job]}), null);
   assert.equal(approvalWaitReason(root, path, {...pool, jobs: [{...job, state: "failed"}]}), "Needs attention");
   assert.equal(approvalWaitReason(root, path, {...pool, workers: [{availability: "ready"}]}), null);
+  assert.equal(approvalWaitReason(root, path, undefined, true), null);
 });

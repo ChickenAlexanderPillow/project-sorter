@@ -207,6 +207,7 @@
   font-size: 12px;
   font-weight: 500;
   line-height: 15px;
+  letter-spacing: inherit;
 }
 .client-compact .client-metadata > .compact-type:first-child { margin-left: -4px; }
 .client-compact .client-row .compact-booking { color: #aaa; font-size: 11px; }
@@ -233,14 +234,22 @@
 .client-row:is(:hover,:has(:focus-visible)) .activity-time,
 .client-group-toggle:is(:hover,:focus-visible) .activity-time { opacity: 1; transition-delay: 90ms; }
 .wb-entry > span:first-child { flex: 1; }
-.wb-entry { container-type: inline-size; }
+.wb-entry { container-type: inline-size; position: relative; }
 .wb-activity, .wb-order {
   min-width: 0; opacity: 0; color: #aaa; font-size: 11px; font-weight: 500;
   white-space: nowrap; pointer-events: none;
 }
 .wb-order { overflow: hidden; text-overflow: ellipsis; }
-.wb-entry .wb-activity { display: inline-flex; gap: 6px; align-items: center; max-width: 0; overflow: hidden; }
-.wb-entry:is(:hover,:focus-visible) .wb-activity { max-width: 100%; flex: none; opacity: 1; transition-delay: 90ms; }
+/* Overlay the hover activity so revealing it cannot reflow the row or neighbouring columns. */
+.wb-entry .wb-activity {
+  position: absolute; top: 50%; right: 10px; transform: translateY(-50%);
+  display: inline-flex; gap: 6px; align-items: center;
+  max-width: min(46%, 12rem); overflow: hidden;
+}
+.wb-entry:has(> small) .wb-activity { right: 2.6rem; }
+.wb-entry:has(.ps-meter) .wb-activity { right: 4.1rem; }
+.wb-entry:has(.wb-published-status) .wb-activity { right: 2.4rem; }
+.wb-entry:is(:hover,:focus-visible) .wb-activity { opacity: 1; transition-delay: 90ms; }
 .wb :is(.wb-group,.wb-archive):is(:hover,:focus-within) .wb-order,
 .wb section:is(:hover,:focus-within) > h3 .wb-order { opacity: 1; }
 .wb h3 .wb-order { margin-left: auto; }
@@ -279,7 +288,7 @@
 .group-name > svg:first-child { position: absolute; left: -29px; }
 .client-group-toggle[aria-expanded=true] .group-name > svg:first-child { transform: rotate(90deg); }
 .group-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-name strong { color: #eee; font-size: 13px; font-weight: 600; }
+.group-name strong { color: #eee; font-size: 13px; font-weight: 600; letter-spacing: var(--pepper-name-tracking); }
 .group-name small { background: #393939; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
 .client-compact .group-videos .client-identity { padding-left: 16px; }
 .client-compact .group-videos { background: #1e1e1e; }

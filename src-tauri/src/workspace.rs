@@ -8,11 +8,15 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
+const MIN_SCHEMA_VERSION: u32 = 1;
 const MAX_HISTORY: usize = 10;
+
+#[path = "workspace_recipes.rs"]
+mod workspace_recipes;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +37,59 @@ pub struct WorkspaceClientType {
     /// Only supported, documented options are accepted by validation.
     #[serde(default)]
     pub feature_options: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder_suffix: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<WorkspaceChoice>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, WorkspaceOutput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceChoice {
+    pub id: String,
+    pub name: String,
+    pub options: Vec<WorkspaceChoiceOption>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceChoiceOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_value: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceOutput {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub template_by_choice: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_to: Option<WorkspaceAppliesTo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceAppliesTo {
+    pub choice_id: String,
+    pub option_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceOutputOverride {
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,6 +100,8 @@ pub struct WorkspaceProfile {
     pub project_ids: Vec<String>,
     pub allowed_client_type_ids: Vec<String>,
     pub default_client_type_id: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub output_overrides: BTreeMap<String, WorkspaceOutputOverride>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -80,6 +139,8 @@ pub struct WorkspaceConfig {
     pub content_hash: String,
     pub workspace_id: String,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_id: Option<String>,
     pub projects: Vec<WorkspaceProject>,
     pub project_show_names: Vec<String>,
     pub client_types: Vec<WorkspaceClientType>,
@@ -280,6 +341,8 @@ fn read_active(metadata: &Path) -> Result<Option<WorkspaceConfig>, String> {
             "Workspace configuration content hash does not match; the file may be damaged".into(),
         );
     }
+    let mut config = config;
+    workspace_recipes::infer_loaded_config(&mut config);
     Ok(Some(config))
 }
 
@@ -374,142 +437,60 @@ pub fn starter(
     project_show_names: Vec<String>,
     display_name: String,
 ) -> WorkspaceConfig {
-    let project_catalog = projects.clone();
-    let template = WorkspaceFolderTemplate {
-        id: "standard".into(),
-        name: "Standard Pepper folders".into(),
-        folders: vec![
-            folder("media", "01_MEDIA", "media", true),
-            folder("proxy", "01_MEDIA/010_VIDEO_PROXY", "video_proxy", false),
-            folder("raw_video", "01_MEDIA/020_VIDEO_RAW", "video_raw", false),
-            folder(
-                "clean_audio",
-                "01_MEDIA/030_AUDIO_CLEAN",
-                "audio_clean",
-                false,
-            ),
-            folder("raw_audio", "01_MEDIA/040_AUDIO_RAW", "audio_raw", false),
-            folder("stills", "01_MEDIA/050_STILLS", "stills", false),
-            folder("music", "01_MEDIA/060_MUSIC", "music", false),
-            folder("graphics", "01_MEDIA/070_GRAPHICS", "graphics", false),
-            folder("misc", "01_MEDIA/080_MISCELLANEOUS", "misc", false),
-            folder("stock", "01_MEDIA/090_STOCK", "stock", false),
-            folder("edit", "02_EDIT", "edit", true),
-            folder("exports", "03_EXPORTS", "exports", true),
-            folder("approval", "03_EXPORTS/APPROVAL", "approval", false),
-            folder("clips", "03_EXPORTS/CLIPS", "clips", false),
-            folder("final", "04_FINAL", "final", true),
-        ],
-    };
-    let client_types = vec![
-        starter_client_type("exhibitor", "Exhibitor", vec!["premiere_project"]),
-        starter_client_type("huddle", "Huddle", vec!["premiere_project"]),
-        starter_client_type("product", "Product", vec!["premiere_project"]),
-        starter_client_type(
-            "mariyameets",
-            "Mariya Meets",
-            vec!["premiere_project", "seasons"],
-        ),
-        starter_client_type("social", "Social", vec!["social_project"]),
-        starter_client_type("report", "Report", vec!["reporting"]),
-    ];
-    let mut standard_projects = Vec::new();
-    let mut special: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for project in projects {
-        let name = project.name.to_ascii_lowercase();
-        let profile = if name.contains("socials") {
-            "socials"
-        } else if name.contains("analysis") {
-            "analysis"
-        } else if name.contains("remote") {
-            "remote"
-        } else if name.contains("mariya meets") {
-            "mariya"
-        } else {
-            "standard"
-        };
-        if profile == "standard" {
-            standard_projects.push(project.id.clone());
-        }
-        special.entry(profile.into()).or_default().push(project.id);
-    }
-    let profiles = vec![
-        profile(
-            "standard",
-            "Standard projects",
-            standard_projects,
-            vec!["exhibitor", "huddle", "product", "social"],
-            "exhibitor",
-        ),
-        profile(
-            "remote",
-            "Remote projects",
-            special.remove("remote").unwrap_or_default(),
-            vec!["exhibitor", "huddle", "product"],
-            "exhibitor",
-        ),
-        profile(
-            "socials",
-            "Socials projects",
-            special.remove("socials").unwrap_or_default(),
-            vec!["social"],
-            "social",
-        ),
-        profile(
-            "analysis",
-            "Analysis projects",
-            special.remove("analysis").unwrap_or_default(),
-            vec!["report"],
-            "report",
-        ),
-        profile(
-            "mariya",
-            "Mariya Meets projects",
-            special.remove("mariya").unwrap_or_default(),
-            vec!["mariyameets"],
-            "mariyameets",
-        ),
-        profile(
-            "fallback",
-            "Other projects",
-            Vec::new(),
-            vec!["exhibitor", "huddle", "product", "social"],
-            "exhibitor",
-        ),
-    ];
-    let config = WorkspaceConfig {
-        schema_version: SCHEMA_VERSION,
-        revision: 0,
-        content_hash: String::new(),
-        workspace_id: uuid::Uuid::new_v4().to_string(),
-        display_name: if display_name.trim().is_empty() {
-            Path::new(root)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("Pepper workspace")
-                .to_string()
-        } else {
-            display_name
-        },
-        projects: project_catalog,
-        project_show_names,
-        client_types,
-        profiles,
-        folder_templates: vec![template],
-        resources: vec![
-            WorkspaceResource {
-                id: "premiere_standard".into(),
-                name: "Standard Premiere template".into(),
-                relative_path: None,
-            },
-            WorkspaceResource {
-                id: "premiere_video_call".into(),
-                name: "Video call Premiere template".into(),
-                relative_path: None,
-            },
-        ],
-    };
-    config
+    starter_from_pack(root, projects, project_show_names, display_name, "huddle")
+        .expect("The bundled Huddle workspace pack must load")
+}
+
+pub fn starter_from_pack(
+    root: &str,
+    projects: Vec<WorkspaceProject>,
+    project_show_names: Vec<String>,
+    display_name: String,
+    pack_id: &str,
+) -> Result<WorkspaceConfig, String> {
+    workspace_recipes::starter_from_pack(pack_id, root, projects, project_show_names, display_name)
+}
+
+pub use workspace_recipes::WorkspacePackSummary;
+
+pub fn pack_summaries() -> Vec<WorkspacePackSummary> {
+    workspace_recipes::pack_summaries()
+}
+
+pub fn infer_config(config: &mut WorkspaceConfig) {
+    workspace_recipes::infer_loaded_config(config);
+}
+
+pub fn type_has_output(kind: &WorkspaceClientType, id: &str) -> bool {
+    workspace_recipes::type_has_output(kind, id)
+}
+
+pub fn profile_output_enabled(
+    profile: Option<&WorkspaceProfile>,
+    kind: &WorkspaceClientType,
+    output_id: &str,
+) -> bool {
+    workspace_recipes::profile_output_enabled(profile, kind, output_id)
+}
+
+pub fn configured_suffixes(config: &WorkspaceConfig) -> Vec<String> {
+    workspace_recipes::configured_suffixes(config)
+}
+
+pub fn interview_choice_enabled(kind: &WorkspaceClientType) -> bool {
+    workspace_recipes::interview_choice(kind).is_some()
+}
+
+pub fn studio_session_applies(kind: &WorkspaceClientType, stored_choice: Option<&str>) -> bool {
+    workspace_recipes::studio_session_applies(kind, stored_choice)
+}
+
+pub fn premiere_resource_for_choice(kind: &WorkspaceClientType, stored_choice: Option<&str>) -> String {
+    workspace_recipes::premiere_resource_for_choice(kind, stored_choice)
+}
+
+pub fn folder_suffix(kind: &WorkspaceClientType) -> String {
+    workspace_recipes::folder_suffix(kind)
 }
 
 fn folder(id: &str, path: &str, purpose: &str, required: bool) -> WorkspaceFolder {
@@ -522,40 +503,112 @@ fn folder(id: &str, path: &str, purpose: &str, required: bool) -> WorkspaceFolde
     }
 }
 
-fn starter_client_type(id: &str, name: &str, features: Vec<&str>) -> WorkspaceClientType {
-    let feature_options = if id == "huddle" {
-        BTreeMap::from([(
-            "premiere_project".into(),
-            vec!["standard".into(), "video_call".into()],
-        )])
-    } else if id == "mariyameets" {
-        BTreeMap::from([("seasons".into(), vec!["enabled".into()])])
-    } else {
-        BTreeMap::new()
+
+const PEPPER_PROJECT_MARKER: &str = ".pepper-project.json";
+
+fn numbered_project_name(name: &str) -> bool {
+    let Some((prefix, _)) = name.split_once('_') else {
+        return false;
     };
-    WorkspaceClientType {
-        id: id.into(),
-        name: name.into(),
-        folder_template_id: "standard".into(),
-        features: features.into_iter().map(str::to_owned).collect(),
-        feature_options,
-    }
+    !prefix.is_empty() && prefix.chars().all(|character| character.is_ascii_digit())
 }
 
-fn profile(
-    id: &str,
-    name: &str,
-    project_ids: Vec<String>,
-    allowed: Vec<&str>,
-    default: &str,
-) -> WorkspaceProfile {
-    WorkspaceProfile {
-        id: id.into(),
-        name: name.into(),
-        project_ids,
-        allowed_client_type_ids: allowed.into_iter().map(str::to_owned).collect(),
-        default_client_type_id: default.into(),
+fn valid_workspace_project_name(name: &str) -> bool {
+    !name.eq_ignore_ascii_case(".pepper") && !name.starts_with('.') && !name.starts_with('_')
+}
+
+pub fn pepper_project_marker_path(path: &Path) -> PathBuf {
+    path.join(PEPPER_PROJECT_MARKER)
+}
+
+pub fn has_pepper_project_marker(path: &Path) -> bool {
+    pepper_project_marker_path(path).is_file()
+}
+
+pub fn mark_pepper_project(path: &Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err("Project folder is unavailable.".into());
     }
+    let marker = pepper_project_marker_path(path);
+    if marker.is_file() {
+        return Ok(());
+    }
+    if marker.exists() {
+        return Err("The Pepper project marker path is not a regular file.".into());
+    }
+    let body = serde_json::json!({
+        "schemaVersion": 1,
+        "createdBy": "pepper"
+    });
+    fs::write(
+        &marker,
+        serde_json::to_vec_pretty(&body).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| format!("Could not mark this folder as a Pepper project: {error}"))
+}
+
+fn client_folder_name(name: &str) -> bool {
+    let Some((_, suffix)) = name.rsplit_once('_') else {
+        return false;
+    };
+    let suffix = suffix.to_ascii_uppercase();
+    matches!(
+        suffix.as_str(),
+        "EXHIBITOR" | "HUDDLE" | "PRODUCT" | "MARIYAMEETS" | "SOCIAL" | "REPORT"
+    ) || suffix.chars().all(|character| character.is_ascii_alphanumeric())
+}
+
+/// Numbered NAS folders stay catalog projects. Local Mac folders such as
+/// `ICE Test` also count when they already hold Pepper client folders.
+fn looks_like_workspace_project_dir(path: &Path, name: &str) -> bool {
+    if !valid_workspace_project_name(name) {
+        return false;
+    }
+    if numbered_project_name(name) {
+        return true;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let child = entry.file_name();
+        let Some(child) = child.to_str() else {
+            return false;
+        };
+        entry.path().is_dir()
+            && (client_folder_name(child) || entry.path().join(".pepper-client.json").is_file())
+    })
+}
+
+/// The project picker lists a folder only after Pepper created it, or after
+/// Settings added it. Both write `.pepper-project.json` in the project folder.
+pub fn is_workspace_project_dir(path: &Path, name: &str) -> bool {
+    valid_workspace_project_name(name) && has_pepper_project_marker(path)
+}
+
+pub fn addable_workspace_project_dirs(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let entries = fs::read_dir(root)
+        .map_err(|error| format!("Could not read workspace folders: {error}"))?;
+    let mut folders = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+        {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !valid_workspace_project_name(&name) || has_pepper_project_marker(&entry.path()) {
+            continue;
+        }
+        folders.push((name, entry.path()));
+    }
+    folders.sort_by(|left, right| left.0.to_lowercase().cmp(&right.0.to_lowercase()));
+    Ok(folders)
 }
 
 pub fn projects_from_filesystem(root: &Path) -> Result<Vec<WorkspaceProject>, String> {
@@ -574,13 +627,7 @@ pub fn projects_from_filesystem(root: &Path) -> Result<Vec<WorkspaceProject>, St
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name.eq_ignore_ascii_case(".pepper") {
-            continue;
-        }
-        let Some((prefix, _)) = name.split_once('_') else {
-            continue;
-        };
-        if prefix.is_empty() || !prefix.chars().all(|character| character.is_ascii_digit()) {
+        if !looks_like_workspace_project_dir(&entry.path(), &name) {
             continue;
         }
         let relative_path = name.replace('\\', "/");
@@ -594,50 +641,87 @@ pub fn projects_from_filesystem(root: &Path) -> Result<Vec<WorkspaceProject>, St
     Ok(projects)
 }
 
+fn relative_path_parts(path: &str) -> Option<Vec<&str>> {
+    let trimmed = path.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || Path::new(trimmed).is_absolute()
+    {
+        return None;
+    }
+    let parts: Vec<&str> = trimmed.split(['/', '\\']).collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        return None;
+    }
+    Some(parts)
+}
+
 fn valid_relative_path(path: &str) -> bool {
-    let path = Path::new(path);
-    !path.as_os_str().is_empty()
-        && !path.is_absolute()
-        && path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-        && !path.components().any(|component| {
-            let part = component.as_os_str().to_string_lossy();
-            let upper = part.to_ascii_uppercase();
-            part.eq_ignore_ascii_case(".pepper")
-                || part.is_empty()
-                || part.ends_with('.')
-                || part.ends_with(' ')
-                || part.chars().any(|character| {
-                    matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*')
-                        || character.is_control()
-                })
-                || matches!(
-                    upper.split('.').next().unwrap_or(""),
-                    "CON"
-                        | "PRN"
-                        | "AUX"
-                        | "NUL"
-                        | "COM1"
-                        | "COM2"
-                        | "COM3"
-                        | "COM4"
-                        | "COM5"
-                        | "COM6"
-                        | "COM7"
-                        | "COM8"
-                        | "COM9"
-                        | "LPT1"
-                        | "LPT2"
-                        | "LPT3"
-                        | "LPT4"
-                        | "LPT5"
-                        | "LPT6"
-                        | "LPT7"
-                        | "LPT8"
-                        | "LPT9"
-                )
-        })
+    let Some(parts) = relative_path_parts(path) else {
+        return false;
+    };
+    parts.iter().all(|part| {
+        let upper = part.to_ascii_uppercase();
+        !part.eq_ignore_ascii_case(".pepper")
+            && !part.ends_with('.')
+            && !part.ends_with(' ')
+            && !part.chars().any(|character| {
+                matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+                    || character.is_control()
+            })
+            && !matches!(
+                upper.split('.').next().unwrap_or(""),
+                "CON"
+                    | "PRN"
+                    | "AUX"
+                    | "NUL"
+                    | "COM1"
+                    | "COM2"
+                    | "COM3"
+                    | "COM4"
+                    | "COM5"
+                    | "COM6"
+                    | "COM7"
+                    | "COM8"
+                    | "COM9"
+                    | "LPT1"
+                    | "LPT2"
+                    | "LPT3"
+                    | "LPT4"
+                    | "LPT5"
+                    | "LPT6"
+                    | "LPT7"
+                    | "LPT8"
+                    | "LPT9"
+            )
+    })
+}
+
+/// Join a workspace-relative path using either separator so Windows-saved
+/// settings still resolve on macOS, where `\` is not a path separator.
+pub fn join_relative(base: &Path, relative: &str) -> PathBuf {
+    let mut path = base.to_path_buf();
+    for part in relative
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+    {
+        if part == ".." {
+            continue;
+        }
+        path.push(part);
+    }
+    path
+}
+
+fn slash_path_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
 }
 
 fn unique_ids<'a>(mut items: impl Iterator<Item = &'a String>) -> bool {
@@ -646,7 +730,7 @@ fn unique_ids<'a>(mut items: impl Iterator<Item = &'a String>) -> bool {
 }
 
 pub fn validate(config: &WorkspaceConfig) -> Result<(), String> {
-    if config.schema_version != SCHEMA_VERSION {
+    if config.schema_version < MIN_SCHEMA_VERSION || config.schema_version > SCHEMA_VERSION {
         return Err(format!(
             "Unsupported workspace schema version {}",
             config.schema_version
@@ -742,6 +826,7 @@ pub fn validate(config: &WorkspaceConfig) -> Result<(), String> {
             }
         }
     }
+    workspace_recipes::validate_recipes(config)?;
     let project_ids: HashSet<&str> = config
         .projects
         .iter()
@@ -840,16 +925,17 @@ pub fn validate(config: &WorkspaceConfig) -> Result<(), String> {
                     folder.purpose
                 ));
             }
-            if folder.required && folder.path.eq_ignore_ascii_case("01_MEDIA") {
+            let required_path = folder.path.replace('\\', "/");
+            if folder.required && required_path.eq_ignore_ascii_case("01_MEDIA") {
                 required_media = true;
             }
-            if folder.required && folder.path.eq_ignore_ascii_case("02_EDIT") {
+            if folder.required && required_path.eq_ignore_ascii_case("02_EDIT") {
                 required_edit = true;
             }
-            if folder.required && folder.path.eq_ignore_ascii_case("03_EXPORTS") {
+            if folder.required && required_path.eq_ignore_ascii_case("03_EXPORTS") {
                 required_exports = true;
             }
-            if folder.required && folder.path.eq_ignore_ascii_case("04_FINAL") {
+            if folder.required && required_path.eq_ignore_ascii_case("04_FINAL") {
                 required_final = true;
             }
         }
@@ -987,6 +1073,7 @@ pub fn save(
             }
         }
     }
+    workspace_recipes::prepare_for_save(&mut draft);
     draft.schema_version = SCHEMA_VERSION;
     draft.revision = active
         .as_ref()
@@ -1082,7 +1169,7 @@ fn client_uses_type(client_path: &Path, type_id: &str) -> bool {
 
 fn existing_clients_use_type(root: &Path, type_id: &str) -> Result<bool, String> {
     for project in projects_from_filesystem(root)? {
-        let project_path = root.join(&project.relative_path);
+        let project_path = join_relative(root, &project.relative_path);
         for entry in fs::read_dir(&project_path).map_err(|error| error.to_string())? {
             let entry = entry.map_err(|error| error.to_string())?;
             if !entry
@@ -1185,10 +1272,15 @@ pub fn snapshot(root: &str, file_name: &str) -> Result<WorkspaceConfig, String> 
     if content_hash(&config)? != config.content_hash {
         return Err("Recovery revision content hash is invalid".into());
     }
+    let mut config = config;
+    workspace_recipes::infer_loaded_config(&mut config);
     Ok(config)
 }
 
 pub fn load_for_project(project_root: &Path) -> Result<Option<WorkspaceConfig>, String> {
+    let project_root = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
     let Some(workspace_root) = project_root.parent() else {
         return Ok(None);
     };
@@ -1210,12 +1302,22 @@ pub fn load_for_project(project_root: &Path) -> Result<Option<WorkspaceConfig>, 
 }
 
 pub fn project_id(workspace_root: &Path, project_root: &Path) -> Option<String> {
-    let relative = project_root.strip_prefix(workspace_root).ok()?;
-    let normalized = relative
-        .to_string_lossy()
-        .replace('\\', "/")
-        .to_ascii_lowercase();
-    Some(format!("project:{normalized}"))
+    let workspace = slash_path_key(workspace_root);
+    let project = slash_path_key(project_root);
+    let relative = if let Some(rest) = project.strip_prefix(&format!("{workspace}/")) {
+        rest.to_string()
+    } else {
+        project_root.strip_prefix(workspace_root).ok().map(|relative| {
+            relative
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase()
+        })?
+    };
+    if relative.is_empty() {
+        return None;
+    }
+    Some(format!("project:{relative}"))
 }
 
 pub fn register_project(
@@ -1270,21 +1372,68 @@ pub fn register_project(
     )
 }
 
+fn catalog_project<'a>(
+    config: &'a WorkspaceConfig,
+    project_root: &Path,
+) -> Option<&'a WorkspaceProject> {
+    let folder = project_root.file_name()?.to_str()?;
+    if let Some(workspace_root) = project_root.parent() {
+        if let Some(id) = project_id(workspace_root, project_root) {
+            if let Some(project) = config
+                .projects
+                .iter()
+                .find(|project| project.id.eq_ignore_ascii_case(&id))
+            {
+                return Some(project);
+            }
+        }
+    }
+    config.projects.iter().find(|project| {
+        project.name.eq_ignore_ascii_case(folder)
+            || project
+                .relative_path
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(folder)
+    })
+}
+
+fn fallback_profile(config: &WorkspaceConfig) -> Option<&WorkspaceProfile> {
+    config
+        .profiles
+        .iter()
+        .find(|profile| profile.id.eq_ignore_ascii_case("fallback"))
+        .or_else(|| {
+            config
+                .profiles
+                .iter()
+                .find(|profile| profile.id.eq_ignore_ascii_case("standard"))
+        })
+        .or_else(|| {
+            config
+                .profiles
+                .iter()
+                .find(|profile| !profile.allowed_client_type_ids.is_empty())
+        })
+}
+
 pub fn profile_for_project<'a>(
     config: &'a WorkspaceConfig,
     project_root: &Path,
 ) -> Option<&'a WorkspaceProfile> {
-    let workspace_root = project_root.parent()?;
-    let id = project_id(workspace_root, project_root)?;
-    config
-        .profiles
-        .iter()
-        .find(|profile| {
+    if let Some(project) = catalog_project(config, project_root) {
+        if let Some(profile) = config.profiles.iter().find(|profile| {
             profile
                 .project_ids
                 .iter()
-                .any(|project| project.eq_ignore_ascii_case(&id))
-        })
+                .any(|id| id.eq_ignore_ascii_case(&project.id))
+        }) {
+            return Some(profile);
+        }
+    }
+    if project_root.is_dir() {
+        return fallback_profile(config);
+    }
+    None
 }
 
 pub fn client_type<'a>(config: &'a WorkspaceConfig, id: &str) -> Option<&'a WorkspaceClientType> {
@@ -1328,7 +1477,70 @@ pub fn destination_for_client_in_config(
 	{
 		return Err(format!("Saved '{}' destination is unsafe; no files were moved", purpose));
 	}
-	Ok(Some(path.to_owned()))
+	Ok(Some(path.replace('\\', "/")))
+}
+
+pub fn config_for_client(client: &Path) -> Option<WorkspaceConfig> {
+    for ancestor in client.ancestors().skip(1) {
+        if ancestor.join(".pepper").join("workspace.json").is_file() {
+            return discover(&ancestor.to_string_lossy()).config;
+        }
+    }
+    None
+}
+
+pub fn client_output_enabled(client: &Path, output_id: &str) -> bool {
+    let Some(config) = config_for_client(client) else {
+        let name = client
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        return match output_id {
+            "thumbnail" | "approval" | "delivery_copy" => {
+                ["_HUDDLE", "_EXHIBITOR", "_PRODUCT"].iter().any(|suffix| name.ends_with(suffix))
+            }
+            _ => true,
+        };
+    };
+    let metadata = std::fs::read(client.join(".pepper-client.json"))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok());
+    let type_id = metadata
+        .as_ref()
+        .and_then(|value| value.get("client_type"))
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+        .or_else(|| {
+            let name = client.file_name()?.to_str()?.to_ascii_uppercase();
+            configured_suffixes(&config)
+                .into_iter()
+                .find(|suffix| name.ends_with(&format!("_{suffix}")))
+                .and_then(|suffix| {
+                    config.client_types.iter().find(|item| folder_suffix(item) == suffix).map(|item| item.id.clone())
+                })
+        });
+    let Some(type_id) = type_id else {
+        return false;
+    };
+    let Some(kind) = client_type(&config, &type_id) else {
+        return false;
+    };
+    let project = client
+        .parent()
+        .and_then(|parent| {
+            if parent
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_ascii_uppercase().starts_with("SEASON "))
+            {
+                parent.parent()
+            } else {
+                Some(parent)
+            }
+        });
+    let profile = project.and_then(|path| profile_for_project(&config, path));
+    profile_output_enabled(profile, kind, output_id)
 }
 
 pub fn season_support_available(project_root: &Path) -> Result<bool, String> {
@@ -1339,7 +1551,7 @@ pub fn season_support_available(project_root: &Path) -> Result<bool, String> {
             };
             Ok(profile.allowed_client_type_ids.iter().any(|id| {
                 client_type(&config, id)
-                    .is_some_and(|item| item.features.iter().any(|feature| feature == "seasons"))
+                    .is_some_and(|item| workspace_recipes::type_has_output(item, "seasons"))
             }))
         }
         None => Ok(project_root
@@ -1455,5 +1667,119 @@ mod tests {
         )
         .unwrap();
         assert!(destination_for_client_in_config(&customized, "video_raw", None).is_err());
+
+        fs::write(
+            customized.join(".pepper-client.json"),
+            br#"{"schema_version":1,"folder_destinations":{"video_raw":"01_MEDIA\\020_VIDEO_RAW"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            destination_for_client_in_config(&customized, "video_raw", None).unwrap(),
+            Some("01_MEDIA/020_VIDEO_RAW".into()),
+            "Windows-saved destinations must resolve on Unix clients"
+        );
+        let joined = join_relative(&customized, "01_MEDIA\\020_VIDEO_RAW");
+        assert_eq!(joined, customized.join("01_MEDIA").join("020_VIDEO_RAW"));
+    }
+
+    #[test]
+    fn unix_and_windows_relative_paths_share_one_validator() {
+        assert!(valid_relative_path("01_MEDIA/020_VIDEO_RAW"));
+        assert!(valid_relative_path("01_MEDIA\\020_VIDEO_RAW"));
+        assert!(!valid_relative_path("..\\outside"));
+        assert!(!valid_relative_path("../outside"));
+        assert!(!valid_relative_path(r"Z:\The Huddle\Templates\a.prproj"));
+        let joined = join_relative(Path::new("/tmp/client"), "01_MEDIA\\020_VIDEO_RAW");
+        assert_eq!(joined, Path::new("/tmp/client").join("01_MEDIA").join("020_VIDEO_RAW"));
+    }
+
+    #[test]
+    fn local_mac_project_folders_receive_a_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let numbered = temp.path().join("1_Remote");
+        let local = temp.path().join("ICE Test");
+        fs::create_dir_all(numbered.join("PLAYTECH_HUDDLE")).unwrap();
+        fs::create_dir_all(local.join("PLAYTECH_HUDDLE")).unwrap();
+        fs::create_dir_all(temp.path().join("Coding")).unwrap();
+        let projects = projects_from_filesystem(temp.path()).unwrap();
+        assert!(projects.iter().any(|project| project.name == "1_Remote"));
+        assert!(projects.iter().any(|project| project.name == "ICE Test"));
+        assert!(!projects.iter().any(|project| project.name == "Coding"));
+        let root = temp.path().to_string_lossy().into_owned();
+        let config = starter(&root, projects, Vec::new(), "Test workspace".into());
+        assert_eq!(
+            profile_for_project(&config, &local).map(|profile| profile.id.as_str()),
+            Some("standard")
+        );
+        let empty = temp.path().join("Scratch Project");
+        fs::create_dir_all(&empty).unwrap();
+        assert_eq!(
+            profile_for_project(&config, &empty).map(|profile| profile.id.as_str()),
+            Some("fallback")
+        );
+        let mixed = slash_path_key(&local);
+        assert!(mixed.contains("ice test"));
+        assert_eq!(
+            project_id(temp.path(), &local).as_deref(),
+            Some("project:ice test")
+        );
+        assert!(!is_workspace_project_dir(&numbered, "1_Remote"));
+        assert!(!is_workspace_project_dir(&local, "ICE Test"));
+        mark_pepper_project(&numbered).unwrap();
+        mark_pepper_project(&local).unwrap();
+        assert!(is_workspace_project_dir(&numbered, "1_Remote"));
+        assert!(is_workspace_project_dir(&local, "ICE Test"));
+        assert!(!is_workspace_project_dir(&temp.path().join("Coding"), "Coding"));
+        let addable = addable_workspace_project_dirs(temp.path()).unwrap();
+        assert!(addable.iter().any(|(name, _)| name == "Coding"));
+        assert!(!addable.iter().any(|(name, _)| name == "1_Remote" || name == "ICE Test"));
+    }
+
+    #[test]
+    fn huddle_and_generic_packs_load_with_recipes() {
+        let huddle = starter("/tmp/Huddle", Vec::new(), Vec::new(), "Huddle".into());
+        validate(&huddle).unwrap();
+        assert_eq!(huddle.schema_version, 2);
+        assert_eq!(huddle.pack_id.as_deref(), Some("huddle"));
+        let huddle_type = client_type(&huddle, "huddle").unwrap();
+        assert!(type_has_output(huddle_type, "booking"));
+        assert!(type_has_output(huddle_type, "studio_session"));
+        assert_eq!(huddle_type.folder_suffix, "HUDDLE");
+        let generic = starter_from_pack("/tmp/Generic", Vec::new(), Vec::new(), String::new(), "generic").unwrap();
+        validate(&generic).unwrap();
+        assert_eq!(generic.pack_id.as_deref(), Some("generic"));
+        assert!(generic.client_types.iter().any(|item| item.id == "interview"));
+        assert!(!generic.client_types.iter().any(|item| item.id == "huddle"));
+        assert!(generic.project_show_names.is_empty());
+    }
+
+    #[test]
+    fn version_one_workspace_infers_huddle_recipes_without_rewriting_hash_fields() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_string_lossy().into_owned();
+        let mut config = starter(&root, Vec::new(), Vec::new(), "Test workspace".into());
+        config.schema_version = 1;
+        config.pack_id = None;
+        for item in &mut config.client_types {
+            item.folder_suffix.clear();
+            item.choices.clear();
+            item.outputs.clear();
+        }
+        config.revision = 1;
+        config.content_hash.clear();
+        config.content_hash = content_hash(&config).unwrap();
+        fs::create_dir_all(temp.path().join(".pepper")).unwrap();
+        fs::write(
+            temp.path().join(".pepper/workspace.json"),
+            serde_json::to_vec_pretty(&config).unwrap(),
+        )
+        .unwrap();
+        let loaded = discover(&root);
+        assert_eq!(loaded.status, "valid");
+        let loaded = loaded.config.unwrap();
+        let huddle = client_type(&loaded, "huddle").unwrap();
+        assert!(type_has_output(huddle, "booking"));
+        assert_eq!(huddle.folder_suffix, "HUDDLE");
+        assert_eq!(loaded.schema_version, 1);
     }
 }

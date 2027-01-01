@@ -32,6 +32,8 @@
 .workspace-project-show { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; padding: 3px 8px; border-radius: var(--pepper-radius-control); font-size: 11px; }
 .workspace-project-show:hover { background: var(--pepper-surface-raised); }
 .workspace-project-show button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; background: transparent; color: var(--pepper-muted); }
+.workspace-addable-projects { display: grid; gap: 3px; max-height: 240px; overflow: auto; }
+.workspace-addable-projects .workspace-project-show button { width: auto; height: auto; padding: 4px 8px; }
 .workspace-types-layout { display: grid; gap: 16px; }
 .workspace-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 11px; }
 .workspace-list-heading strong { font-weight: 500; }
@@ -76,6 +78,7 @@
 .workspace-new-client-preview ul { display: grid; gap: 6px; margin: 14px 0; padding-left: 18px; color: var(--pepper-muted); font-size: 11px; }
 .workspace-new-client-preview small { color: var(--pepper-muted); font-size: 11px; }
 .workspace-resource-row, .workspace-local-mappings label { margin: 16px 0; }
+.workspace-template-status { display: grid; gap: 6px; margin: 10px 0 0; color: var(--pepper-muted); font-size: 11px; }
 .workspace-local-mappings { padding-top: 4px; border-top: 0; }
 .workspace-history-row { display: flex; align-items: end; gap: 8px; margin: 14px 0; }
 .workspace-history-row label { flex: 1; }
@@ -97,6 +100,9 @@
 .workspace-settings-view:has(.workspace-setup-heading) { overflow: auto; }
 .workspace-settings-view:has(.workspace-setup-heading) > .settings-group { margin: 0 24px 24px; }
 .workspace-path-choice { margin: 20px 0; }
+.workspace-pack-picker { display: grid; gap: 8px; margin: 12px 0; }
+.workspace-pack-picker .workspace-choice-row { align-items: flex-start; }
+.workspace-pack-picker .workspace-choice-row.selected { background: var(--pepper-surface-raised); }
 .workspace-choice-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 0; border-bottom: 0; }
 .workspace-choice-row > div { display: grid; gap: 7px; }
 .workspace-choice-row strong { font-size: 13px; font-weight: 500; }

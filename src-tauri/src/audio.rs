@@ -8,7 +8,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
@@ -54,7 +54,7 @@ pub fn shutdown(app: &tauri::AppHandle) {
 fn start(app: &tauri::AppHandle) -> Result<Process> {
     let root = runtime::active(app)?;
     let weights = runtime::verify(app, &root, false)?;
-    let mut cmd = Command::new(root.join("PepperAudio.exe"));
+    let mut cmd = runtime::worker_command(&root)?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -310,12 +310,10 @@ fn dispatch(app: &tauri::AppHandle, input: Value) -> Result<Value> {
         }
         return Err(e);
     }
-    Ok(json!({"weights":p.weights,"pid":p.child.id(),"driver":driver_present()}))
+    Ok(json!({"weights":p.weights,"pid":p.child.id(),"driver":driver_present(app)}))
 }
 
-// A lightweight driver presence hint only. CUDA is checked on the engine owner thread.
-fn driver_present() -> bool {
-    std::env::var_os("SystemRoot")
-        .is_some_and(|root| PathBuf::from(root).join("System32/nvcuda.dll").is_file())
-        && std::env::var("CUDA_VISIBLE_DEVICES").map_or(true, |v| !v.is_empty() && v != "-1")
+// Cleanup uses the bundled CPU denoiser. CUDA or Metal is selected inside the worker.
+fn driver_present(app: &tauri::AppHandle) -> bool {
+    runtime::cleanup_available(app)
 }

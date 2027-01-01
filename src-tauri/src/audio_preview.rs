@@ -48,7 +48,7 @@ pub fn inspect(app: &tauri::AppHandle, routes: &Routes, input: &Value) -> Result
         input["path"]
             .as_str()
             .ok_or("Select a recording.")?
-            .replace('/', "\\"),
+            .replace('/', std::path::MAIN_SEPARATOR_STR),
     );
     let path = routes.shared_path(&path)?;
     let kind = routes.source(&path)?;

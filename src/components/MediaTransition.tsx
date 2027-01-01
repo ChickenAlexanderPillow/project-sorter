@@ -46,7 +46,12 @@ export function MediaTransition({source,render,onError,initialReady=false}:{sour
     revealing.current.add(id);
     if(id!==current.current.id)return;
     const incoming=root.current?.querySelector<HTMLElement>(`[data-preview-layer="${id}"]`);
-    if(!incoming)return;
+    if(!incoming){
+      // A ready signal can arrive before the layer is committed. Leave the
+      // layer eligible for the next ready event instead of hiding it forever.
+      revealing.current.delete(id);
+      return;
+    }
     const outgoing=Array.from(root.current!.querySelectorAll<HTMLElement>('.pepper-media-layer.ready'));
     // During client expansion, show the first frame and controls together.
     // Keep the crossfade when replacing an already visible preview.

@@ -89,8 +89,10 @@ pub async fn media_resolve_files(paths: Vec<String>) -> Result<Vec<MediaEntry>, 
 }
 
 #[tauri::command]
-pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Result<(), String> {
+pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(not(windows))]
+        let path = path.replace('\\', "/");
         let path = PathBuf::from(path);
         if media_kind(&path).is_none() || !path.is_file() {
             return Err("This recording is unavailable for preview.".into());
@@ -99,7 +101,50 @@ pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Resul
         let canonical = path.canonicalize().map_err(|e| e.to_string())?;
         let scope = app.asset_protocol_scope();
         scope.allow_file(&path).map_err(|e| e.to_string())?;
-        scope.allow_file(canonical).map_err(|e| e.to_string())
+        scope.allow_file(&canonical).map_err(|e| e.to_string())?;
+        // WKWebView cannot play truncated asset-protocol ranges, and it can
+        // refuse loopback HTTP media. Serve Mac files through peppermedia so
+        // the player receives each requested range in full from this process.
+        // Camera files that WKWebView cannot decode are transcoded first.
+        #[cfg(target_os = "macos")]
+        {
+            let playable = if media_kind(&canonical) == Some("video") {
+                crate::media_playback::macos_preview_path(&app, &canonical)
+                    .unwrap_or_else(|_| canonical.clone())
+            } else {
+                canonical.clone()
+            };
+            return crate::media_playback::playback_url(&playable);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = canonical;
+            Ok(String::new())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn media_preview_poster(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(not(windows))]
+        let path = path.replace('\\', "/");
+        let path = PathBuf::from(path);
+        if media_kind(&path) != Some("video") || !path.is_file() {
+            return Err("This recording is unavailable for preview.".into());
+        }
+        let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let playable = crate::media_playback::macos_preview_path(&app, &canonical)
+            .unwrap_or_else(|_| canonical.clone());
+        #[cfg(not(target_os = "macos"))]
+        let playable = {
+            let _ = app;
+            canonical
+        };
+        crate::media_playback::preview_poster_data_url(&playable)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -332,7 +377,11 @@ pub async fn media_source_locations(project_root: String) -> Result<Vec<MediaLoc
 
 fn browse_folder(path: &Path) -> Result<MediaFolder, String> {
     if !path.is_absolute() {
-        return Err("Enter a full folder path, such as C:\\Media or \\\\server\\share.".into());
+        return Err(if cfg!(windows) {
+            "Enter a full folder path, such as C:\\Media or \\\\server\\share.".into()
+        } else {
+            "Enter a full folder path, such as /Volumes/Vault/Media.".into()
+        });
     }
     let mut entries = Vec::new();
     for entry in fs::read_dir(path).map_err(|e| format!("This folder could not be opened: {e}"))? {

@@ -6,7 +6,7 @@ import { useLayoutEffect, useMemo, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, ArrowRight, Check, CheckCheck, CircleAlert,  Folder, FolderInput, LoaderCircle, Plus, ShieldCheck, X } from "lucide-react";
 import type { CreateIngestClient } from "./NewIngestClient";
-import type { WorkspaceClientType } from "./workspaceTypes";
+import type { WorkspaceClientType, WorkspaceFolderTemplate } from "./workspaceTypes";
 
 import { GroupWorkspace } from "./GroupWorkspace";
 import "./IngestWorkspace.css";
@@ -38,7 +38,7 @@ const blank:Manifest = { schema_version:1, files:[], reviewed_groups:[] };
 const basename = (path:string) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 const fileClients = (file:IngestFile) => file.clients?.length ? file.clients : file.client ? [file.client] : [];
 const fileRole = (row:ReviewDestination) => ({"Raw audio":"Raw Audio","Clean audio":"Clean Audio","Music":"Music","Proxy video":"Proxy Video","Full-resolution video":"Full-Res Video",Stills:"Stills",Graphics:"Graphics",Stock:"Stock",Miscellaneous:"Misc"} as Record<string,string>)[row.role] || "Media";
-export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,computerNames,currentMachine,projectRoot, projectTitle, clients, onBack, onCreateClient, clientTypes, defaultClientType, onActivityChange}:{computerNames:ComputerNameMap;currentMachine:string;projectRoot:string; projectTitle:string; clients:Client[]; onBack:()=>void; onCreateClient:CreateIngestClient; clientTypes:WorkspaceClientType[]; defaultClientType:string; visible?:boolean;onOrganised?:()=>void;onBackgroundError?:(error:string)=>void;onActivityChange?:(root:string,activity:NotificationActivity|null)=>void}) {
+export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,computerNames,currentMachine,projectRoot, projectTitle, clients, onBack, onCreateClient, clientTypes, folderTemplates, defaultClientType, onActivityChange}:{computerNames:ComputerNameMap;currentMachine:string;projectRoot:string; projectTitle:string; clients:Client[]; onBack:()=>void; onCreateClient:CreateIngestClient; clientTypes:WorkspaceClientType[]; folderTemplates?:WorkspaceFolderTemplate[]; defaultClientType:string; visible?:boolean;onOrganised?:()=>void;onBackgroundError?:(error:string)=>void;onActivityChange?:(root:string,activity:NotificationActivity|null)=>void}) {
   const [manifest, setManifest] = useState<Manifest>(blank);
   const manifestRef = useRef(manifest);
   const [focus,setFocus]=useState<{ids:string[];client:string}|null>(null);
@@ -473,7 +473,7 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
       onType={(ids,role)=>edit(ids,role,null)}
       onMove={(id,role)=>{const file=verified.find(f=>f.id===id);if(file)setMove({file:{...file,id:file.manifestId},role});}}
       onRemove={copyActive||!editsSettled?undefined:setRemove}
-      onCreateClient={onCreateClient} clientTypes={clientTypes} defaultClientType={defaultClientType}/>
+      onCreateClient={onCreateClient} clientTypes={clientTypes} folderTemplates={folderTemplates} defaultClientType={defaultClientType}/>
     </>}
     </div>
     {sourceBrowser && <MediaSourceBrowser clients={clientOptions} projectRoot={projectRoot} onAdd={addSources} onClose={() => setSourceBrowser(false)}/>}

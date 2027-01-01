@@ -1,6 +1,5 @@
 import { usePlayerSpace } from "./usePlayerSpace";
 import { useEffect, useRef, useState } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { LoaderCircle, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import type { ClientAsset } from './clientFileGroups';
 import { previewPreparation } from './previewPreparation';
@@ -99,7 +98,7 @@ export function GangVideoPreview({files}:{files:ClientAsset[]}) {
   return <div ref={root} className="gang-preview" aria-label="Synchronized raw video preview">
     {!prepared&&!error&&<div className="gang-status" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>}
     {prepared&&<div className="gang-grid">{files.map((file,index)=><figure key={file.path}>
-      <video ref={element=>{videos.current[index]=element;}} src={convertFileSrc(file.path)} playsInline preload="auto" muted={mutedPaths.has(file.path)}
+      <video ref={element=>{videos.current[index]=element;}} src={previewPreparation.playbackSrc(file.path)} playsInline preload="auto" muted={mutedPaths.has(file.path)}
         onLoadedMetadata={loaded} onCanPlay={loaded} onSeeked={()=>void resume()}
         onWaiting={()=>{if(wanted.current){pause();setWaiting(true);}}}
         onEnded={()=>{stop();setClock(duration);}}

@@ -560,7 +560,7 @@ fn reclassify(root: &Path, id: &str, role: &str, previous: &str) -> Result<Manif
                 None,
             )?
             .unwrap_or(role_destination(r).ok_or("Unknown media type")?.into());
-            let dir = client.join(rel);
+            let dir = crate::workspace::join_relative(&client, &rel);
             if !dir
                 .canonicalize()
                 .map_err(|e| e.to_string())?

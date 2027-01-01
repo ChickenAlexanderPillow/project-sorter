@@ -108,11 +108,20 @@ sealed partial class Worker
         }
     }
 
+    static string WorkspaceSuffix()
+    {
+        var configured = Environment.GetEnvironmentVariable("PEPPER_WORKSPACE_SUFFIX");
+        if (string.IsNullOrWhiteSpace(configured)) return @"\The Huddle\Production";
+        var suffix = configured.Trim().Replace('/', '\\').TrimEnd('\\');
+        return suffix.StartsWith('\\') ? suffix : @"\" + suffix.TrimStart('\\');
+    }
+
     static string Initialize(string root)
     {
         Store.CheckDirectoryChain(root);
-        Contract.Require(Path.TrimEndingDirectorySeparator(root).EndsWith(@"\The Huddle\Production", StringComparison.OrdinalIgnoreCase),
-            "The approval watcher only covers The Huddle Production");
+        var suffix = WorkspaceSuffix();
+        Contract.Require(Path.TrimEndingDirectorySeparator(root).EndsWith(suffix, StringComparison.OrdinalIgnoreCase),
+            "The approval watcher only covers " + suffix.TrimStart('\\'));
         var pool = root;
         foreach (var name in Store.Pool.Split('/'))
         {

@@ -106,6 +106,12 @@ jobs:
             Remove-Job $icons -Force
           }
 
+      - name: Fetch pinned audio runtime
+        shell: pwsh
+        run: |
+          python scripts/fetch-audio-runtime.py --platform windows-x64
+          if ($LASTEXITCODE) { throw 'Audio runtime fetch failed' }
+
       - name: Check packaged worker and Rust integration
         run: |
           node tools/render-pool/check-worker.cjs

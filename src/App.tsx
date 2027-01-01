@@ -14,7 +14,6 @@ import { activityPercent, type NotificationActivity } from "./components/notific
 import { useBackgroundActivities } from "./components/useBackgroundActivities";
 import { usePreventSpaceScroll } from "./components/usePreventSpaceScroll";
 import { Jobs } from "./components/Jobs";
-import { AudioSetup } from "./components/AudioTools";
 import { audioBusy } from "./components/audioQueue";
 import { createCloseRequestHandler } from "./components/closeRequest";
 import { ClientDropConfirm, type DropPreview, type DropChoices } from "./components/ClientDropConfirm";
@@ -22,13 +21,14 @@ import { ClientIssuesDialog, type ClientIssue } from "./components/ClientIssuesD
 import { ClientRowTransfer } from "./components/ClientRowTransfer";
 import { ClientMediaDrop } from "./components/ClientMediaDrop";
 import { mediaDropTarget } from "./components/clientMediaDropTarget";
-import { clientTypeLabel, isHuddleClientType } from "./components/clientTypes";
+import { clientTypeLabel } from "./components/clientTypes";
+import { findProjectProfile, findWorkspaceProject, profileClientTypes } from "./components/projectProfileMatch";
 import { NewClientForm } from "./components/NewClientForm";
 import { type HuddleTemplate } from "./components/InterviewTypeSelect";
 import { memo, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, MouseEvent, RefObject, Dispatch, SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { LazyStore } from "@tauri-apps/plugin-store";
 import { cursorPosition, getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
@@ -40,9 +40,10 @@ import { prepareUpdate } from "./components/prepareUpdate";
 import { check } from "@tauri-apps/plugin-updater";
 import type { PepperUpdate } from "./components/updateProgress";
 import { UpdateDialog } from "./components/UpdateDialog";
-import { InlineVideoPlayer } from "./components/InlineVideoPlayer";
+import { PlaybackVideoPlayer } from "./components/usePlaybackSrc";
+import { joinFsPath } from "./components/fsPath";
 import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
-import { ArrowUpDown, ArrowUpRight, Bell, Columns3, List, Clapperboard, CloudUpload, Copy, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Settings2, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, ArrowUpRight, Bell, Columns3, Copy, List, Clapperboard, CloudUpload, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
 import { isNativeFileDragActive } from "./components/nativeFileDrag";
@@ -57,7 +58,8 @@ import { CopyReviewLinkButton } from "./components/CopyReviewLinkButton";
 import type { ClientClip } from "./components/useClientClips";
 import { ClipReviewList } from "./components/ClipReviewList";
 import { VersionHistory } from "./components/VersionHistory";
-import { type Booking, bookingLabel, ClientLabel, companyKey, parseClientLabel, videoLabel, withVideoNumbers } from "./components/ClientLabel";
+import { type Booking, bookingLabel, ClientLabel, companyKey, parseClientLabel, setClientLabelSuffixes, videoLabel, withVideoNumbers } from "./components/ClientLabel";
+import { approvalsEnabled, configuredSuffixes, folderSuffix, interviewChoice, outputEnabled, studioSessionApplies, typeByIdOrSuffix } from "./components/workspaceRecipes";
 import pepperIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
 import { PublishHeading, PublishDestination } from "./components/PublishReview";
@@ -66,19 +68,21 @@ import { NewProjectForm } from "./components/NewProjectForm";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { projectTitle } from "./components/projectTitle";
 import { WorkspaceBoard } from "./components/WorkspaceBoard";
+import { frameIoConfigured as isFrameIoConfigured, frameIoCredentialsConfigured } from "./frameIoConfig";
+import { approvalCopyPath, approvalFolderPath } from "./localApproval";
 import "./components/WorkspaceBoard.css";
 import "./components/ClientCompact.css";
 import { PublishMotion } from "./components/PublishMotion";
 import { clientSections } from "./components/clientSections";
 import { ClientGroup, type ReportStatus } from "./components/ClientGroup";
 import { ActivityTime, ClientSteps, ClientProgress, ExportStatusTooltip } from "./components/ClientStatus";
-import { IntegrationBrand } from "./components/IntegrationBrand";
 import { ApprovalWorker, useApprovalPool } from "./components/ApprovalWorker";
 import { approvalCopyProgress, approvalWaitReason } from "./components/approvalCopyProgress";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
-import { StudioMailPeopleSettings, StudioMailSettings } from "./components/StudioMailSettings";
+import { StudioMailPeopleSettings } from "./components/StudioMailSettings";
+import { IntegrationsSettings, type IntegrationId } from "./components/IntegrationsSettings";
 import { WorkspaceSettings } from "./components/WorkspaceSettings";
-import type { WorkspaceConfig, WorkspaceDiscovery } from "./components/workspaceTypes";
+import type { WorkspaceConfig, WorkspaceDiscovery, WorkspaceProfile } from "./components/workspaceTypes";
 
 type ClientStatus = "OK" | "Missing folders" | "Not a client";
 type ClientSort = { column: "recent" | "name" | "status"; direction: "asc" | "desc" };
@@ -280,7 +284,6 @@ const CONFIG_STORE = new LazyStore("config.json", {
 });
 const clientCacheKey = (root: string) => `client-list-cache:${root}`;
 const clientLocalCacheKey = (root: string) => `pepper.clientListCache.v1:${root}`;
-const PEPPER_FRAMEIO_ACCOUNT_ID = "e44a308c-5a20-4f8b-ba14-f56d0fb8c50c";
 const NOTIFICATION_STORE_KEY = "pepper.notificationHistory.v1";
 
 const readNotificationHistory = (): NotificationEntry[] => {
@@ -315,10 +318,15 @@ const formatProjectName = (name: string) => {
 
 function reviewStatus(client: ClientInfo, latestApprovalVersion: ExportVersion | undefined | null,
   frameIoProgress: Record<string, FrameIoProgress>, frameIoBusyPath: string | null,
-  frameIoConfig: {accountId: string; projectId: string}) {
+  frameIoConfig: {accountId: string; projectId: string}, frameIoEnabled = false) {
   const latestApprovalPath = latestApprovalVersion
-    ? `${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${latestApprovalVersion.relative_path.replace(/[\\/]+/g, "\\")}`
+    ? joinFsPath(client.path, "03_EXPORTS", latestApprovalVersion.relative_path)
     : null;
+  if (!frameIoEnabled) {
+    return { latestApprovalPath, latestFrameIoProgress: undefined, latestFrameIoRecord: undefined,
+      latestFrameIoRecordMatchesDestination: false, latestFrameIoState: undefined, latestFrameIoBusy: false,
+      uploadPercent: null, approvalProgressPercent: 0 };
+  }
   const latestFrameIoProgress = latestApprovalPath ? frameIoProgress[latestApprovalPath] : undefined;
   const latestFrameIoRecord = latestApprovalVersion?.frameio;
   const latestFrameIoRecordMatchesDestination = latestFrameIoRecord?.destination_account_id === frameIoConfig.accountId
@@ -403,7 +411,6 @@ type ClientRowActions = {
   handleOpenFinal: (client: ClientInfo) => Promise<void>;
   handleOpenFileLocation: (path: string) => Promise<void>;
   setSelectedVersionByClient: Dispatch<SetStateAction<Record<string, string>>>;
-  openFrameIoSettings: () => void;
   setPendingFrameIoUpload: Dispatch<SetStateAction<{ path: string; clientKey: string; version: number; projectName: string; projectPath: string; } | null>>;
   uploadApprovalToFrameIo: (path: string, clientKey: string, productionProjectName: string, productionProjectPath: string) => Promise<void>;
   copyFrameIoShareLink: (url: string) => Promise<boolean>;
@@ -444,6 +451,8 @@ type ClientListRowProps = {
   waitReason: string | null;
   hoverClientRef: RefObject<string | null>;
   workspaceTypeNames: Record<string, string>;
+  workspaceConfig: WorkspaceConfig | null;
+  projectProfile: WorkspaceProfile | null;
   frameIoConfigured: boolean;
   activeProject: ProjectRootOption | undefined;
   clientIsCached: boolean;
@@ -465,9 +474,9 @@ type ClientListRowProps = {
 };
 
 const ClientListRow = memo(function ClientListRow({
-  client, index, reportStatus, onFilterType, onFilterBooking, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, waitReason, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, projectTemplates, actions,
+  client, index, reportStatus, onFilterType, onFilterBooking, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, waitReason, hoverClientRef, workspaceTypeNames, workspaceConfig, projectProfile, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, projectTemplates, actions,
 }: ClientListRowProps) {
-  const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, notify, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
+  const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, notify, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
 
   const [showIssues, setShowIssues] = useState(false);
   const [thumbnailRequest, requestThumbnail] = useState(0);
@@ -520,7 +529,7 @@ const ClientListRow = memo(function ClientListRow({
     && latestApprovalVersion?.version === exports.approval_progress_version;
   const { latestApprovalPath, latestFrameIoProgress, latestFrameIoRecord, latestFrameIoRecordMatchesDestination,
     latestFrameIoState, latestFrameIoBusy, uploadPercent, approvalProgressPercent } =
-    reviewStatus(client, latestApprovalVersion, frameIoProgress, frameIoBusyPath, frameIoConfig);
+    reviewStatus(client, latestApprovalVersion, frameIoProgress, frameIoBusyPath, frameIoConfig, frameIoConfigured);
   const latestFrameIoShareUrl = latestFrameIoProgress?.state === "ready" && latestFrameIoProgress.share_url
     ? latestFrameIoProgress.share_url
     : latestFrameIoBusy || latestFrameIoState !== "ready" ? null : latestFrameIoProgress?.share_url ?? (latestFrameIoRecordMatchesDestination ? latestFrameIoRecord?.share_url : null);
@@ -549,8 +558,12 @@ const ClientListRow = memo(function ClientListRow({
 
   const published = manuallyPublished || isFinalised(client);
   const publishFailed = exports.publish_failed || publishFailedOverride;
-  const approval = usePublishApproval(client.path, candidate, expanded, published && !publishFailed);
-  const workflowStage = exports.approval_in_progress ? "Approval" : published ? "Published" : approval.approved ? "Delivery" :
+  const recipe = typeByIdOrSuffix(workspaceConfig, client.client_type, client.name);
+  const approvalEligible = approvalsEnabled(workspaceConfig, projectProfile, client.client_type, client.name);
+  const approval = usePublishApproval(client.path, candidate, expanded, published && !publishFailed, approvalEligible);
+  const workflowStage = !approvalEligible
+    ? (published ? "Published" : exports.latest_filename ? "Delivery" : "Editing")
+    : exports.approval_in_progress ? "Approval" : published ? "Published" : approval.approved ? "Delivery" :
     latestApprovalVersion ? "Approval" : "Editing";
   const cleanExportInProgress = exports.approval_progress_phase === "Clean export in progress";
   const beforeRender = exports.approval_progress_phase === "Waiting for approval" && copyPercent === null;
@@ -629,7 +642,7 @@ const ClientListRow = memo(function ClientListRow({
     (item) => item.relative_path === selectedVersion,
   ) ?? candidate?.copy ?? playableApprovalVersions[0];
   const selectedApprovalPath = selectedApprovalVersion
-    ? `${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${selectedApprovalVersion.relative_path.replace(/[\\/]+/g, "\\")}`
+    ? joinFsPath(client.path, "03_EXPORTS", selectedApprovalVersion.relative_path)
     : null;
   const pendingApprovalEntry = creatingApprovalVersion && exports.approval_progress_version !== null
     ? (
@@ -674,11 +687,11 @@ const ClientListRow = memo(function ClientListRow({
             { icon: Plus, label: "Add another video", action: () => actions.addAnotherVideo(client), disabled: clientIsCached || busy },
             { icon: client.sponsored ? BadgeMinus : BadgeCheck, label: client.sponsored ? "Remove sponsorship" : "Mark as sponsored", action: () => void toggleClientSponsored(client), disabled: clientIsCached || busy || Boolean(publishingClientPath), separatorBefore: true },
           );
-          if (isHuddleClientType(client.client_type) && videoCall) {
+          if (studioSessionApplies(recipe, client.huddle_template) && videoCall) {
             items.push({ icon: VideoIcon, label: creatingStudio ? "Creating session\u2026" : "Create session", action: () => void handleQuickCreateSession(client), disabled: creatingStudio || clientIsCached || busy });
           }
         }
-        if (approvalMismatch && !published) {
+        if (approvalEligible && approvalMismatch && !published) {
           items.push({
             icon: RotateCw, label: "Regenerate approval with current companies",
             disabled: busy || exports.approval_in_progress,
@@ -703,11 +716,11 @@ const ClientListRow = memo(function ClientListRow({
             label: warningsSuppressed ? "Show status warnings" : "Hide status warnings",
             action: () => void toggleStatusWarnings(client),
           });
-          if (label.type === "HUDDLE") {
+          if (interviewChoice(recipe)) {
             items.push({
               icon: Clapperboard, label: videoCall ? "Interview type: Video Call" : "Set interview type to Video Call",
               disabled: videoCall,
-              action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { notify("Huddle interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => notify(`Could not save interview type: ${String(error)}`, "error")); },
+              action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { notify("Interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => notify(`Could not save interview type: ${String(error)}`, "error")); },
             });
           }
           items.push(publishedStatusItem(client, manuallyPublished, toggleManualPublished));
@@ -781,7 +794,7 @@ const ClientListRow = memo(function ClientListRow({
               <path d="M1 0 7 4 1 8Z" />
             </svg>
           </span>
-          <ClientLabel stacked grouped={!!reportStatus} onFilterType={onFilterType} onFilterBooking={onFilterBooking} videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored}/>
+          <ClientLabel stacked grouped={!!reportStatus} onFilterType={onFilterType} onFilterBooking={onFilterBooking} videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored} bookingEnabled={outputEnabled(recipe, "booking")}/>
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
@@ -812,7 +825,7 @@ const ClientListRow = memo(function ClientListRow({
           </ExportStatusTooltip>
         )}
         </>}
-        {approval.approved && (!published || publishFailed) && !operationProgressActive && (
+        {(approvalEligible ? approval.approved : Boolean(exports.latest_filename)) && (!published || publishFailed) && !operationProgressActive && (
           <button type="button" className="ps-publish"
             aria-label={`${publishFailed ? "Retry publish" : "Publish"} ${label.name}`}
             disabled={Boolean(busy || publishingClientPath || !exports.latest_filename || exports.issue)}
@@ -828,7 +841,7 @@ const ClientListRow = memo(function ClientListRow({
         expansion={expansion}
         onRetryingChange={setRetryingDelivery}
         latestSelected={!!latestApprovalVersion && selectedApprovalPath === latestApprovalPath}
-        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>notify(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
+        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>notify(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} workspaceConfig={workspaceConfig} projectProfile={projectProfile} approvalEligible={approvalEligible} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?joinFsPath(client.path, "04_FINAL", exports.final_filename):null} frameIoConfigured={frameIoConfigured} latestApprovalPath={latestApprovalPath} onCopyApprovalPath={() => { if (latestApprovalPath) copyFromContextMenu(latestApprovalPath, "File path"); }} onOpenApprovalFolder={() => void handleOpenFolder(approvalFolderPath(client.path))}>
       {approvalAction => !selectedApprovalVersion || !selectedApprovalPath ? (
         <div className="version-browser">
           <div className="export-preview approval-placeholder" aria-label="No playable approval version" />
@@ -841,9 +854,9 @@ const ClientListRow = memo(function ClientListRow({
       ) : (
         <div className="version-browser">
           <article className="export-preview" aria-label={`V${selectedApprovalVersion.version} preview: ${selectedApprovalVersion.filename}`}>
-            <InlineVideoPlayer
+            <PlaybackVideoPlayer
               className="approval-video-player"
-              src={convertFileSrc(selectedApprovalPath)}
+              path={selectedApprovalPath}
               onContextMenu={(event) => {
                 const player = event.currentTarget.querySelector("video");
                 const video = ((event.target as HTMLElement).closest("video") ?? player) as HTMLVideoElement | null;
@@ -871,7 +884,8 @@ const ClientListRow = memo(function ClientListRow({
               const approvalIsBeingRendered = exports.approval_in_progress
                 && approvalVersion.version === exports.approval_progress_version;
               const isLatest = approvalVersion.relative_path === lastApprovalVersion?.relative_path;
-              const versionRecord = approvalVersion.frameio?.state === "ready"
+              const versionRecord = frameIoConfigured
+                && approvalVersion.frameio?.state === "ready"
                 && approvalVersion.frameio?.file_id
                 && approvalVersion.frameio?.destination_account_id === frameIoConfig.accountId
                 && approvalVersion.frameio?.destination_project_id === frameIoConfig.projectId
@@ -880,7 +894,7 @@ const ClientListRow = memo(function ClientListRow({
               const versionLinkDuplicatesLatest = !isLatest
                 && Boolean(versionShareUrl && latestFrameIoShareUrl && versionShareUrl === latestFrameIoShareUrl);
               const hasEarlierApproval = isLatest && sortedApprovalVersions.some((version) => version.version < approvalVersion.version);
-              const hasEarlierReviewLinkForDestination = hasEarlierApproval && sortedApprovalVersions.some((version) =>
+              const hasEarlierReviewLinkForDestination = frameIoConfigured && hasEarlierApproval && sortedApprovalVersions.some((version) =>
                 version.version < approvalVersion.version
                 && version.frameio?.state === "ready"
                 && Boolean(version.frameio.share_url)
@@ -892,11 +906,12 @@ const ClientListRow = memo(function ClientListRow({
               const versionFailed = !approvalIsBeingRendered && !versionBusy && !versionShareUrl
                 && Boolean(versionError || /fail|error/.test(versionRecord?.state ?? ""));
               const versionStatus = approvalIsBeingRendered ? versionProgress
-                : versionBusy ? frameIoUploadLabel
-                  : versionFailed ? "Failed"
-                    : versionShareUrl && !versionLinkDuplicatesLatest ? "Shared"
-                      : isLatest && latestFrameIoShareRetryAvailable ? "Link needed"
-                        : isLatest && latestFrameIoHasUnfinishedJob ? "Needs attention" : null;
+                : !frameIoConfigured ? (isLatest ? "Local copy" : null)
+                  : versionBusy ? frameIoUploadLabel
+                    : versionFailed ? "Failed"
+                      : versionShareUrl && !versionLinkDuplicatesLatest ? "Shared"
+                        : isLatest && latestFrameIoShareRetryAvailable ? "Link needed"
+                          : isLatest && latestFrameIoHasUnfinishedJob ? "Needs attention" : null;
               const selected = !approvalIsBeingRendered
                 && approvalVersion.relative_path === selectedApprovalVersion?.relative_path;
               return (
@@ -907,15 +922,15 @@ const ClientListRow = memo(function ClientListRow({
                     { label: "Creating approval copy", action: () => undefined, disabled: true },
                   ] : [
                     { label: "Select version", action: () => setSelectedVersionByClient((current) => ({ ...current, [client.name]: approvalVersion.relative_path })) },
-                    ...(versionRecord && activeProject ? [{
+                    ...(frameIoConfigured && versionRecord && activeProject ? [{
                       label: "Remove from Frame.io",
                       separatorBefore: true,
-                      action: () => removeFrameIoUpload(`${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${approvalVersion.relative_path.replace(/[\\/]+/g, "\\")}`, client.name, activeProject.path, approvalVersion.version),
+                      action: () => removeFrameIoUpload(approvalCopyPath(client.path, approvalVersion.relative_path), client.name, activeProject.path, approvalVersion.version),
                     }] : []),
                     { label: "Copy version name", action: () => copyFromContextMenu(`V${approvalVersion.version}`, "Version name") },
                     { label: "Copy file name", action: () => copyFromContextMenu(approvalVersion.filename, "File name") },
-                    { label: "Copy file path", action: () => copyFromContextMenu(`${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${approvalVersion.relative_path.replace(/[\\/]+/g, "\\")}`, "File path") },
-                    { label: "Open file location", action: () => void handleOpenFileLocation(`${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${approvalVersion.relative_path.replace(/[\\/]+/g, "\\")}`) },
+                    { label: "Copy file path", action: () => copyFromContextMenu(approvalCopyPath(client.path, approvalVersion.relative_path), "File path") },
+                    { label: "Open file location", action: () => void handleOpenFileLocation(approvalCopyPath(client.path, approvalVersion.relative_path)) },
                   ])}
                 >
                   <button
@@ -941,7 +956,7 @@ const ClientListRow = memo(function ClientListRow({
                     </time>}
                     {versionStatus && <span className={`version-state ${versionFailed ? "failed" : ""}`} title={versionError ?? undefined}>{versionStatus}</span>}
                   </button>
-                  {isLatest && latestApprovalPath && !approvalIsBeingRendered && (
+                  {isLatest && latestApprovalPath && !approvalIsBeingRendered && ((approvalMismatch && !published) || frameIoConfigured || !frameIoConfigured) && (
                     <div className="frameio-inline-row">
                       {approvalMismatch && !published && (
                         <button
@@ -955,7 +970,7 @@ const ClientListRow = memo(function ClientListRow({
                           <RotateCw size={14} aria-hidden="true" />
                         </button>
                       )}
-                      {latestFrameIoShareUrl ? (
+                      {frameIoConfigured && latestFrameIoShareUrl ? (
                         <button
                           type="button"
                           className="frameio-icon-button"
@@ -965,17 +980,7 @@ const ClientListRow = memo(function ClientListRow({
                         >
                           <Link2 size={15} aria-hidden="true" />
                         </button>
-                      ) : latestFrameIoHasUnfinishedJob ? null : !frameIoConfigured ? (
-                        <button
-                          type="button"
-                          className="frameio-icon-button"
-                          title="Set up Frame.io review delivery"
-                          aria-label="Set up Frame.io review delivery"
-                          onClick={openFrameIoSettings}
-                        >
-                          <Settings2 size={16} aria-hidden="true" />
-                        </button>
-                      ) : (
+                      ) : latestFrameIoHasUnfinishedJob || !frameIoConfigured ? null : (
                         <button
                           type="button"
                           className="frameio-icon-button"
@@ -1000,20 +1005,32 @@ const ClientListRow = memo(function ClientListRow({
                             : <CloudUpload size={16} aria-hidden="true" />}
                         </button>
                       )}
-                      {latestFrameIoShareUrl ? (
+                      {frameIoConfigured && latestFrameIoShareUrl ? (
                         <CopyReviewLinkButton url={latestFrameIoShareUrl} version={approvalVersion.version} onCopy={copyFrameIoShareLink} />
                       ) : null}
+                      {!frameIoConfigured && (
+                        <>
+                          <button type="button" className="frameio-icon-button" title="Copy file path" aria-label={`Copy V${approvalVersion.version} file path`}
+                            onClick={() => copyFromContextMenu(latestApprovalPath, "File path")}>
+                            <Copy size={15} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="frameio-icon-button" title="Open approval folder" aria-label="Open approval folder"
+                            onClick={() => void handleOpenFolder(approvalFolderPath(client.path))}>
+                            <FolderOpen size={15} aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
-                  {isLatest && selected && approvalAction}
-                  {!isLatest && versionShareUrl && !versionLinkDuplicatesLatest && <div className="frameio-inline-row">
+                  {approvalEligible && isLatest && selected && approvalAction}
+                  {frameIoConfigured && !isLatest && versionShareUrl && !versionLinkDuplicatesLatest && <div className="frameio-inline-row">
                     <button type="button" className="frameio-icon-button" title="Open review" aria-label={`Open V${approvalVersion.version} review`}
                       onClick={() => void invoke("frameio_open_external_url", { url: versionShareUrl }).catch((err) => notify(String(err), "error"))}>
                       <Link2 size={15} aria-hidden="true" />
                     </button>
                     <CopyReviewLinkButton url={versionShareUrl} version={approvalVersion.version} onCopy={copyFrameIoShareLink} />
                   </div>}
-                  {versionFailed && versionError && <span className="version-delivery-message" title={versionError}>{versionError}</span>}
+                  {frameIoConfigured && versionFailed && versionError && <span className="version-delivery-message" title={versionError}>{versionError}</span>}
                 </div>
               );
             })}
@@ -1108,9 +1125,12 @@ export default function App() {
     accountId: import.meta.env.VITE_FRAMEIO_ACCOUNT_ID ?? "",
     projectId: import.meta.env.VITE_FRAMEIO_PROJECT_ID ?? "",
   });
+  const frameIoReady = isFrameIoConfigured(frameIoConfig);
+  const frameIoCredentialsReady = frameIoCredentialsConfigured(frameIoConfig);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  const [integrationsFocus, setIntegrationsFocus] = useState<IntegrationId | null>(null);
   const [frameIoStorageSnapshot, setFrameIoStorageSnapshot] = useState<FrameIoStorageSnapshot | null>(null);
-  const frameIoStorage = frameIoStorageSnapshot?.accountId === frameIoConfig.accountId && frameIoStorageSnapshot?.clientId === frameIoConfig.clientId ? frameIoStorageSnapshot : null;
+  const frameIoStorage = frameIoReady && frameIoStorageSnapshot?.accountId === frameIoConfig.accountId && frameIoStorageSnapshot?.clientId === frameIoConfig.clientId ? frameIoStorageSnapshot : null;
   const frameIoStorageRequestRef = useRef(0);
   const [frameIoStorageLoading, setFrameIoStorageLoading] = useState(false);
   const [frameIoStorageError, setFrameIoStorageError] = useState<string | null>(null);
@@ -1342,11 +1362,16 @@ export default function App() {
   const unreadNotificationCount = notificationHistory.filter((entry) => entry.unread).length;
   const localWorkspace = nasStoragePath === workspaceRoot && nasStorage?.network === false;
   const networkWorkspace = nasStoragePath === workspaceRoot && nasStorage?.network === true;
+  const macApp = navigator.userAgent.includes("Mac");
+  const mediaLocationTitle = macApp ? "Media location" : localWorkspace ? "Local storage" : networkWorkspace ? "Connected NAS" : "Workspace storage";
+  const mediaLocationRefreshLabel = macApp ? "Refresh media location" : localWorkspace ? "Refresh local storage" : networkWorkspace ? "Refresh NAS storage" : "Refresh storage";
+  const mediaLocationUsedLabel = macApp ? "Media location used" : localWorkspace ? "Local storage used" : "NAS storage used";
+  const mediaLocationOptionsLabel = macApp ? "Media location options" : localWorkspace ? "Local workspace options" : networkWorkspace ? "NAS connection options" : "Workspace options";
   const lowStorageWarnings = [
     networkWorkspace && nasStorage.available_bytes <= 1024 ** 4
-      ? `NAS storage is low: ${formatStorage(nasStorage.available_bytes)} free (warning threshold: 1 TB).`
+      ? `${macApp ? "Media location" : "NAS storage"} is low: ${formatStorage(nasStorage.available_bytes)} free (warning threshold: 1 TB).`
       : null,
-    frameIoStorage && frameIoStorage.limitBytes - frameIoStorage.usedBytes <= 10 * 1024 ** 3
+    frameIoReady && frameIoStorage && frameIoStorage.limitBytes - frameIoStorage.usedBytes <= 10 * 1024 ** 3
       ? `Frame.io storage is low: ${formatStorage(Math.max(0, frameIoStorage.limitBytes - frameIoStorage.usedBytes))} free (warning threshold: 10 GB).`
       : null,
   ].filter((warning): warning is string => Boolean(warning));
@@ -1422,6 +1447,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!navigator.userAgent.includes("Mac")) return;
+    const unlisten = listen("pepper-menu-settings", () => {
+      setShowNotificationMenu(false);
+      setSettingsSection("general");
+      setShowAdvancedMenu(true);
+    });
+    return () => {
+      void unlisten.then((stop) => stop()).catch(() => undefined);
+    };
+  }, []);
+
+  useEffect(() => {
     const appWindow = getCurrentWindow();
     const applySize = async () => {
       try {
@@ -1481,17 +1518,23 @@ export default function App() {
       });
       const savedFrameIoClientId = savedFrameIo?.clientId ?? import.meta.env.VITE_FRAMEIO_CLIENT_ID ?? "";
       const savedFrameIoAccountId = savedFrameIo?.accountId ?? import.meta.env.VITE_FRAMEIO_ACCOUNT_ID ?? "";
+      const savedFrameIoStartupConfig = {
+        clientId: savedFrameIoClientId,
+        scopes: savedFrameIo?.scopes ?? import.meta.env.VITE_FRAMEIO_SCOPES ?? "",
+        accountId: savedFrameIoAccountId,
+        projectId: savedFrameIo?.projectId ?? import.meta.env.VITE_FRAMEIO_PROJECT_ID ?? "",
+      };
       const savedStorage = await CONFIG_STORE.get<FrameIoStorageSnapshot>("frameIoStorageSnapshot").catch(() => null);
-      if (savedStorage?.accountId === savedFrameIoAccountId && savedStorage?.clientId === savedFrameIoClientId
+      if (isFrameIoConfigured(savedFrameIoStartupConfig)
+        && savedStorage?.accountId === savedFrameIoAccountId && savedStorage?.clientId === savedFrameIoClientId
         && Number.isFinite(savedStorage.usedBytes) && savedStorage.usedBytes >= 0
         && Number.isFinite(savedStorage.limitBytes) && savedStorage.limitBytes >= 0) {
         setFrameIoStorageSnapshot(savedStorage);
       }
-      if (savedFrameIoClientId) {
+      if (isFrameIoConfigured(savedFrameIoStartupConfig)) {
         void invoke<FrameIoOption[]>("frameio_list_accounts", { clientId: savedFrameIoClientId })
           .then((accounts) => {
             setFrameIoAccounts(accounts);
-            if (savedFrameIoAccountId !== PEPPER_FRAMEIO_ACCOUNT_ID) return [];
             return invoke<FrameIoOption[]>("frameio_list_projects", { clientId: savedFrameIoClientId, accountId: savedFrameIoAccountId });
           })
           .then((projects) => setFrameIoProjects(projects))
@@ -1794,6 +1837,11 @@ export default function App() {
       setFrameIoStorageLoading(false);
       return;
     }
+    if (!frameIoCredentialsConfigured(frameIoConfig)) {
+      setFrameIoStorageError(null);
+      setFrameIoStorageLoading(false);
+      return;
+    }
     setFrameIoStorageLoading(true);
     setFrameIoStorageError(null);
     try {
@@ -1811,6 +1859,13 @@ export default function App() {
   };
 
   const loadFrameIoChoices = async () => {
+    if (!frameIoCredentialsConfigured(frameIoConfig)) {
+      setFrameIoAccounts([]);
+      setFrameIoProjects([]);
+      setFrameIoSetupError(null);
+      setFrameIoLoadingChoices(false);
+      return;
+    }
     setFrameIoLoadingChoices(true);
     setFrameIoSetupError(null);
     try {
@@ -1836,7 +1891,7 @@ export default function App() {
   const selectFrameIoAccount = async (accountId: string) => {
     setFrameIoProjects([]);
     await saveFrameIoConfig({ ...frameIoConfig, accountId, projectId: "" });
-    if (!accountId) return;
+    if (!accountId || !frameIoCredentialsConfigured(frameIoConfig)) return;
     setFrameIoLoadingChoices(true);
     setFrameIoSetupError(null);
     try {
@@ -1876,26 +1931,27 @@ export default function App() {
 
   useEffect(() => {
     if (workspaceRoot) void loadNasStorage(workspaceRoot);
-    if (frameIoConfig.clientId && frameIoConfig.accountId) void loadFrameIoStorage(frameIoConfig.accountId);
+    if (frameIoReady) void loadFrameIoStorage(frameIoConfig.accountId);
     const timer = window.setInterval(() => {
       if (workspaceRoot) void loadNasStorage(workspaceRoot);
-      if (frameIoConfig.clientId && frameIoConfig.accountId) void loadFrameIoStorage(frameIoConfig.accountId);
+      if (frameIoReady) void loadFrameIoStorage(frameIoConfig.accountId);
     }, 15 * 60 * 1000);
     return () => window.clearInterval(timer);
-  }, [workspaceRoot, frameIoConfig.clientId, frameIoConfig.accountId]);
+  }, [workspaceRoot, frameIoReady, frameIoConfig.accountId]);
 
-  const openFrameIoSettings = () => {
+  const openIntegrations = (focus: IntegrationId | null = null) => {
+    setIntegrationsFocus(focus);
     setSettingsSection("integrations");
     setShowAdvancedMenu(true);
     void loadNasStorage();
     void invoke<"connected"|"disconnected">("restream_connection_status").then(setRestreamStatus).catch(()=>{});
-    if (frameIoConfig.clientId) void loadFrameIoChoices().catch(() => undefined);
+    if (frameIoCredentialsReady) void loadFrameIoChoices().catch(() => undefined);
   };
   useEffect(() => {
-    const open = () => openFrameIoSettings();
+    const open = () => openIntegrations("restream");
     window.addEventListener('pepper-open-restream-settings', open);
     return () => window.removeEventListener('pepper-open-restream-settings', open);
-  }, [frameIoConfig.clientId]);
+  }, [frameIoCredentialsReady]);
 
   const connectRestream = async () => {
     setRestreamBusy(true); setRestreamError("");
@@ -1910,6 +1966,7 @@ export default function App() {
   };
 
   const connectFrameIo = async () => {
+    if (!frameIoCredentialsConfigured(frameIoConfig)) return;
     setFrameIoAuthBusy(true);
     try {
       const authUrl = await invoke<string>("frameio_start_auth", { clientId: frameIoConfig.clientId, scopes: frameIoConfig.scopes });
@@ -1930,6 +1987,7 @@ export default function App() {
   };
 
   const uploadApprovalToFrameIo = async (path: string, clientKey: string, productionProjectName: string, productionProjectPath: string) => {
+    if (!isFrameIoConfigured(frameIoConfig)) return;
     setFrameIoBusyPath(path);
     setFrameIoProgress((current) => ({ ...current, [path]: { approval_path: path, state: "preparing", uploaded: 0, total: 0, message: null, share_url: null } }));
     try {
@@ -1979,6 +2037,10 @@ export default function App() {
   const confirmRemoveFrameIoUpload = async () => {
     const removal = pendingFrameIoRemoval;
     if (!removal || frameIoBusyPath === removal.path) return;
+    if (!isFrameIoConfigured(frameIoConfig)) {
+      setPendingFrameIoRemoval(null);
+      return;
+    }
     setPendingFrameIoRemoval(null);
     const { path, clientKey, productionProjectPath } = removal;
     setFrameIoBusyPath(path);
@@ -2138,10 +2200,10 @@ export default function App() {
 
   const activeProject = availableProjectRoots.find((project) => project.path === projectRoot);
   const ingestHint = [ingestActivity?.label ?? "Import media", activeProject && projectTitle(activeProject.name)].filter(Boolean).join("\n");
-  const frameIoIssues = [...new Set([frameIoSetupError, frameIoStorageError].filter((issue): issue is string => Boolean(issue)))];
-  const frameIoConfigured = Boolean(frameIoConfig.clientId && frameIoConfig.scopes
-    && frameIoConfig.accountId === PEPPER_FRAMEIO_ACCOUNT_ID
-    && frameIoConfig.projectId);
+  const frameIoIssues = frameIoCredentialsReady
+    ? [...new Set([frameIoSetupError, frameIoStorageError].filter((issue): issue is string => Boolean(issue)))]
+    : [];
+  const frameIoConfigured = frameIoReady;
 
   const draftTime = useDraftTimes();
   const editTimes = useEditTimes(clients);
@@ -2207,22 +2269,13 @@ export default function App() {
     }
   }, [boardTarget, projectRoot, clientListReady, visibleClients, cachedClientNames, loading, statsRefreshing, clientRefreshFailedRoot]);
 
-  const normalizeProjectPath = (path: string) => path.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
-  const normalizedWorkspacePath = normalizeProjectPath(workspaceRoot);
-  const normalizedProjectPath = normalizeProjectPath(projectRoot);
-  const projectPathPrefix = normalizedWorkspacePath ? `${normalizedWorkspacePath}\\` : "";
-  const currentProjectRelativePath = projectPathPrefix && normalizedProjectPath.startsWith(projectPathPrefix)
-    ? normalizedProjectPath.slice(projectPathPrefix.length).replace(/\\/g, "/")
-    : normalizedProjectPath.split("\\").pop() ?? "";
-  const currentProjectFolderName = normalizedProjectPath.split("\\").pop() ?? "";
-  const currentWorkspaceProject = workspaceConfig?.projects.find((item) => item.relativePath.replace(/[\\/]+/g, "/").toLowerCase() === currentProjectRelativePath)
-    ?? workspaceConfig?.projects.find((item) => item.name.toLowerCase() === currentProjectFolderName);
-  const projectProfile = workspaceConfig?.profiles.find((profile) => currentWorkspaceProject && profile.projectIds.some((id) => id.toLowerCase() === currentWorkspaceProject.id.toLowerCase()));
-  const profileClientTypes = projectProfile?.allowedClientTypeIds.map((id) => workspaceConfig?.clientTypes.find((type) => type.id.toLowerCase() === id.toLowerCase())).filter((type): type is NonNullable<typeof type> => Boolean(type)) ?? [];
-  const projectClientTypes = projectProfile ? profileClientTypes : [];
+  const currentWorkspaceProject = findWorkspaceProject(workspaceConfig, workspaceRoot, projectRoot);
+  const projectProfile = findProjectProfile(workspaceConfig, currentWorkspaceProject);
+  const projectClientTypes = profileClientTypes(workspaceConfig, projectProfile);
   const defaultProjectClientType = projectClientTypes.find((type) => type.id.toLowerCase() === projectProfile?.defaultClientTypeId.toLowerCase())?.id ?? "";
   const selectedWorkspaceClientType = projectClientTypes.find((type) => type.id.toLowerCase() === newClientType.toLowerCase());
   const workspaceTypeNames = useMemo(() => Object.fromEntries((workspaceConfig?.clientTypes ?? []).map((type) => [type.id.toLowerCase(), type.name])), [workspaceConfig?.clientTypes]);
+  useEffect(() => { setClientLabelSuffixes(configuredSuffixes(workspaceConfig)); }, [workspaceConfig]);
   const publishedRows = useMemo(() => new Set(visibleClients
     .filter(client => client.cachePublished ?? (isFinalised(client) || manualPublishedPaths[client.path]))
     .map(client => client.path)), [visibleClients, manualPublishedPaths]);
@@ -2244,7 +2297,7 @@ export default function App() {
     setNewClientType(defaultProjectClientType);
     setHuddleTemplate("VIDEO_CALL");
   }, [projectRoot, defaultProjectClientType]);
-  const needsProjectSeason = Boolean(selectedWorkspaceClientType?.features.includes("seasons"));
+  const needsProjectSeason = outputEnabled(selectedWorkspaceClientType, "seasons");
   const projectSeasons = useProjectSeasons(projectRoot, showNewClientForm && needsProjectSeason);
 
   const advancedStats = useMemo(() => {
@@ -2958,7 +3011,7 @@ export default function App() {
   };
 
   const handleAddClient = async () => {
-    if (creatingClient || (isHuddleClientType(newClientType) && newClientSponsored === null)) return;
+    if (creatingClient || (outputEnabled(selectedWorkspaceClientType, "booking") && newClientSponsored === null)) return;
     if (!projectRoot) {
       notifyError("Choose a Project Root first.");
       return;
@@ -2983,7 +3036,7 @@ export default function App() {
       return;
     }
     if (!baseName || (needsProjectSeason && (projectSeasons.loading || projectSeasons.creating || !projectSeasons.season))) return;
-    const normalized = `${normalizeClientInput(baseName)}_${newClientType.toUpperCase()}`;
+    const normalized = `${normalizeClientInput(baseName)}_${folderSuffix(selectedWorkspaceClientType, newClientType)}`;
     if (!normalized) return;
 
     setCreatingClient(true);
@@ -2993,9 +3046,9 @@ export default function App() {
         clientName: normalized,
         identity: newIdentity,
         clientType: newClientType,
-        sponsored: isHuddleClientType(newClientType) && newClientSponsored === true,
+        sponsored: outputEnabled(selectedWorkspaceClientType, "booking") && newClientSponsored === true,
         season: needsProjectSeason ? projectSeasons.season : null,
-        huddleTemplate: (selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 ? huddleTemplate : null,
+        huddleTemplate: interviewChoice(selectedWorkspaceClientType) ? huddleTemplate : null,
         resourceMappings: workspaceLocalMappings,
       });
       setNewIdentity(identityFromName(""));
@@ -3406,7 +3459,7 @@ export default function App() {
       setShowNewClientForm(true);
       tableScrollRef.current?.scrollTo({top:0});
     },
-    editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, notify, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, openFrameIoSettings, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
+    editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, notify, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload,
   });
 
   return (
@@ -3575,6 +3628,8 @@ export default function App() {
           >
             <Settings size={17} aria-hidden="true" />
           </button>
+          {!navigator.userAgent.includes("Mac") && (
+            <>
           <button
             type="button"
             className="window-control minimize"
@@ -3602,6 +3657,8 @@ export default function App() {
           >
             <X size={15} aria-hidden="true" />
           </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -3610,7 +3667,7 @@ export default function App() {
         <IngestWorkspace key={root} visible={ingestOpen&&root===projectRoot}
           onBackgroundError={error=>notify(fileContext(root)+' - '+error,'error')}
           onOrganised={()=>{if(projectRootRef.current===root)void refreshClients(root,false,true).catch(console.error);}}
-          computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
+          computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} folderTemplates={workspaceConfig?.folderTemplates} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{const type=workspaceConfig?.clientTypes.find(item=>item.id===clientMode);await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${folderSuffix(type, clientMode)}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:interviewChoice(type)?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
       {!ingestOpen && <div className="app-content">
         <section className="panel">
           <div className="panel-project-root client-toolbar">
@@ -3698,7 +3755,7 @@ export default function App() {
             </div>
           </div>
           <WorkspaceBoard order={boardSort} currentRoot={projectRoot} currentClients={clientListReady && !cachedClientNames.size ? sortedClients : undefined}
-            active={boardOpen} opening={boardTarget?.path} typeNames={workspaceTypeNames}
+            active={boardOpen} opening={boardTarget?.path} typeNames={workspaceTypeNames} workspaceConfig={workspaceConfig}
             query={boardQuery} key={workspaceRoot} workspace={workspaceRoot} projects={availableProjectRoots}
             onClientMenu={advancedMode ? (event, client, label) => {
               openPepperContextMenu(event, label, [
@@ -3706,7 +3763,9 @@ export default function App() {
               ]);
             } : undefined}
             manual={manualPublishedPaths} published={isFinalised} publishing={publishingClientPath} progress={publishProgress}
-            review={(client, copy) => reviewStatus(client, copy, frameIoProgress, frameIoBusyPath, frameIoConfig)}
+            review={(client, copy) => reviewStatus(client, copy, frameIoProgress, frameIoBusyPath, frameIoConfig, frameIoConfigured)}
+            frameIoEnabled={frameIoConfigured}
+            localApproval={!navigator.userAgent.includes("Windows")}
             pool={approvalPool} visit={(project,client) => {
               setSearch("");
               setExpandedClients(new Set());
@@ -3816,7 +3875,7 @@ export default function App() {
               {showNewClientForm && <NewClientForm
                 project={activeProject && projectTitle(activeProject.name)}
                 identity={newIdentity} onIdentity={setNewIdentity}
-                types={projectClientTypes} mode={newClientType} onMode={setNewClientType}
+                types={projectClientTypes} profile={projectProfile} folderTemplates={workspaceConfig?.folderTemplates} mode={newClientType} onMode={setNewClientType}
                 template={huddleTemplate} onTemplate={setHuddleTemplate}
                 sponsored={newClientSponsored} onSponsored={setNewClientSponsored}
                 seasons={projectSeasons} creating={creatingClient}
@@ -3887,10 +3946,12 @@ export default function App() {
                   clipPublishStates={clipPublishStates}
                   publishProgress={publishProgress?.client_path === client.path ? publishProgress : null}
                   waitReason={client.export_status.approval_progress_phase === "Waiting for approval"
-                    ? approvalWaitReason(workspaceRoot, client.path, approvalPool) : null}
+                    ? approvalWaitReason(workspaceRoot, client.path, approvalPool, !navigator.userAgent.includes("Windows")) : null}
                   copyPercent={approvalCopyProgress(workspaceRoot, client.path, approvalPool)}
                   hoverClientRef={hoverClientRef}
                   workspaceTypeNames={workspaceTypeNames}
+                  workspaceConfig={workspaceConfig}
+                  projectProfile={projectProfile ?? null}
                   frameIoConfigured={frameIoConfigured}
                   activeProject={activeProject}
                   clientIsCached={cachedClientNames.has(client.name)}
@@ -3909,8 +3970,7 @@ export default function App() {
                   studioRequest={studioRequests[client.path] ?? 0}
                   projectTemplates={client.status !== "Not a client" && !cachedClientNames.has(client.name) &&
                     (workspaceConfig
-                      ? projectClientTypes.some(type => type.features.includes("premiere_project") &&
-                          type.id.toLowerCase() === (client.client_type || parseClientLabel(client.name).type)?.toLowerCase())
+                      ? outputEnabled(typeByIdOrSuffix(workspaceConfig, client.client_type, client.name), "premiere")
                       : /_(HUDDLE|EXHIBITOR|PRODUCT|MARIYAMEETS)$/i.test(client.path))
                     ? workspaceLocalMappings : undefined}
                   actions={clientRowActions}
@@ -3982,9 +4042,9 @@ export default function App() {
       </footer>}
 
       {showAdvancedMenu && (
-        <SettingsDialog section={settingsSection} workspaceAvailable onClose={() => setShowAdvancedMenu(false)} onNavigate={(section) => {
-          if (section === "integrations") openFrameIoSettings();
-          else setSettingsSection(section);
+        <SettingsDialog section={settingsSection} workspaceAvailable onClose={() => { setShowAdvancedMenu(false); setIntegrationsFocus(null); }} onNavigate={(section) => {
+          if (section === "integrations") openIntegrations();
+          else { setIntegrationsFocus(null); setSettingsSection(section); }
         }}>
           {settingsSection === "general" && <>
             {advancedMode && <section className="settings-group">
@@ -4084,97 +4144,46 @@ export default function App() {
               <div className="settings-row"><div><strong>Project log</strong><small>View the current project's operation history.</small></div><button type="button" className="ghost" onClick={() => void handleLogOpen()} disabled={!projectRoot}>View log <ArrowUpRight size={13} /></button></div>
             </section>}
           </>}
-          {settingsSection === "integrations" && <div className="settings-integrations">
-            <AudioSetup integration />
-            <StudioMailSettings />
-            <section className="integration-provider" aria-labelledby="integration-nas-title">
-              <header className="integration-heading">
-                <h4 className="integration-brand integration-brand-nas"><HardDrive size={18} aria-hidden="true" /><span id="integration-nas-title">{localWorkspace ? "Local storage" : networkWorkspace ? "Connected NAS" : "Workspace storage"}</span></h4>
-                <span className={`integration-status${nasStorage && nasStoragePath === workspaceRoot ? "" : " integration-issues"}`} role="status">
-                  {nasStorage && nasStoragePath === workspaceRoot ? "Connected" : nasStorageLoading ? "Checking" : "Unavailable"}
-                </span>
-              </header>
-              <div className="integration-storage" aria-live="polite">
-                <button type="button" className="integration-refresh" disabled={nasStorageLoading || !workspaceRoot} onClick={() => void loadNasStorage()} aria-label={localWorkspace ? "Refresh local storage" : networkWorkspace ? "Refresh NAS storage" : "Refresh storage"} title="Refresh storage"><RefreshCw size={13} className={nasStorageLoading ? "spinning" : ""} /></button>
-                {nasStorage && nasStoragePath === workspaceRoot && (() => {
-                  const percentage = nasStorage.total_bytes > 0 ? Math.min(100, nasStorage.used_bytes / nasStorage.total_bytes * 100) : 0;
-                  return <>
-                    <small className="frameio-storage-note" style={{overflowWrap: "anywhere"}}>{nasStoragePath}</small>
-                    <div className="integration-storage-numbers"><strong>{formatStorage(nasStorage.available_bytes)} free</strong><span>{formatStorage(nasStorage.used_bytes)} of {formatStorage(nasStorage.total_bytes)} used</span></div>
-                    <div className="frameio-storage-track" role="progressbar" aria-label={localWorkspace ? "Local storage used" : "NAS storage used"} aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
-                  </>;
-                })()}
-                {!nasStorageLoading && !(nasStorage && nasStoragePath === workspaceRoot) && <p className="frameio-storage-note">{nasStorageError ?? "Storage usage is unavailable."}</p>}
-              </div>
-              <details className="integration-options">
-                <summary aria-label={localWorkspace ? "Local workspace options" : networkWorkspace ? "NAS connection options" : "Workspace options"}>Connection options</summary>
-                <div className="nas-connection-options">
-                  <label>Shared workspace<input readOnly value={workspaceRoot || "No workspace selected"} aria-label="Shared workspace path" /></label>
-                  <p className="frameio-help">Pepper stores shared projects and workspace settings in this location.</p>
-                  <div className="settings-actions"><button type="button" className="ghost" onClick={() => setSettingsSection("workspace")}>Workspace settings</button></div>
-                </div>
-              </details>
-            </section>
-            <section className="integration-provider" aria-labelledby="integration-frameio-title">
-              <header className="integration-heading">
-                <IntegrationBrand provider="frameio" />
-                {frameIoIssues.length > 0 && <span className="integration-status integration-issues" role="status" title={frameIoIssues.join("\n")}><TriangleAlert size={12} aria-hidden="true" />{frameIoIssues.length} {frameIoIssues.length === 1 ? "Issue" : "Issues"}</span>}
-              </header>
-              {frameIoAccounts.length === 0 && <div className="settings-actions integration-connect">
-                <button type="button" className="ghost" disabled={!frameIoConfig.clientId || !frameIoConfig.scopes || frameIoLoadingChoices || frameIoAuthBusy} onClick={() => void connectFrameIo()}>{frameIoAuthBusy ? "Waiting for Adobe..." : "Connect Adobe"}</button>
-              </div>}
-              <div className="integration-storage" aria-live="polite">
-                <button type="button" className="integration-refresh" disabled={frameIoStorageLoading || !frameIoConfig.accountId} onClick={() => void loadFrameIoStorage()} aria-label="Refresh Frame.io storage" title="Refresh storage"><RefreshCw size={13} className={frameIoStorageLoading ? "spinning" : ""} /></button>
-              {frameIoStorage && (() => {
-                const remaining = Math.max(0, frameIoStorage.limitBytes - frameIoStorage.usedBytes);
-                const percentage = frameIoStorage.limitBytes > 0 ? Math.min(100, frameIoStorage.usedBytes / frameIoStorage.limitBytes * 100) : 0;
-                return <>
-                  <div className="integration-storage-numbers"><strong>{formatStorage(remaining)} free</strong><span>{formatStorage(frameIoStorage.usedBytes)} of {formatStorage(frameIoStorage.limitBytes)} used</span></div>
-                  <div className="frameio-storage-track" role="progressbar" aria-label="Frame.io storage used" aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
-                </>;
-              })()}
-              {!frameIoStorageLoading && !frameIoStorage && <p className="frameio-storage-note">{frameIoStorageError ?? (frameIoConfig.accountId ? "Storage usage is unavailable." : "Select an account to view its storage quota.")}</p>}
-
-              </div>
-              <details className="integration-options">
-                <summary aria-label="Frame.io connection options">Connection options</summary>
-                <div className="frameio-config-grid">
-                <label>Account<select value={frameIoConfig.accountId} onChange={(event) => void selectFrameIoAccount(event.target.value)} disabled={frameIoLoadingChoices || frameIoAccounts.length === 0}><option value="">{frameIoAccounts.length ? "Select an account" : "Connect Adobe to load accounts"}</option>{frameIoAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
-                <label>Project<select value={frameIoConfig.projectId} onChange={(event) => void saveFrameIoConfig({ ...frameIoConfig, projectId: event.target.value })} disabled={!frameIoConfig.accountId || frameIoLoadingChoices || frameIoProjects.length === 0}><option value="">{frameIoProjects.length ? "Select a project" : frameIoConfig.accountId ? "No projects returned for this account" : "Choose an account first"}</option>{frameIoProjects.map((project) => <option key={project.id} value={project.id}>{project.workspace_name ? `${project.workspace_name} — ` : ""}{project.name}</option>)}</select></label>
-              </div>
-
-            <div className="settings-actions">
-              {frameIoAccounts.length > 0 && <button type="button" className="ghost" disabled={frameIoLoadingChoices} onClick={() => void loadFrameIoChoices().catch(() => undefined)}>Refresh accounts</button>}
-              {frameIoAuthBusy && <button type="button" className="ghost" onClick={() => void cancelFrameIoAuth()}>Cancel sign-in</button>}
-              {frameIoAccounts.length > 0 && <button type="button" className="ghost" disabled={!frameIoConfig.clientId || !frameIoConfig.scopes || frameIoLoadingChoices || frameIoAuthBusy} onClick={() => void connectFrameIo()}>{frameIoAuthBusy ? "Waiting for Adobe…" : "Reconnect Adobe"}</button>}
-            </div>
-              <details className="integration-options integration-developer">
-                <summary>Developer settings</summary>
-              <div className="frameio-advanced-fields">
-                <label>Client ID<input value={frameIoConfig.clientId} onChange={(event) => void saveFrameIoConfig({ ...frameIoConfig, clientId: event.target.value })} placeholder="From Adobe Developer Console" /></label>
-                <label>OAuth scopes<input value={frameIoConfig.scopes} onChange={(event) => void saveFrameIoConfig({ ...frameIoConfig, scopes: event.target.value })} placeholder="Scopes enabled for this credential" /></label>
-                <p className="frameio-help">Pepper uses the Adobe Native App redirect URI assigned to this credential. Credentials stay in this computer’s secure credential store.</p>
-              </div>
-              </details>
-
-              </details>
-              {frameIoSetupError && <p className="frameio-setup-error" role="alert">{frameIoSetupError}</p>}
-            </section>
-            <section className="integration-provider" aria-labelledby="integration-restream-title">
-              <header className="integration-heading">
-                <IntegrationBrand provider="restream" />
-                {restreamError && <span className="integration-status integration-issues" role="status" title={restreamError}><TriangleAlert size={12} aria-hidden="true" />1 Issue</span>}
-              </header>
-              {restreamError && <div className="restream-error-row"><p className="frameio-setup-error" role="alert">{restreamError}</p><button type="button" className="frameio-storage-refresh" onClick={()=>void writeText(restreamError).then(()=>notify("Restream error copied to clipboard.","success")).catch(error=>notify(`Could not copy error: ${String(error)}`,"error"))}><Copy size={13}/> Copy error</button></div>}
-              {restreamStatus === "connected" ? <details className="integration-options">
-                <summary aria-label="Restream connection options">Connection options</summary>
-<div className="settings-actions">
-                {restreamStatus === "connected" && <button type="button" className="ghost" disabled={restreamBusy} onClick={()=>void invoke("restream_disconnect").then(()=>setRestreamStatus("disconnected")).catch(e=>setRestreamError(String(e)))}>Disconnect</button>}
-                <button type="button" className="primary" disabled={restreamBusy} onClick={()=>void connectRestream()}>{restreamBusy ? "Waiting for Restream…" : "Reconnect"}</button>
-              </div>
-              </details> : <div className="settings-actions integration-connect"><button type="button" className="ghost" disabled={restreamBusy} onClick={() => void connectRestream()}>{restreamBusy ? "Waiting for Restream..." : "Connect"}</button></div>}
-            </section>
-          </div>}
+          {settingsSection === "integrations" && <IntegrationsSettings
+            focus={integrationsFocus}
+            onFocusConsumed={() => setIntegrationsFocus(null)}
+            macApp={macApp}
+            mediaLocationTitle={mediaLocationTitle}
+            mediaLocationRefreshLabel={mediaLocationRefreshLabel}
+            mediaLocationUsedLabel={mediaLocationUsedLabel}
+            mediaLocationOptionsLabel={mediaLocationOptionsLabel}
+            workspaceRoot={workspaceRoot}
+            nasStorage={nasStorage}
+            nasStoragePath={nasStoragePath}
+            nasStorageLoading={nasStorageLoading}
+            nasStorageError={nasStorageError}
+            loadNasStorage={() => void loadNasStorage()}
+            onOpenWorkspace={() => setSettingsSection("workspace")}
+            frameIoConfig={frameIoConfig}
+            frameIoCredentialsReady={frameIoCredentialsReady}
+            frameIoConfigured={frameIoConfigured}
+            frameIoIssues={frameIoIssues}
+            frameIoAccounts={frameIoAccounts}
+            frameIoProjects={frameIoProjects}
+            frameIoLoadingChoices={frameIoLoadingChoices}
+            frameIoAuthBusy={frameIoAuthBusy}
+            frameIoSetupError={frameIoSetupError}
+            frameIoStorage={frameIoStorage}
+            frameIoStorageLoading={frameIoStorageLoading}
+            frameIoStorageError={frameIoStorageError}
+            saveFrameIoConfig={(next) => void saveFrameIoConfig(next)}
+            selectFrameIoAccount={(accountId) => void selectFrameIoAccount(accountId)}
+            loadFrameIoChoices={() => void loadFrameIoChoices().catch(() => undefined)}
+            loadFrameIoStorage={() => void loadFrameIoStorage()}
+            connectFrameIo={() => void connectFrameIo()}
+            cancelFrameIoAuth={() => void cancelFrameIoAuth()}
+            restreamStatus={restreamStatus}
+            restreamBusy={restreamBusy}
+            restreamError={restreamError}
+            connectRestream={() => void connectRestream()}
+            disconnectRestream={() => void invoke("restream_disconnect").then(() => setRestreamStatus("disconnected")).catch((error) => setRestreamError(String(error)))}
+            copyRestreamError={() => void writeText(restreamError).then(() => notify("Restream error copied to clipboard.", "success")).catch((error) => notify(`Could not copy error: ${String(error)}`, "error"))}
+          />}
           {settingsSection === "people" && <StudioMailPeopleSettings />}
           {settingsSection === "workspace" && <WorkspaceSettings
             root={workspaceRoot}
@@ -4191,6 +4200,11 @@ export default function App() {
             }}
             onRootSelected={(root) => void handleWorkspaceRootSelected(root)}
             onSaved={(root, config) => void handleWorkspaceSaved(root, config)}
+            onProjectsChanged={() => {
+              void invoke<ProjectRootOption[]>("list_project_roots", { workspaceRoot })
+                .then(setProjectRoots)
+                .catch((cause) => notifyError(`Unable to load projects from this workspace: ${String(cause)}`));
+            }}
             onClose={() => setShowAdvancedMenu(false)}
           />}
         </SettingsDialog>
@@ -4282,7 +4296,7 @@ export default function App() {
           {(() => {
             const cleanVersion = pendingPromotion.export_status.versions.find(version=>version.version===pendingPromotion.export_status.latest_version);
             const previewClip = promotionClips.find(clip=>clip.path===promotionClipPreview);
-            const cleanPath = cleanVersion ? `${pendingPromotion.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${cleanVersion.relative_path.replace(/[\\/]+/g, "\\")}` : null;
+            const cleanPath = cleanVersion ? joinFsPath(pendingPromotion.path, "03_EXPORTS", cleanVersion.relative_path) : null;
             const previewPath = previewClip?.path ?? cleanPath;
             const filename = pendingPromotion.export_status.latest_filename ?? "";
             const output = pendingPromotion.name + "_FINAL" + filename.slice(filename.lastIndexOf("."));
@@ -4293,7 +4307,7 @@ export default function App() {
                 {previewClip && <button className="publish-edit" onClick={()=>setPromotionClipPreview(null)}>Back to V{cleanVersion?.version}</button>}
               </h3>
               <article className="export-preview promotion-preview">
-                {previewPath?<div className="clip-review-stage promotion-review-stage"><InlineVideoPlayer key={previewPath} className="promotion-video-player" src={convertFileSrc(previewPath)}/></div>:<p className="promotion-preview-empty">Clean master unavailable. Refresh exports.</p>}
+                {previewPath?<div className="clip-review-stage promotion-review-stage"><PlaybackVideoPlayer key={previewPath} className="promotion-video-player" path={previewPath}/></div>:<p className="promotion-preview-empty">Clean master unavailable. Refresh exports.</p>}
               </article>
               <div className="publish-filename">{previewClip ? "Clip · " + previewClip.name : output}</div>
               </section>
