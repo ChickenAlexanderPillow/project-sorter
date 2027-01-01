@@ -36,6 +36,28 @@ const formatStorage = (bytes: number) => {
   return `${value.toLocaleString(undefined, { maximumFractionDigits: unit > 1 ? 1 : 0 })} ${units[unit]}`;
 };
 
+const sameStoragePath = (left: string, right: string) => {
+  const normalize = (value: string) => value.replace(/[\\/]+$/, "");
+  return Boolean(left && right && (left === right || normalize(left) === normalize(right)));
+};
+
+const storageUsedPercent = (storage: NasStorage) => {
+  const total = Number(storage.total_bytes);
+  const available = Number(storage.available_bytes);
+  const used = Number.isFinite(Number(storage.used_bytes))
+    ? Number(storage.used_bytes)
+    : Number.isFinite(total) && Number.isFinite(available) ? Math.max(0, total - available) : 0;
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(used)) return 0;
+  return Math.min(100, Math.max(0, used / total * 100));
+};
+
+function StorageMeter({ percent, label }: { percent: number; label: string }) {
+  const width = `${Math.round(percent)}%`;
+  return <div className="integration-storage-track" role="progressbar" aria-label={label} aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100}>
+    <span style={{ width, minWidth: percent > 0 ? 2 : 0 }} />
+  </div>;
+}
+
 function TemplatesIntegration() {
   const [status, setStatus] = useState<PremiereTemplatesStatus | null>(null);
   const [draft, setDraft] = useState("");
@@ -197,7 +219,8 @@ export function IntegrationsSettings({
     if (selected === "frameio" && frameIoCredentialsReady) loadFrameIoChoices();
   }, [selected]);
 
-  const mediaConnected = Boolean(nasStorage && nasStoragePath === workspaceRoot);
+  const mediaConnected = Boolean(nasStorage && sameStoragePath(nasStoragePath, workspaceRoot));
+  const mediaUsedPercent = nasStorage && mediaConnected ? storageUsedPercent(nasStorage) : 0;
   const templatesConnected = Boolean(templatesStatus?.folderExists && templatesStatus.standardExists);
 
   const cards: {
@@ -286,15 +309,12 @@ export function IntegrationsSettings({
         {selected === "media" && <>
           <div className="integration-storage" aria-live="polite">
             <button type="button" className="integration-refresh" disabled={nasStorageLoading || !workspaceRoot} onClick={() => loadNasStorage()} aria-label={mediaLocationRefreshLabel} title="Refresh storage"><RefreshCw size={13} className={nasStorageLoading ? "spinning" : ""} /></button>
-            {nasStorage && nasStoragePath === workspaceRoot && (() => {
-              const percentage = nasStorage.total_bytes > 0 ? Math.min(100, nasStorage.used_bytes / nasStorage.total_bytes * 100) : 0;
-              return <>
+            {nasStorage && mediaConnected && <>
                 <small className="frameio-storage-note" style={{ overflowWrap: "anywhere" }}>{nasStoragePath}</small>
                 <div className="integration-storage-numbers"><strong>{formatStorage(nasStorage.available_bytes)} free</strong><span>{formatStorage(nasStorage.used_bytes)} of {formatStorage(nasStorage.total_bytes)} used</span></div>
-                <div className="frameio-storage-track" role="progressbar" aria-label={mediaLocationUsedLabel} aria-valuenow={Math.round(percentage)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percentage}%` }} /></div>
-              </>;
-            })()}
-            {!nasStorageLoading && !(nasStorage && nasStoragePath === workspaceRoot) && <p className="frameio-storage-note">{nasStorageError ?? "Storage usage is unavailable."}</p>}
+                <StorageMeter percent={mediaUsedPercent} label={mediaLocationUsedLabel} />
+              </>}
+            {!nasStorageLoading && !(nasStorage && mediaConnected) && <p className="frameio-storage-note">{nasStorageError ?? "Storage usage is unavailable."}</p>}
           </div>
           <details className="integration-options" open={!mediaConnected}>
             <summary aria-label={mediaLocationOptionsLabel}>Connection options</summary>
@@ -372,6 +392,7 @@ export function IntegrationsSettings({
             <small>{card.description}</small>
           </span>
         </button>
+        {card.id === "media" && mediaConnected && <StorageMeter percent={mediaUsedPercent} label={mediaLocationUsedLabel} />}
         <div className="integration-card-footer">
           <span className={`integration-card-status integration-card-status-${card.status.tone}`} role="status">{card.status.label}</span>
           <button type="button" className="ghost" onClick={() => setSelected(card.id)}>{card.action}</button>

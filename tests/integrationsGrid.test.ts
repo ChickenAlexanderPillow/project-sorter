@@ -24,3 +24,10 @@ test("Mac media location copy stays available on the media integration", () => {
   assert.match(source, /macApp \? "Media location"/);
   assert.match(app, /macApp \? "Media location"/);
 });
+
+test("Media location free space keeps a visible storage progress bar", () => {
+  assert.match(source, /StorageMeter/);
+  assert.match(source, /integration-storage-track/);
+  assert.match(source, /card\.id === "media" && mediaConnected/);
+  assert.match(source, /mediaLocationUsedLabel/);
+});

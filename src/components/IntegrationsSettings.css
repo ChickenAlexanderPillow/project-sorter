@@ -7,6 +7,9 @@
 .integration-card-copy { min-width: 0; display: grid; gap: 4px; }
 .integration-card-copy strong { font-size: 12px; font-weight: 600; }
 .integration-card-copy small { color: var(--pepper-muted); font-size: 11px; line-height: 1.45; }
+.integration-storage-track { display: block; width: 100%; height: 6px; min-height: 6px; margin-top: 2px; overflow: hidden; border-radius: 3px; background: #3a3a3a; }
+.integration-storage-track > span { display: block; height: 6px; min-height: 6px; border-radius: inherit; background: #c5c5c5; }
+.integration-storage .integration-storage-track { margin-top: 8px; }
 .integration-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .integration-card-status { color: var(--pepper-muted); font-size: 10px; }
 .integration-card-status-ready { color: var(--pepper-text); }
