@@ -16,12 +16,16 @@ import { useApprovalTimes } from "./approvalTimes";
 import { approvalCandidate } from "./approvalCandidate";
 import { usePublishApproval } from "./usePublishApproval";
 import { approvalCopyProgress, approvalWaitReason } from "./approvalCopyProgress";
+import { approvalsEnabled } from "./workspaceRecipes";
+import { findProjectProfile, findWorkspaceProject } from "./projectProfileMatch";
+import type { WorkspaceConfig } from "./workspaceTypes";
 
 type Props = {
   order?: BoardOrder;
   active: boolean;
   opening?: string;
   typeNames: Record<string, string>;
+  workspaceConfig?: WorkspaceConfig | null;
   currentRoot: string;
   currentClients?: ClientInfo[];
   query: string;
@@ -155,16 +159,16 @@ function useBoardScan(projects: Project[], enabled: boolean, seededRoot: string)
 }
 
 // Reuse the same per-cut approval check and serialized helper queue as Clients.
-function Decision({client, report}: {client: ClientInfo; report:(key:string,value:string)=>void}) {
+function Decision({client, report, eligible}: {client: ClientInfo; report:(key:string,value:string)=>void; eligible: boolean}) {
   const pair = approvalCandidate(client.path, client.export_status);
-  const result = usePublishApproval(client.path, pair, false, false);
+  const result = usePublishApproval(client.path, pair, false, false, eligible);
   const key = pair?.key;
   const value = result.error ? "error" : result.approved ? "approved" : result.canApprove ? "review" : "";
   useEffect(() => { if (key && value) report(key, value); }, [key,value,report]);
   return null;
 }
 
-export function WorkspaceBoard({order = "priority", active, opening, typeNames, currentRoot, currentClients, query, workspace, projects, manual, published, publishing, progress, pool, review, frameIoEnabled = false, onClientMenu, visit}: Props) {
+export function WorkspaceBoard({order = "priority", active, opening, typeNames, workspaceConfig = null, currentRoot, currentClients, query, workspace, projects, manual, published, publishing, progress, pool, review, frameIoEnabled = false, onClientMenu, visit}: Props) {
   const approvalTimes = useApprovalTimes();
   const {snapshots, errors, loaded} = useBoardScan(projects, active, currentClients?.length ? currentRoot : "");
   const legacyRows = useMemo(() => import.meta.env.DEV && active
@@ -190,8 +194,10 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
       const path = client.path;
       const status = client.export_status;
       const pair = approvalCandidate(path,status);
+      const projectProfile = findProjectProfile(workspaceConfig, findWorkspaceProject(workspaceConfig, workspace, project.path));
+      const approvalOn = approvalsEnabled(workspaceConfig, projectProfile, client.client_type, client.name);
       const done = manual[path] || (!status.publish_failed && published(client));
-      if (pair && !done) checks.push(<Decision key={(snapshot?.scanId ?? 0) + pair.key} client={client} report={report}/>);
+      if (approvalOn && pair && !done) checks.push(<Decision key={(snapshot?.scanId ?? 0) + pair.key} client={client} report={report} eligible={approvalOn}/>);
       const parsed = parseClientLabel(client.name);
       const type = client.client_type?.trim() || parsed.type;
       const name = companyLabel(client.identity) || parsed.name;
@@ -226,7 +232,9 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
         group = "Needs attention";
         detail = status.issue || "Publish failed";
       } else if (done) group = "Published";
-      else if (pair) {
+      else if (!approvalOn && (status.latest_filename || pair)) {
+        group = "Ready to publish";
+      } else if (approvalOn && pair) {
         const decision = decisions[pair.key];
         const upload = review(client, pair.copy);
         group = frameIoEnabled && upload.latestFrameIoBusy ? "Uploading" : decision === "approved" ? "Ready to publish"
@@ -237,7 +245,7 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
           percent = upload.approvalProgressPercent;
           detail = "Uploading";
         } else if (!decision) detail = "Checking approval";
-      } else if (status.approval_versions.length) group = "Needs attention";
+      } else if (approvalOn && status.approval_versions.length) group = "Needs attention";
       const target = groups.get(group) ?? [];
       const timed = {...status, ...(status.edit_ms === undefined && editTimes.get(path)), draft_ms: draftTime(path, status.draft_ms)};
       const approved = pair && approvalTimes.get(pair.key);
@@ -297,6 +305,7 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
         {columns.map(([name, sections]) => {
           const total = sections.reduce((sum, group) => sum + (groups.get(group)?.length ?? 0), 0);
           const Icon = { Editing: Scissors, Approval: Send, Delivery: ArrowUpRight }[name];
+          if (name === "Approval" && total === 0) return null;
           return <section key={name}>
             <h3><Icon size={15} aria-hidden="true"/>{name}<small>{total}</small>
               {name === "Editing" && <span className="wb-order">{order === "name" ? "A–Z" : "Newest first"}</span>}

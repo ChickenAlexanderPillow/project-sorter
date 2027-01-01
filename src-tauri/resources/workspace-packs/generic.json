@@ -1,0 +1,123 @@
+{
+  "packId": "generic",
+  "displayName": "Generic studio",
+  "projectShowNames": [],
+  "clientTypes": [
+    {
+      "id": "interview",
+      "name": "Interview",
+      "folderSuffix": "INTERVIEW",
+      "folderTemplateId": "standard",
+      "features": ["premiere_project"],
+      "featureOptions": { "premiere_project": ["standard", "video_call"] },
+      "choices": [
+        {
+          "id": "setting",
+          "name": "Shoot setting",
+          "options": [
+            { "id": "on_site", "name": "On site", "storedValue": "PHYSICAL" },
+            { "id": "remote", "name": "Remote", "storedValue": "VIDEO_CALL" }
+          ]
+        }
+      ],
+      "outputs": {
+        "premiere": {
+          "enabled": true,
+          "templateByChoice": {
+            "on_site": "premiere_standard",
+            "remote": "premiere_video_call"
+          }
+        },
+        "interview_choice": { "enabled": true, "choiceId": "setting" },
+        "approval": { "enabled": true },
+        "clips": { "enabled": true },
+        "final": { "enabled": true },
+        "thumbnail": { "enabled": true, "layout": "interview" },
+        "delivery_copy": { "enabled": true, "promptId": "interview" }
+      }
+    },
+    {
+      "id": "product",
+      "name": "Product",
+      "folderSuffix": "PRODUCT",
+      "folderTemplateId": "standard",
+      "features": ["premiere_project"],
+      "featureOptions": {},
+      "choices": [],
+      "outputs": {
+        "premiere": { "enabled": true },
+        "approval": { "enabled": true },
+        "clips": { "enabled": true },
+        "final": { "enabled": true },
+        "thumbnail": { "enabled": true, "layout": "standard" },
+        "delivery_copy": { "enabled": true, "promptId": "product" }
+      }
+    },
+    {
+      "id": "social",
+      "name": "Social",
+      "folderSuffix": "SOCIAL",
+      "folderTemplateId": "standard",
+      "features": ["social_project"],
+      "featureOptions": {},
+      "choices": [],
+      "outputs": {
+        "social": { "enabled": true },
+        "approval": { "enabled": true },
+        "clips": { "enabled": true },
+        "final": { "enabled": true }
+      }
+    },
+    {
+      "id": "report",
+      "name": "Report",
+      "folderSuffix": "REPORT",
+      "folderTemplateId": "standard",
+      "features": ["reporting"],
+      "featureOptions": {},
+      "choices": [],
+      "outputs": {
+        "reporting": { "enabled": true },
+        "final": { "enabled": true }
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "id": "standard",
+      "name": "Standard projects",
+      "projectIds": [],
+      "allowedClientTypeIds": ["interview", "product", "social", "report"],
+      "defaultClientTypeId": "interview"
+    }
+  ],
+  "folderTemplates": [
+    {
+      "id": "standard",
+      "name": "Standard Pepper folders",
+      "folders": [
+        { "id": "media", "path": "01_MEDIA", "purpose": "media", "enabled": true, "required": true },
+        { "id": "proxy", "path": "01_MEDIA/010_VIDEO_PROXY", "purpose": "video_proxy", "enabled": true, "required": false },
+        { "id": "raw_video", "path": "01_MEDIA/020_VIDEO_RAW", "purpose": "video_raw", "enabled": true, "required": false },
+        { "id": "clean_audio", "path": "01_MEDIA/030_AUDIO_CLEAN", "purpose": "audio_clean", "enabled": true, "required": false },
+        { "id": "raw_audio", "path": "01_MEDIA/040_AUDIO_RAW", "purpose": "audio_raw", "enabled": true, "required": false },
+        { "id": "stills", "path": "01_MEDIA/050_STILLS", "purpose": "stills", "enabled": true, "required": false },
+        { "id": "music", "path": "01_MEDIA/060_MUSIC", "purpose": "music", "enabled": true, "required": false },
+        { "id": "graphics", "path": "01_MEDIA/070_GRAPHICS", "purpose": "graphics", "enabled": true, "required": false },
+        { "id": "misc", "path": "01_MEDIA/080_MISCELLANEOUS", "purpose": "misc", "enabled": true, "required": false },
+        { "id": "stock", "path": "01_MEDIA/090_STOCK", "purpose": "stock", "enabled": true, "required": false },
+        { "id": "edit", "path": "02_EDIT", "purpose": "edit", "enabled": true, "required": true },
+        { "id": "exports", "path": "03_EXPORTS", "purpose": "exports", "enabled": true, "required": true },
+        { "id": "approval", "path": "03_EXPORTS/APPROVAL", "purpose": "approval", "enabled": true, "required": false },
+        { "id": "clips", "path": "03_EXPORTS/CLIPS", "purpose": "clips", "enabled": true, "required": false },
+        { "id": "final", "path": "04_FINAL", "purpose": "final", "enabled": true, "required": true }
+      ]
+    }
+  ],
+  "resources": [
+    { "id": "premiere_standard", "name": "Standard Premiere template", "relativePath": null },
+    { "id": "premiere_video_call", "name": "Video call Premiere template", "relativePath": null }
+  ],
+  "assignProfiles": [],
+  "defaultProfileId": "standard"
+}

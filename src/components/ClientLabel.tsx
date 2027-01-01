@@ -3,12 +3,20 @@ import { companyLabel, type ClientIdentity } from "./clientIdentity";
 import { clientTypeLabel, compactTypeName, isHuddleClientType } from "./clientTypes";
 import "./ClientLabel.css";
 
+const HUDDLE_SUFFIXES = ["EXHIBITOR", "HUDDLE", "PRODUCT", "MARIYAMEETS", "SOCIAL", "REPORT"];
+let activeSuffixes: readonly string[] = HUDDLE_SUFFIXES;
+
+export function setClientLabelSuffixes(suffixes: readonly string[]) {
+  activeSuffixes = suffixes.length ? suffixes : HUDDLE_SUFFIXES;
+}
+
 /** Presentation only: the stored client token and its casing are never changed. */
-export function parseClientLabel(raw:string) {
+export function parseClientLabel(raw:string, suffixes: readonly string[] = activeSuffixes) {
   const normalized = raw.trim().replace(/\s+/g, "_");
   const parts = normalized.split("_").filter(Boolean);
   const candidate = parts[parts.length - 1]?.toUpperCase();
-  const type = parts.length > 1 && ["EXHIBITOR", "HUDDLE", "PRODUCT", "MARIYAMEETS", "SOCIAL", "REPORT"].includes(candidate) ? candidate : null;
+  const allowed = suffixes.map((item) => item.toUpperCase());
+  const type = parts.length > 1 && allowed.includes(candidate) ? candidate : null;
   return {name:(type ? parts.slice(0, -1) : parts).join(" "), type, normalized};
 }
 
@@ -37,12 +45,13 @@ export function videoLabel(identity?: ClientIdentity | null, number?: number) {
 }
 
 export type Booking = "Paid" | "Sponsored";
-export function bookingLabel(type?: string | null, sponsored?: boolean): Booking | null {
-  if (!isHuddleClientType(type) || typeof sponsored !== "boolean") return null;
+export function bookingLabel(type?: string | null, sponsored?: boolean, bookingEnabled?: boolean): Booking | null {
+  const enabled = bookingEnabled ?? isHuddleClientType(type);
+  if (!enabled || typeof sponsored !== "boolean") return null;
   return sponsored ? "Sponsored" : "Paid";
 }
 
-export function ClientLabel({stacked=false,grouped=false,onFilterType,onFilterBooking,videoNumber,identity,name,season,type,typeNames,sponsored}:{stacked?:boolean;grouped?:boolean;onFilterType?:(type:string)=>void;onFilterBooking?:(booking:Booking)=>void;videoNumber?:number;identity?:ClientIdentity|null;sponsored?:boolean;name:string;season?:string|null;type?:string|null;typeNames?:Record<string,string>}) {
+export function ClientLabel({stacked=false,grouped=false,onFilterType,onFilterBooking,videoNumber,identity,name,season,type,typeNames,sponsored,bookingEnabled}:{stacked?:boolean;grouped?:boolean;onFilterType?:(type:string)=>void;onFilterBooking?:(booking:Booking)=>void;videoNumber?:number;identity?:ClientIdentity|null;sponsored?:boolean;name:string;season?:string|null;type?:string|null;typeNames?:Record<string,string>;bookingEnabled?:boolean}) {
   const parsed = parseClientLabel(name);
   const label = {...parsed, type: type?.trim() || parsed.type};
   const seasonNumber = season?.match(/^SEASON\s+(\d+)$/i)?.[1];
@@ -53,7 +62,7 @@ export function ClientLabel({stacked=false,grouped=false,onFilterType,onFilterBo
     ? normalized.slice(0, -suffix.length).replace(/_/g, " ") : label.name;
   const company = companyLabel(identity) || visibleName;
   const guests = stacked || videoNumber ? guestNames(identity) : "";
-  const booking = bookingLabel(label.type, sponsored);
+  const booking = bookingLabel(label.type, sponsored, bookingEnabled);
   if (stacked) {
     const detail = guests || (videoNumber ? `${onFilterType ? "" : "Video "}${videoLabel(null, videoNumber)}` : "");
     const typeText = label.type ? compactTypeName(label.type, typeNames) : "";

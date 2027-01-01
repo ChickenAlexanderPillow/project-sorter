@@ -33,14 +33,7 @@ fn production_activity_reads_the_native_draft_pointer() {
 }
 
 pub(super) fn enabled(client: &Path) -> bool {
-    let name = client
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_ascii_uppercase();
-    ["_HUDDLE", "_EXHIBITOR", "_PRODUCT"]
-        .iter()
-        .any(|s| name.ends_with(s))
+    crate::workspace::client_output_enabled(client, "thumbnail")
         && client
             .ancestors()
             .nth(2)

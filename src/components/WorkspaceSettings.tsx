@@ -4,7 +4,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, Archive, ArrowLeft, ChevronRight, Copy, FolderOpen, Folders, History, LayoutGrid, ListFilter, Plus, RefreshCw, RotateCcw, Save as SaveIcon, SlidersHorizontal, Trash2, Upload, X } from "lucide-react";
 import { useSettingsCloseGuard } from "./SettingsDialog";
 import { joinWorkspacePath } from "./projectProfileMatch";
-import { WORKSPACE_FEATURES, type WorkspaceConfig, type WorkspaceDiscovery, type WorkspaceFolder, type WorkspaceHistoryEntry } from "./workspaceTypes";
+import { type WorkspaceConfig, type WorkspaceDiscovery, type WorkspaceFolder, type WorkspaceHistoryEntry, type WorkspacePackSummary } from "./workspaceTypes";
+import { WORKSPACE_OUTPUTS, creationPreview, deriveFeatures, enabledOutputTitles, outputEnabled, setTypeOutput } from "./workspaceRecipes";
 import "./WorkspaceSettings.css";
 
 const pages = [
@@ -76,6 +77,11 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
   const [draft, setDraft] = useState<WorkspaceConfig | null>(config);
   const [workspaceRoot, setWorkspaceRoot] = useState(root);
   const [setupStep, setSetupStep] = useState<"location" | "starting" | "review" | "editor">(setup ? "location" : "editor");
+  const [packId, setPackId] = useState(config?.packId || "huddle");
+  const [packs, setPacks] = useState<WorkspacePackSummary[]>([
+    { packId: "huddle", displayName: "The Huddle" },
+    { packId: "generic", displayName: "Generic studio" },
+  ]);
   const [page, setPage] = useState<Page>("overview");
   const [typeDetailsOpen, setTypeDetailsOpen] = useState(false);
   const [selectedTypeId, setSelectedTypeId] = useState(config?.clientTypes[0]?.id ?? "");
@@ -120,6 +126,9 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
     }
   }, [root, config]);
   useEffect(() => setLocalDraft(localMappings), [localMappings]);
+  useEffect(() => {
+    void invoke<WorkspacePackSummary[]>("workspace_packs").then(setPacks).catch(() => undefined);
+  }, []);
   useEffect(() => {
     void invoke<PremiereTemplatesStatus>("get_premiere_templates_location")
       .then((status) => {
@@ -211,9 +220,15 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
     } catch (cause) { setError(String(cause)); }
   };
 
-  const makeStarter = async (customize = false) => {
+  const makeStarter = async (customize = false, selectedPack = packId) => {
     try {
-      const next = await invoke<WorkspaceConfig>("workspace_starter", { root: workspaceRoot, displayName: "", projectShowNames: starterProjectShowNames });
+      const next = await invoke<WorkspaceConfig>("workspace_starter", {
+        root: workspaceRoot,
+        displayName: "",
+        projectShowNames: selectedPack === "huddle" ? starterProjectShowNames : [],
+        packId: selectedPack,
+      });
+      setPackId(next.packId || selectedPack);
       setDraft(next); setSaved(null); setSetupStep(customize ? "editor" : "review"); setPage("overview");
       setSelectedTypeId(next.clientTypes[0]?.id ?? ""); setSelectedProfileId(next.profiles[0]?.id ?? "");
       setSelectedTemplateId(next.folderTemplates[0]?.id ?? ""); setPreviewProjectId(next.projects[0]?.id ?? "");
@@ -286,7 +301,8 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
   const resetToStarter = async () => {
     if (!saved || !confirm(`Reset shared settings for everyone using ${workspaceRoot} to the current Pepper setup? Existing client folders and media will not be changed.`)) return;
     try {
-      const next = await invoke<WorkspaceConfig>("workspace_starter", { root: workspaceRoot, displayName: saved.displayName, projectShowNames: saved.projectShowNames });
+      const resetPack = saved.packId || "huddle";
+      const next = await invoke<WorkspaceConfig>("workspace_starter", { root: workspaceRoot, displayName: saved.displayName, projectShowNames: saved.projectShowNames, packId: resetPack });
       next.workspaceId = saved.workspaceId; next.revision = saved.revision; next.contentHash = saved.contentHash;
       setDraft(next); setPage("overview"); setStatus("Starter settings loaded for review. Save changes to apply them.");
     } catch (cause) { setError(String(cause)); }
@@ -364,13 +380,13 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
   const addType = () => {
     if (!draft) return;
     const id = makeId("client-type");
-    const next = { id, name: "New type", folderTemplateId: draft.folderTemplates[0]?.id ?? "standard", features: [], featureOptions: {} };
+    const next = deriveFeatures({ id, name: "New type", folderTemplateId: draft.folderTemplates[0]?.id ?? "standard", features: [], featureOptions: {}, folderSuffix: "NEWTYPE", choices: [], outputs: { final: { enabled: true } } });
     updateDraft((current) => ({ ...current, clientTypes: [...current.clientTypes, next] })); setSelectedTypeId(id); setTypeDetailsOpen(true);
   };
   const duplicateType = (typeId: string) => {
     if (!draft) return;
     const source = draft.clientTypes.find((item) => item.id === typeId); if (!source) return;
-    const duplicate = { ...clone(source), id: makeId("client-type"), name: `${source.name} copy` };
+    const duplicate = { ...clone(source), id: makeId("client-type"), name: `${source.name} copy`, folderSuffix: `${(source.folderSuffix || source.id).toUpperCase()}COPY` };
     updateDraft((current) => ({ ...current, clientTypes: [...current.clientTypes, duplicate] })); setSelectedTypeId(duplicate.id); setTypeDetailsOpen(true);
   };
   const removeType = (typeId: string) => {
@@ -456,9 +472,10 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
         <div className="workspace-actions"><button type="button" className="primary" disabled={!workspaceRoot} onClick={() => void continueFromLocation()}>Continue</button></div>
       </section>}
       {startStage && <section className="settings-group">
-        <h4>Starting point</h4><p className="workspace-scope">Use familiar Pepper settings as a base, then customize supported options.</p>
-        <div className="workspace-choice-row"><div><strong>Use current Pepper setup</strong><small>Start with today's types, project rules, and folders.</small></div><button className="primary" type="button" onClick={() => void makeStarter(false)}>Use current setup</button></div>
-        <div className="workspace-choice-row"><div><strong>Customize</strong><small>Start from the current setup and edit it before saving.</small></div><button className="ghost" type="button" onClick={() => void makeStarter(true)}>Customize</button></div>
+        <h4>Starting point</h4><p className="workspace-scope">Choose a starter pack, then review or customize it before saving.</p>
+        <div className="workspace-pack-picker">{packs.map((pack) => <label key={pack.packId} className={`workspace-choice-row${packId === pack.packId ? " selected" : ""}`}><input type="radio" name="workspace-pack" checked={packId === pack.packId} onChange={() => setPackId(pack.packId)} /><div><strong>{pack.displayName}</strong><small>{pack.packId === "generic" ? "Interview, Product, Social, and Report types with no Huddle booking." : "Today's Huddle types, project rules, and folders."}</small></div></label>)}</div>
+        <div className="workspace-choice-row"><div><strong>Use selected pack</strong><small>Start with the chosen pack's types, project rules, and folders.</small></div><button className="primary" type="button" onClick={() => void makeStarter(false)}>Use selected pack</button></div>
+        <div className="workspace-choice-row"><div><strong>Customize</strong><small>Start from the selected pack and edit it before saving.</small></div><button className="ghost" type="button" onClick={() => void makeStarter(true)}>Customize</button></div>
         <div className="settings-actions"><button className="ghost" type="button" onClick={() => void openImport()}>Import configuration</button><button className="ghost" type="button" onClick={() => setSetupStep("location")}>Back</button></div>
         {importDraft && <div className="workspace-import-preview"><strong>Import review</strong><p>Replaces settings for {workspaceRoot}. {importDraft.clientTypes.length} client types, {importDraft.profiles.length} profiles, {importDraft.folderTemplates.length} folder templates.</p><p>Existing client folders and media will not be changed.</p><button type="button" className="primary" onClick={applyImport}>Review imported settings</button></div>}
         {error && <p className="workspace-error" role="alert">{error}</p>}
@@ -466,8 +483,8 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
       {reviewStage && draft && <section className="settings-group">
         <h4>Review setup</h4><p className="workspace-scope">Settings will be shared with everyone using this folder.</p>
         {importReviewSummary && <div className="workspace-import-preview"><strong>Import replaces settings for {workspaceRoot}</strong><ul>{importReviewSummary.map((line) => <li key={line}>{line}</li>)}</ul><p>Existing client folders and media will not be changed.</p><p>Resolve local resource mappings on this computer after setup.</p></div>}
-        <dl className="workspace-summary"><div><dt>Workspace</dt><dd>{workspaceRoot}</dd></div><div><dt>Client types</dt><dd>{draft.clientTypes.map((type) => type.name).join(", ")}</dd></div><div><dt>Project profiles</dt><dd>{draft.profiles.length}</dd></div><div><dt>Folder structure</dt><dd>{draft.folderTemplates[0]?.name ?? "None"}</dd></div><div><dt>Project catalog</dt><dd>{draft.projectShowNames.length} name choices</dd></div></dl>
-        <section className="workspace-new-client-preview"><h5>New client example</h5><p><strong>Destination:</strong> {profilePreview?.path ?? joinWorkspacePath(workspaceRoot, "Sample Client")}</p><p><strong>Client types:</strong> {profilePreview?.profile.allowedClientTypeIds.map((id) => draft.clientTypes.find((type) => type.id === id)?.name).filter(Boolean).join(", ") || draft.clientTypes.map((type) => type.name).join(", ")}</p><p><strong>Enabled features:</strong> {profilePreview?.type.features.map((feature) => WORKSPACE_FEATURES.find((item) => item.id === feature)?.title).filter(Boolean).join(", ") || "Shown by client type in the editor"}</p><p><strong>Folders:</strong> {(draft.folderTemplates[0]?.folders ?? []).filter((folder) => folder.enabled).map((folder) => folder.path).join(", ")}</p></section>
+        <dl className="workspace-summary"><div><dt>Workspace</dt><dd>{workspaceRoot}</dd></div><div><dt>Starter pack</dt><dd>{packs.find((pack) => pack.packId === (draft.packId || packId))?.displayName ?? draft.packId ?? "The Huddle"}</dd></div><div><dt>Client types</dt><dd>{draft.clientTypes.map((type) => type.name).join(", ")}</dd></div><div><dt>Project profiles</dt><dd>{draft.profiles.length}</dd></div><div><dt>Folder structure</dt><dd>{draft.folderTemplates[0]?.name ?? "None"}</dd></div><div><dt>Project catalog</dt><dd>{draft.projectShowNames.length} name choices</dd></div></dl>
+        <section className="workspace-new-client-preview"><h5>New client example</h5><p><strong>Destination:</strong> {profilePreview?.path ?? joinWorkspacePath(workspaceRoot, "Sample Client")}</p><p><strong>Client types:</strong> {profilePreview?.profile.allowedClientTypeIds.map((id) => draft.clientTypes.find((type) => type.id === id)?.name).filter(Boolean).join(", ") || draft.clientTypes.map((type) => type.name).join(", ")}</p><p><strong>This type produces:</strong> {enabledOutputTitles(profilePreview?.type).join(", ") || "Shown by client type in the editor"}</p><p>{creationPreview(profilePreview?.type)}</p><p><strong>Folders:</strong> {(draft.folderTemplates[0]?.folders ?? []).filter((folder) => folder.enabled).map((folder) => folder.path).join(", ")}</p></section>
         <div className="settings-actions"><button type="button" className="ghost" onClick={() => setSetupStep("starting")}>Back</button><button type="button" className="ghost" onClick={() => { setSetupStep("editor"); setPage("types"); }}>Edit client types</button><button type="button" className="ghost" onClick={() => { setSetupStep("editor"); setPage("profiles"); }}>Edit profiles</button><button type="button" className="ghost" onClick={() => { setSetupStep("editor"); setPage("folders"); }}>Edit folders</button><button type="button" className="primary" disabled={!writable} onClick={() => void saveWorkspace()}>{saving ? "Saving…" : "Save workspace"}</button></div>
         <p className="workspace-scope">Saves settings in this folder for everyone using it.</p>
         {error && <p className="workspace-error" role="alert">{error}</p>}
@@ -500,7 +517,7 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
             <section className="settings-group"><h4>Backup &amp; restore</h4><p className="workspace-scope">These actions affect settings only. Project folders and media stay unchanged.</p><div className="settings-actions"><button type="button" className="ghost" onClick={() => void openImport()} disabled={!writable}>Import</button><button type="button" className="ghost" onClick={() => void exportWorkspace()} disabled={!saved}>Export saved settings</button><button type="button" className="ghost" onClick={() => void loadHistory()}><History size={13}/> Recovery history</button></div>
               {historyLoaded && history.length === 0 && <p className="workspace-scope" role="status">No previous configurations yet.</p>}
               {history.length > 0 && <div className="workspace-history-row"><label>Previous configuration<select value={historyChoice} onChange={(event) => setHistoryChoice(event.target.value)}><option value="">Choose a revision</option>{history.map((entry) => <option key={entry.fileName} value={entry.fileName}>Revision {entry.revision} · {entry.modified ?? "date unavailable"}</option>)}</select></label><button type="button" className="ghost" disabled={!historyChoice || !writable} onClick={() => void restoreHistory()}>Restore</button></div>}
-              {saved && <details className="workspace-reset"><summary>Reset to current Pepper setup</summary><p>Replaces shared settings for everyone using this folder. Existing client folders and media will not be changed.</p><button type="button" className="ghost" disabled={!writable} onClick={() => void resetToStarter()}><RotateCcw size={13}/> Review reset</button></details>}
+              {saved && <details className="workspace-reset"><summary>Reset to starter pack</summary><p>Reloads the {saved.packId === "generic" ? "Generic studio" : "Huddle"} pack for everyone using this folder. Existing client folders and media will not be changed.</p><button type="button" className="ghost" disabled={!writable} onClick={() => void resetToStarter()}><RotateCcw size={13}/> Review reset</button></details>}
             </section>
           </>}
           {page === "resources" && <>
@@ -529,11 +546,17 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
           {page === "types" && draft && <div className="workspace-types-layout">
             <div className="workspace-item-picker"><label>Client type<select value={activeType?.id ?? ""} onChange={(event) => { setSelectedTypeId(event.target.value); setTypeDetailsOpen(false); }}>{draft.clientTypes.map((type) => <option value={type.id} key={type.id}>{type.name}</option>)}</select></label><button type="button" className="ghost" disabled={!writable} onClick={addType}><Plus size={13}/> Add type</button></div>
             {activeType && <fieldset className="workspace-detail-panel" key={activeType.id} disabled={!writable}>
-              {WORKSPACE_FEATURES.map((feature) => { const enabled = activeType.features.includes(feature.id); return <div className="workspace-feature-row" key={feature.id}><label className="workspace-feature-toggle"><input type="checkbox" checked={enabled} onChange={(event) => editType(activeType.id, (type) => ({ ...type, features: event.target.checked ? [...type.features, feature.id] : type.features.filter((item) => item !== feature.id), featureOptions: event.target.checked ? type.featureOptions : Object.fromEntries(Object.entries(type.featureOptions).filter(([key]) => key !== feature.id)) }))}/><span><strong>{feature.title}</strong><small>{feature.description}</small></span></label>
-                {enabled && feature.id === "premiere_project" && <details className="workspace-template-options"><summary>Interview templates</summary><fieldset className="workspace-feature-option"><legend className="workspace-sr-only">Interview templates</legend>{[{ id: "standard", title: "Standard interview" }, { id: "video_call", title: "Video call interview" }].map((option) => <label key={option.id}><input type="checkbox" checked={(activeType.featureOptions.premiere_project ?? []).includes(option.id)} onChange={(event) => editType(activeType.id, (type) => ({ ...type, featureOptions: { ...type.featureOptions, premiere_project: event.target.checked ? [...(type.featureOptions.premiere_project ?? []), option.id] : (type.featureOptions.premiere_project ?? []).filter((id) => id !== option.id) } }))}/>{option.title}</label>)}</fieldset></details>}
-
-</div>; })}
-              <details className="workspace-manage" open={typeDetailsOpen} onToggle={(event) => setTypeDetailsOpen(event.currentTarget.open)}><summary>Name &amp; folder structure</summary><div className="workspace-detail-panel"><label>Type name<input value={activeType.name} onChange={(event) => editType(activeType.id, (type) => ({ ...type, name: event.target.value }))}/></label><label>Folder structure<select value={activeType.folderTemplateId} onChange={(event) => editType(activeType.id, (type) => ({ ...type, folderTemplateId: event.target.value }))}>{draft.folderTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>
+              <h5>This type produces</h5>
+              {WORKSPACE_OUTPUTS.map((output) => { const enabled = outputEnabled(activeType, output.id); return <div className="workspace-feature-row" key={output.id}><label className="workspace-feature-toggle"><input type="checkbox" checked={enabled} onChange={(event) => editType(activeType.id, (type) => setTypeOutput(type, output.id, event.target.checked))}/><span><strong>{output.title}</strong><small>{output.description}</small></span></label>
+                {enabled && <details className="workspace-template-options"><summary>More for this output</summary><div className="workspace-feature-option">
+                  {output.id === "premiere" && <p>Copies a Premiere project into the edit folder. Choice-specific templates stay on this type's named choice.</p>}
+                  {output.id === "thumbnail" && <label>Layout<select value={activeType.outputs?.thumbnail?.layout ?? "standard"} onChange={(event) => editType(activeType.id, (type) => ({ ...type, outputs: { ...(type.outputs ?? {}), thumbnail: { ...(type.outputs?.thumbnail ?? { enabled: true }), enabled: true, layout: event.target.value } } }))}><option value="standard">Standard</option><option value="interview">Interview</option></select></label>}
+                  {output.id === "interview_choice" && <p>{(activeType.choices ?? []).map((choice) => `${choice.name}: ${choice.options.map((option) => option.name).join(", ")}`).join(" · ") || "A named choice is added when this output is turned on."}</p>}
+                  {output.id === "studio_session" && activeType.choices?.[0] && <fieldset><legend>Applies to</legend>{activeType.choices[0].options.map((option) => <label key={option.id}><input type="checkbox" checked={(activeType.outputs?.studio_session?.appliesTo?.optionIds ?? activeType.choices?.[0]?.options.map((item) => item.id) ?? []).includes(option.id)} onChange={(event) => editType(activeType.id, (type) => { const choice = type.choices?.[0]; if (!choice) return type; const current = type.outputs?.studio_session?.appliesTo?.optionIds ?? choice.options.map((item) => item.id); const optionIds = event.target.checked ? [...current, option.id] : current.filter((id) => id !== option.id); return { ...type, outputs: { ...(type.outputs ?? {}), studio_session: { ...(type.outputs?.studio_session ?? { enabled: true }), enabled: true, appliesTo: { choiceId: choice.id, optionIds } } } }; })}/>{option.name}</label>)}</fieldset>}
+                  {output.id === "delivery_copy" && <label>Prompt id<input value={activeType.outputs?.delivery_copy?.promptId ?? ""} onChange={(event) => editType(activeType.id, (type) => ({ ...type, outputs: { ...(type.outputs ?? {}), delivery_copy: { ...(type.outputs?.delivery_copy ?? { enabled: true }), enabled: true, promptId: event.target.value || null } } }))}/></label>}
+                </div></details>}
+              </div>; })}
+              <details className="workspace-manage" open={typeDetailsOpen} onToggle={(event) => setTypeDetailsOpen(event.currentTarget.open)}><summary>Name &amp; folder structure</summary><div className="workspace-detail-panel"><label>Type name<input value={activeType.name} onChange={(event) => editType(activeType.id, (type) => ({ ...type, name: event.target.value }))}/></label><label>Folder suffix<input value={activeType.folderSuffix ?? activeType.id.toUpperCase()} onChange={(event) => editType(activeType.id, (type) => ({ ...type, folderSuffix: event.target.value.toUpperCase() }))}/></label><label>Folder structure<select value={activeType.folderTemplateId} onChange={(event) => editType(activeType.id, (type) => ({ ...type, folderTemplateId: event.target.value }))}>{draft.folderTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>
               <div className="settings-actions"><button type="button" className="ghost" disabled={!writable} onClick={() => duplicateType(activeType.id)}><Copy size={13}/> Duplicate</button><button type="button" className="ghost" disabled={!writable || draft.clientTypes.length <= 1} onClick={() => removeType(activeType.id)}><Trash2 size={13}/> Remove type</button></div></div></details>
             </fieldset>}
           </div>}
@@ -542,11 +565,13 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
             <div className="workspace-item-picker"><label>Project rule<select value={activeProfile?.id ?? ""} onChange={(event) => setSelectedProfileId(event.target.value)}>{draft.profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label><button type="button" className="ghost" disabled={!writable} onClick={addProfile}><Plus size={13}/> Add rule</button></div>
             {activeProfile && <fieldset className="workspace-detail-panel" disabled={!writable}>
               <h5>Allowed client types</h5><div className="workspace-project-list">{draft.clientTypes.map((type) => <label key={type.id}><input type="checkbox" checked={activeProfile.allowedClientTypeIds.includes(type.id)} onChange={(event) => updateProfile(activeProfile.id, (profile) => { const allowed = event.target.checked ? [...profile.allowedClientTypeIds, type.id] : profile.allowedClientTypeIds.filter((id) => id !== type.id); return { ...profile, allowedClientTypeIds: allowed, defaultClientTypeId: allowed.includes(profile.defaultClientTypeId) ? profile.defaultClientTypeId : allowed[0] ?? "" }; })}/><span>{type.name}</span></label>)}</div>
-              <label>Default client type<select value={activeProfile.defaultClientTypeId} onChange={(event) => updateProfile(activeProfile.id, (profile) => ({ ...profile, defaultClientTypeId: event.target.value }))}><option value="">Choose a default</option>{draft.clientTypes.filter((type) => activeProfile.allowedClientTypeIds.includes(type.id)).map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label><details className="workspace-manage"><summary>Name &amp; assigned projects</summary><div className="workspace-detail-panel"><label>Rule name<input value={activeProfile.name} onChange={(event) => updateProfile(activeProfile.id, (profile) => ({ ...profile, name: event.target.value }))}/></label>
+              <label>Default client type<select value={activeProfile.defaultClientTypeId} onChange={(event) => updateProfile(activeProfile.id, (profile) => ({ ...profile, defaultClientTypeId: event.target.value }))}><option value="">Choose a default</option>{draft.clientTypes.filter((type) => activeProfile.allowedClientTypeIds.includes(type.id)).map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select></label>
+              <details className="workspace-manage"><summary>More for this rule</summary><div className="workspace-detail-panel"><p className="workspace-scope">Leave these switches empty to use each type's recipe. A switch here applies only to this project rule.</p>{WORKSPACE_OUTPUTS.map((output) => { const override = activeProfile.outputOverrides?.[output.id]; return <label key={output.id} className="workspace-feature-toggle"><input type="checkbox" checked={override ? override.enabled : true} onChange={(event) => updateProfile(activeProfile.id, (profile) => { const outputOverrides = { ...(profile.outputOverrides ?? {}) }; if (event.target.checked) delete outputOverrides[output.id]; else outputOverrides[output.id] = { enabled: false }; return { ...profile, outputOverrides }; })}/><span><strong>{output.title}</strong><small>{override ? "Turned off for this rule" : "Uses the type recipe"}</small></span></label>; })}</div></details>
+              <details className="workspace-manage"><summary>Name &amp; assigned projects</summary><div className="workspace-detail-panel"><label>Rule name<input value={activeProfile.name} onChange={(event) => updateProfile(activeProfile.id, (profile) => ({ ...profile, name: event.target.value }))}/></label>
               <h5>Assigned projects</h5><div className="workspace-project-list">{draft.projects.map((project) => <label key={project.id}><input type="checkbox" checked={activeProfile.projectIds.includes(project.id)} onChange={(event) => updateProfile(activeProfile.id, (profile) => ({ ...profile, projectIds: event.target.checked ? [...profile.projectIds, project.id] : profile.projectIds.filter((id) => id !== project.id) }))}/><span>{project.name}</span></label>)}</div>
 <div className="settings-actions"><button type="button" className="ghost" disabled={!writable || activeProfile.projectIds.length > 0 || draft.profiles.length < 2} onClick={() => removeProfile(activeProfile.id)}><Trash2 size={13}/> Remove rule</button></div></div></details>
             </fieldset>}
-            <details className="workspace-preview"><summary>Preview client creation</summary><label>Project<select value={previewProjectId} onChange={(event) => setPreviewProjectId(event.target.value)}>{draft.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>{profilePreview && <p>{profilePreview.profile.name}: {profilePreview.profile.allowedClientTypeIds.map((id) => draft.clientTypes.find((type) => type.id === id)?.name).filter(Boolean).join(", ")}<br/>Default: {profilePreview.type.name}<br/>Destination: {profilePreview.path}</p>}</details>
+            <details className="workspace-preview"><summary>Preview client creation</summary><label>Project<select value={previewProjectId} onChange={(event) => setPreviewProjectId(event.target.value)}>{draft.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>{profilePreview && <p>{profilePreview.profile.name}: {profilePreview.profile.allowedClientTypeIds.map((id) => draft.clientTypes.find((type) => type.id === id)?.name).filter(Boolean).join(", ")}<br/>Default: {profilePreview.type.name}<br/>Destination: {profilePreview.path}<br/>{creationPreview(profilePreview.type)}</p>}</details>
           </div>}
 
           {page === "folders" && draft && <fieldset className="workspace-folder-editor" disabled={!writable}><label>Folder structure<select value={activeTemplate?.id ?? ""} onChange={(event) => setSelectedTemplateId(event.target.value)}>{draft.folderTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>{activeTemplate && <label>Structure name<input value={activeTemplate.name} onChange={(event) => updateDraft((current) => ({ ...current, folderTemplates: current.folderTemplates.map((template) => template.id === activeTemplate.id ? { ...template, name: event.target.value } : template) }))}/></label>}<div className="settings-actions"><button type="button" className="ghost" disabled={!writable} onClick={addFolderTemplate}><Copy size={13}/> Duplicate structure</button><button type="button" className="ghost" disabled={!writable || draft.folderTemplates.length < 2 || draft.clientTypes.some((type) => type.folderTemplateId === activeTemplate?.id)} onClick={() => activeTemplate && removeFolderTemplate(activeTemplate.id)}><Trash2 size={13}/> Remove structure</button></div>

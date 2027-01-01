@@ -18,15 +18,17 @@ pub(crate) fn template_source(
     mappings: &HashMap<String, String>,
     templates_location: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
-    if !kind.features.iter().any(|item| item == "premiere_project") {
+    if !workspace::type_has_output(kind, "premiere") {
         return Ok(None);
     }
     let options = kind
         .feature_options
         .get("premiere_project")
         .filter(|o| !o.is_empty());
-    let video_call = options.is_some() && huddle_template == Some("VIDEO_CALL");
-    let (option, resource, kind_fallback, label) = if video_call {
+    let video_call = (options.is_some() || workspace::interview_choice_enabled(kind))
+        && huddle_template == Some("VIDEO_CALL");
+    let resource_id = workspace::premiere_resource_for_choice(kind, huddle_template);
+    let (option, resource, kind_fallback, label) = if video_call || resource_id == "premiere_video_call" {
         (
             "video_call",
             "premiere_video_call",

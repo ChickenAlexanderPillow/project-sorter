@@ -1,13 +1,14 @@
 import { LoaderCircle, Plus } from "lucide-react";
 import { ClientIdentityEditor } from "./ClientIdentityEditor";
 import { companyLabel, identityError, type ClientIdentity } from "./clientIdentity";
-import { clientTypeLabel, isHuddleClientType } from "./clientTypes";
+import { clientTypeLabel } from "./clientTypes";
 import { HelpLink } from "./Help";
 import { InterviewTypeSelect, type HuddleTemplate } from "./InterviewTypeSelect";
 import { ProjectSeasonSelect, type useProjectSeasons } from "./MariyaSeasonSelect";
 import { SponsoredOption } from "./SponsoredOption";
 import { enabledFolderPaths } from "./projectProfileMatch";
-import type { WorkspaceClientType, WorkspaceFolderTemplate } from "./workspaceTypes";
+import { choiceStoredValue, interviewChoice, outputEnabled } from "./workspaceRecipes";
+import type { WorkspaceClientType, WorkspaceFolderTemplate, WorkspaceProfile } from "./workspaceTypes";
 import "./NewClientForm.css";
 
 type Props = {
@@ -15,6 +16,7 @@ type Props = {
   identity: ClientIdentity;
   onIdentity: (value: ClientIdentity) => void;
   types: WorkspaceClientType[];
+  profile?: WorkspaceProfile | null;
   folderTemplates?: WorkspaceFolderTemplate[];
   mode: string;
   onMode: (value: string) => void;
@@ -35,9 +37,10 @@ export function NewClientForm(props: Props) {
   const selected = types.find(type => type.id.toLowerCase() === mode.toLowerCase());
   const names = Object.fromEntries(types.map(type => [type.id.toLowerCase(), type.name]));
   const folders = enabledFolderPaths(props.folderTemplates, selected);
-  const seasonal = selected?.features.includes("seasons");
-  const booking = isHuddleClientType(mode);
-  const interview = (selected?.featureOptions.premiere_project?.length ?? 0) > 1;
+  const seasonal = outputEnabled(selected, "seasons");
+  const booking = outputEnabled(selected, "booking");
+  const choice = interviewChoice(selected);
+  const interview = Boolean(choice);
   const issue = identityError(identity);
   const hint = props.error || (companyLabel(identity).trim() && issue)
     || (!selected ? types.length ? "Choose a video type" : "No video types available for this project" : "");
@@ -57,7 +60,7 @@ export function NewClientForm(props: Props) {
           </button>)}</div>
         </fieldset>
         {seasonal && <ProjectSeasonSelect selection={seasons}/>}
-        {interview && <InterviewTypeSelect value={props.template} onChange={props.onTemplate} disabled={creating}/>}
+        {interview && choice && <InterviewTypeSelect value={props.template} onChange={props.onTemplate} disabled={creating} legend={choice.name} options={choice.options.map((option) => ({ value: choiceStoredValue(option), title: option.name }))}/>}
         {booking && <SponsoredOption value={sponsored} onChange={props.onSponsored} disabled={creating}/>}
         {folders.length > 0 && <section className="nc-folders" aria-label="Folder structure">
           <strong>Folder structure</strong>

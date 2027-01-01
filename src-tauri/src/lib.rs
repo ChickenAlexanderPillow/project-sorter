@@ -1510,8 +1510,7 @@ fn promote_latest_export_for_client_with_progress(
 
 fn signal_thumbnail(client: &Path) -> std::io::Result<()> {
     if thumbnail::enabled(client) { return Ok(()); }
-    let name = client.file_name().unwrap_or_default().to_string_lossy().to_ascii_uppercase();
-    if !["_EXHIBITOR", "_HUDDLE", "_PRODUCT"].iter().any(|suffix| name.ends_with(suffix)) {
+    if !workspace::client_output_enabled(client, "thumbnail") {
         return Ok(());
     }
     for root in client.ancestors().skip(2) {
@@ -1697,14 +1696,32 @@ fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
     false
 }
 
+fn season_client_folder(path: &Path, upper_name: &str, suffixes: Option<&[String]>) -> bool {
+    if path.join(".pepper-client.json").is_file() {
+        return true;
+    }
+    let list = suffixes.unwrap_or(&[]);
+    if list.is_empty() {
+        return upper_name.ends_with("_MARIYAMEETS") || upper_name.ends_with("_HUDDLE");
+    }
+    list.iter().any(|suffix| upper_name.ends_with(&format!("_{suffix}")))
+}
+
 fn client_project_filename(client_name: &str) -> String {
+    client_project_filename_with_suffixes(client_name, &CLIENT_TYPES)
+}
+
+fn client_project_filename_with_suffixes(client_name: &str, suffixes: &[&str]) -> String {
     let parts: Vec<&str> = client_name
         .split('_')
         .filter(|part| !part.is_empty())
         .collect();
-    let base_parts = match parts.last().copied() {
-        Some(last) if CLIENT_TYPES.contains(&last) && parts.len() > 1 => &parts[..parts.len() - 1],
-        _ => &parts[..],
+    let last = parts.last().copied().unwrap_or("");
+    let matched = suffixes.iter().any(|suffix| suffix.eq_ignore_ascii_case(last));
+    let base_parts = if matched && parts.len() > 1 {
+        &parts[..parts.len() - 1]
+    } else {
+        &parts[..]
     };
     let stem = if base_parts.is_empty() {
         client_name.trim()
@@ -1903,14 +1920,19 @@ fn default_workspace_root() -> String {
 }
 
 #[tauri::command]
-async fn workspace_starter(root: String, display_name: String, project_show_names: Vec<String>) -> Result<workspace::WorkspaceConfig, String>{
-    crate::background::run(move || workspace_starter_sync(root, display_name, project_show_names)).await?
+async fn workspace_starter(root: String, display_name: String, project_show_names: Vec<String>, pack_id: Option<String>) -> Result<workspace::WorkspaceConfig, String>{
+    crate::background::run(move || workspace_starter_sync(root, display_name, project_show_names, pack_id)).await?
 }
 
-fn workspace_starter_sync(root: String, display_name: String, project_show_names: Vec<String>) -> Result<workspace::WorkspaceConfig, String>{
+fn workspace_starter_sync(root: String, display_name: String, project_show_names: Vec<String>, pack_id: Option<String>) -> Result<workspace::WorkspaceConfig, String>{
     let path = PathBuf::from(&root).canonicalize().map_err(|error| format!("Workspace root is unavailable: {error}"))?;
     let projects = workspace::projects_from_filesystem(&path)?;
-    Ok(workspace::starter(&root, projects, project_show_names, display_name))
+    workspace::starter_from_pack(&root, projects, project_show_names, display_name, pack_id.as_deref().unwrap_or("huddle"))
+}
+
+#[tauri::command]
+fn workspace_packs() -> Vec<workspace::WorkspacePackSummary> {
+    workspace::pack_summaries()
 }
 
 #[tauri::command]
@@ -1958,6 +1980,8 @@ fn workspace_import_read_sync(path: String) -> Result<workspace::WorkspaceConfig
     let config: workspace::WorkspaceConfig = serde_json::from_slice(&fs::read(&path).map_err(|error| format!("Could not read import file: {error}"))?)
         .map_err(|error| format!("Import file is not valid workspace configuration: {error}"))?;
     workspace::validate(&config)?;
+    let mut config = config;
+    workspace::infer_config(&mut config);
     Ok(config)
 }
 
@@ -2210,6 +2234,10 @@ async fn scan_project_root(
         let requested_names: HashSet<String> =
             client_names.unwrap_or_default().into_iter().collect();
         let is_mariya_meets = workspace::season_support_available(&root).unwrap_or(false);
+        let config_suffixes = workspace::load_for_project(&root)
+            .ok()
+            .flatten()
+            .map(|config| workspace::configured_suffixes(&config));
         let mut client_paths = Vec::new();
         let mut removed_names = Vec::new();
         if partial {
@@ -2271,7 +2299,7 @@ async fn scan_project_root(
                         let Some(name) = path.file_name().and_then(|value| value.to_str()) else { continue };
                         let upper_name = name.to_ascii_uppercase();
                         if name.starts_with("XX")
-                            || !(upper_name.ends_with("_MARIYAMEETS") || upper_name.ends_with("_HUDDLE")) {
+                            || !season_client_folder(&path, &upper_name, config_suffixes.as_deref()) {
                             continue;
                         }
                         client_paths.push((name.to_string(), path));
@@ -2953,12 +2981,24 @@ fn set_client_huddle_template_sync(client_path:String,huddle_template:String)->R
             serde_json::from_slice::<serde_json::Value>(&fs::read(&metadata_path).map_err(|e|e.to_string())?)
                 .map_err(|e|format!("Client metadata is invalid and was left unchanged: {e}"))?
         }else{serde_json::json!({"schema_version":1})};
-        let existing_type=metadata.get("client_type").and_then(|v|v.as_str());
-        let legacy_huddle=root.file_name().and_then(|v|v.to_str()).map(|v|v.to_ascii_uppercase().ends_with("_HUDDLE")).unwrap_or(false);
-        if !existing_type.is_some_and(|value| value.eq_ignore_ascii_case("HUDDLE"))&&!legacy_huddle{return Err("This action is only available for Huddle clients".into())}
+        let existing_type=metadata.get("client_type").and_then(|v|v.as_str()).map(str::to_string);
+        let folder_name=root.file_name().and_then(|v|v.to_str()).unwrap_or("").to_string();
+        let config=workspace::config_for_client(&root);
+        let recipe=config.as_ref().and_then(|config| {
+            existing_type.as_deref().and_then(|id| workspace::client_type(config, id)).or_else(|| {
+                let upper=folder_name.to_ascii_uppercase();
+                config.client_types.iter().find(|item| upper.ends_with(&format!("_{}", workspace::folder_suffix(item))))
+            })
+        });
+        let interview=recipe.is_some_and(workspace::interview_choice_enabled)
+            || existing_type.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("HUDDLE"))
+            || folder_name.to_ascii_uppercase().ends_with("_HUDDLE");
+        if !interview {return Err("This action is only available for types with an interview choice".into())}
         let object=metadata.as_object_mut().ok_or("Client metadata must be a JSON object")?;
         object.insert("schema_version".into(),serde_json::json!(1));
-        object.insert("client_type".into(),serde_json::json!("HUDDLE"));
+        if existing_type.is_none() {
+            object.insert("client_type".into(),serde_json::json!(recipe.map(|item| item.id.to_ascii_uppercase()).unwrap_or_else(|| "HUDDLE".into())));
+        }
         object.insert("huddle_template".into(),serde_json::json!(huddle_template));
         object.insert("details_updated_ms".into(), chrono::Utc::now().timestamp_millis().into());
         let temp=root.join(format!(".pepper-client-{}.tmp",uuid::Uuid::new_v4()));
@@ -3216,7 +3256,7 @@ fn create_client_with_identity(
         || client_name.chars().any(|character| matches!(character, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' ) || character.is_control())
         || client_name.ends_with('.') || client_name.ends_with(' ')
     { return Err("Choose a valid client folder name".into()); }
-    let has_season_feature = selected_type.is_some_and(|item| item.features.iter().any(|feature| feature == "seasons"));
+    let has_season_feature = selected_type.is_some_and(|item| workspace::type_has_output(item, "seasons"));
     let is_season_project = if config.is_some() { has_season_feature } else { workspace::season_support_available(&project_root)? && client_type.eq_ignore_ascii_case("MARIYAMEETS") };
     if season.is_some() && !is_season_project {
         return Err("Season selection is available only for a client type with season support".into());
@@ -3288,13 +3328,19 @@ fn create_client_with_identity(
             "video_number": video_number,
             "client_type": client_type,
             "sponsored": sponsored,
-            "huddle_template": if client_type.eq_ignore_ascii_case("HUDDLE") { huddle_template.as_deref() } else { None },
+            "huddle_template": if selected_type.is_some_and(workspace::interview_choice_enabled) || client_type.eq_ignore_ascii_case("HUDDLE") { huddle_template.as_deref() } else { None },
             "folder_destinations": folder_destinations,
         });
         fs::write(stage.join(".pepper-client.json"), serde_json::to_vec_pretty(&metadata).map_err(|e|e.to_string())?)
             .map_err(|e|format!("Unable to save client type metadata: {e}"))?;
         if let Some(template_source) = template_source {
-            let template_dest = stage.join("02_EDIT").join(client_project_filename(&client_name));
+            let suffixes = config.as_ref().map(workspace::configured_suffixes).unwrap_or_default();
+            let suffix_refs: Vec<&str> = if suffixes.is_empty() {
+                CLIENT_TYPES.to_vec()
+            } else {
+                suffixes.iter().map(String::as_str).collect()
+            };
+            let template_dest = stage.join("02_EDIT").join(client_project_filename_with_suffixes(&client_name, &suffix_refs));
             fs::copy(&template_source, &template_dest).map_err(|e| format!("Failed to copy Premiere template from {}: {}", template_source.display(), e))?;
         }
         Ok(())
@@ -3895,6 +3941,7 @@ pub fn run() {
             workspace_discover,
             default_workspace_root,
             workspace_starter,
+            workspace_packs,
             workspace_register_project,
             workspace_save,
             workspace_history,

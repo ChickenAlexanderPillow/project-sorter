@@ -16,18 +16,23 @@ import { TakeHomePackage } from './TakeHomePackage';
 import { ClientClips } from './ClientClips';
 import { useClientClips, type ClientClip } from './useClientClips';
 import { isVideoCallHuddle } from './gangPreview';
+import { approvalsEnabled, outputEnabled, studioSessionApplies, typeByIdOrSuffix } from './workspaceRecipes';
+import type { WorkspaceConfig, WorkspaceProfile } from './workspaceTypes';
 
 type Stage = 'studio' | 'files' | 'review' | 'thumbnail' | 'drive';
 const studioRequestsHandled = new Map<string, number>();
 
-export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=0,projectTemplates,sponsored,clean,thumbnailRequest,onDelivered,onRetryingChange,onIdentitySaved,identity, projectRoot,clientPath,exporting,reviewDefault,hasApprovals,finalPath,mainPublished=false,publishDisabled=false,clipPublishStates,onPublishClip,clientType,huddleTemplate,studioRequest=0,advancedMode=false,children,onContextMenu}:{approval:ReturnType<typeof usePublishApproval>;expansion:number;latestSelected:boolean;driveRequest?:number;projectTemplates?:Record<string,string>;sponsored?:boolean;clean?:{version:number;filename:string;relative_path:string;size?:number|null;added_at:string};thumbnailRequest?:number;onDelivered?:()=>void;onRetryingChange?:(retrying:boolean)=>void;projectRoot:string;clientPath:string;identity?:ClientIdentity|null; onIdentitySaved:(path:string,identity:ClientIdentity)=>void;exporting:boolean;reviewDefault:boolean;hasApprovals:boolean;finalPath?:string|null;mainPublished?:boolean;publishDisabled?:boolean;clipPublishStates:Record<string,"Queued"|"Publishing">;onPublishClip:(clip:ClientClip)=>Promise<void>;clientType?:string|null;huddleTemplate?:string|null;studioRequest?:number;advancedMode?:boolean;children:(approvalAction:ReactNode)=>ReactNode;onContextMenu:FileContextMenu}){
-  const showStudio=isVideoCallHuddle(clientType,huddleTemplate);
+export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=0,projectTemplates,sponsored,clean,thumbnailRequest,onDelivered,onRetryingChange,onIdentitySaved,identity, projectRoot,clientPath,exporting,reviewDefault,hasApprovals,finalPath,mainPublished=false,publishDisabled=false,clipPublishStates,onPublishClip,clientType,huddleTemplate,studioRequest=0,advancedMode=false,workspaceConfig=null,projectProfile=null,approvalEligible,children,onContextMenu}:{approval:ReturnType<typeof usePublishApproval>;expansion:number;latestSelected:boolean;driveRequest?:number;projectTemplates?:Record<string,string>;sponsored?:boolean;clean?:{version:number;filename:string;relative_path:string;size?:number|null;added_at:string};thumbnailRequest?:number;onDelivered?:()=>void;onRetryingChange?:(retrying:boolean)=>void;projectRoot:string;clientPath:string;identity?:ClientIdentity|null; onIdentitySaved:(path:string,identity:ClientIdentity)=>void;exporting:boolean;reviewDefault:boolean;hasApprovals:boolean;finalPath?:string|null;mainPublished?:boolean;publishDisabled?:boolean;clipPublishStates:Record<string,"Queued"|"Publishing">;onPublishClip:(clip:ClientClip)=>Promise<void>;clientType?:string|null;huddleTemplate?:string|null;studioRequest?:number;advancedMode?:boolean;workspaceConfig?:WorkspaceConfig|null;projectProfile?:WorkspaceProfile|null;approvalEligible?:boolean;children:(approvalAction:ReactNode)=>ReactNode;onContextMenu:FileContextMenu}){
+  const recipe=typeByIdOrSuffix(workspaceConfig, clientType, clientPath.split(/[\\/]/).pop());
+  const showStudio=isVideoCallHuddle(clientType,huddleTemplate, studioSessionApplies(recipe, huddleTemplate));
   const type=(clientType||parseClientLabel(clientPath.split(/[\\/]/).pop()||'').type||'').toUpperCase();
-  const eligible=!!identity&&['HUDDLE','EXHIBITOR','PRODUCT'].includes(type);
+  const approvalsOn = approvalEligible ?? approvalsEnabled(workspaceConfig, projectProfile, clientType, clientPath.split(/[\\/]/).pop());
+  const eligible=!!identity&&(workspaceConfig ? outputEnabled(recipe, "thumbnail") : ['HUDDLE','EXHIBITOR','PRODUCT'].includes(type));
   const {native, approved, ready, canApprove, approving, approve, versionKey} = approval;
+  const deliveryApproved = approvalsOn ? approved : true;
   const showThumbnail=eligible&&(import.meta.env.DEV||native===true);
-  const unlocked=showThumbnail && approved;
-  const defaultTab = reviewDefault || exporting ? 'review' : 'files';
+  const unlocked=showThumbnail && deliveryApproved;
+  const defaultTab = approvalsOn && (reviewDefault || exporting) ? 'review' : 'files';
   const deliveryPending = eligible && ready && !approved && !canApprove && !approval.error
     && (import.meta.env.DEV || native !== false);
   const deliveryAvailable = unlocked || deliveryPending;
@@ -38,13 +43,13 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
     : defaultTab;
   function openingTab(): Stage | undefined {
     if (advancedMode && driveRequest) return 'drive';
-    if (thumbnailRequest) return deliveryAvailable ? 'thumbnail' : 'review';
+    if (thumbnailRequest) return deliveryAvailable ? 'thumbnail' : approvalsOn ? 'review' : 'files';
     if (openStudio) return 'studio';
     return workflowTab;
   }
   const [selectedTab, setTab] = useState(openingTab);
   const tab = (selectedTab === 'drive' && !advancedMode) || (selectedTab === 'studio' && !showStudio)
-    || (selectedTab === 'thumbnail' && !deliveryAvailable) ? defaultTab : selectedTab;
+    || (selectedTab === 'thumbnail' && !deliveryAvailable) || (selectedTab === 'review' && !approvalsOn) ? defaultTab : selectedTab;
   const [driveVisited, setDriveVisited] = useState(selectedTab === 'drive');
   const lastDriveRequest = useRef(driveRequest);
   const lastThumbnailRequest = useRef(thumbnailRequest);
@@ -67,7 +72,7 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
       setTab('studio');
     }
     if (thumbnailRequest && thumbnailRequest !== lastThumbnailRequest.current) {
-      setTab(deliveryAvailable ? 'thumbnail' : 'review');
+      setTab(deliveryAvailable ? 'thumbnail' : approvalsOn ? 'review' : 'files');
       setReviewTab('main');
     }
     if (advancedMode && driveRequest && driveRequest !== lastDriveRequest.current) {
@@ -97,14 +102,14 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
     }).catch(() => { if (active) setTab(current => current ?? 'files'); });
     return () => { active = false; };
   }, [selectedTab, workflowTab, deliveryPending, clientPath, projectRoot, expansion]);
-  const stage=exporting?'review':unlocked?'thumbnail':reviewDefault?'review':tab==='studio'?'studio':'files';
+  const stage=approvalsOn && exporting?'review':unlocked?'thumbnail':approvalsOn && reviewDefault?'review':tab==='studio'?'studio':'files';
   const [confirmKey, setConfirmKey] = useState<string>();
   const confirming = !!confirmKey && confirmKey === versionKey && !approving;
   useEffect(() => {
     setConfirmKey(undefined);
   }, [clientPath, versionKey, latestSelected, tab, reviewTab, canApprove, approved]);
   const approvalLabel = approved ? `V${clean?.version} approved` : `${approving ? 'Approving' : confirming ? 'Confirm approval of' : 'Approve'} V${clean?.version}`;
-  const approvalAction = ready && reviewTab==='main' && latestSelected && (
+  const approvalAction = approvalsOn && ready && reviewTab==='main' && latestSelected && (
     approved ? <span className="cw-approved" role="img" title={approvalLabel} aria-label={approvalLabel}>
       <CircleCheck size={16} aria-hidden="true"/>
     </span> :
@@ -130,7 +135,7 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
     <nav className="cw-tabs cw-stage-tabs" role="tablist" aria-label="Client workspace">
       {showStudio&&<button type="button" id={`${id}-studio`} aria-current={stage==='studio'?'step':undefined} role="tab" aria-selected={tab==='studio'} aria-controls={`${id}-studio-panel`} onClick={()=>setTab('studio')}><Video size={15}/>Studio</button>}
       <button type="button" id={`${id}-files`} aria-current={stage==='files'?'step':undefined} role="tab" aria-selected={tab==='files'} aria-controls={`${id}-files-panel`} onClick={()=>setTab('files')}><Scissors size={15}/>Editing</button>
-      <button type="button" id={`${id}-review`} aria-current={stage==='review'?'step':undefined} role="tab" aria-selected={tab==='review'} aria-controls={`${id}-review-panel`} onClick={()=>setTab('review')}><MessageSquareCheck size={15}/>Approval</button>
+      {approvalsOn&&<button type="button" id={`${id}-review`} aria-current={stage==='review'?'step':undefined} role="tab" aria-selected={tab==='review'} aria-controls={`${id}-review-panel`} onClick={()=>setTab('review')}><MessageSquareCheck size={15}/>Approval</button>}
       {(showThumbnail || tab==='thumbnail')&&<button type="button" id={`${id}-thumbnail`} aria-current={stage==='thumbnail'?'step':undefined} role="tab" disabled={!unlocked} title={unlocked?undefined:'Approve the latest version to unlock Delivery'} aria-controls={`${id}-thumbnail-panel`} aria-selected={tab==='thumbnail'} onClick={()=>setTab('thumbnail')}><ArrowUpRight size={15}/>Delivery</button>}
       {advancedMode&&driveVisited&&<button type="button" id={`${id}-drive`} role="tab" aria-selected={tab==='drive'} aria-controls={`${id}-drive-panel`} onClick={()=>setTab('drive')}><HardDrive size={15}/>Drive</button>}
     </nav>
@@ -145,7 +150,7 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
           <ThumbnailEditor onRetryingChange={onRetryingChange} key={JSON.stringify([clientPath,clean?.relative_path,clean?.size,clean?.added_at])} clientPath={clientPath} active={tab==='thumbnail'} advanced={advancedMode} localClient={{projectRoot,type,identity:identity!,sponsored,clean}}/>}
       </RetainedView>}
       <RetainedView active={tab==='files'} id={`${id}-files-panel`} labelledBy={`${id}-files`}><ClientFiles active={tab==='files'} projectTemplates={projectTemplates} onIdentitySaved={onIdentitySaved} identity={identity} key={`${clientPath}/${clientFilesRevision}`} projectRoot={projectRoot} clientPath={clientPath} gangPreviewEnabled={showStudio} onContextMenu={onContextMenu}/></RetainedView>
-      <RetainedView active={tab==='review'} id={`${id}-review-panel`} labelledBy={`${id}-review`}>
+      {approvalsOn&&<RetainedView active={tab==='review'} id={`${id}-review-panel`} labelledBy={`${id}-review`}>
         <div className="cw-help-row">
         <nav className="cw-tabs cw-child-tabs" role="tablist" aria-label="Approval views">
           <button type="button" id={`${id}-review-main`} role="tab" aria-selected={reviewTab==='main'} aria-controls={`${id}-review-main-panel`} onClick={()=>setReviewTab('main')}><Video size={14}/>Main video</button>
@@ -157,9 +162,9 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
           {!hasApprovals&&finalPath?<div className="cw-final-preview" onContextMenu={event=>onContextMenu(event,'Published final',[{label:'Open file location',action:()=>{void invoke('open_file_location',{path:finalPath}).catch(error=>setError(String(error)));}}])}><header><span>Published final</span></header><SourceMediaPreview path={finalPath} name={finalPath.split(/[\\/]/).pop()}/>{error&&<div className="cf-error" role="alert">{error}</div>}</div>:children(approvalAction)}
         </RetainedView>
         {clips.length>0&&<RetainedView active={reviewTab==='clips'} id={`${id}-review-clips-panel`} labelledBy={`${id}-review-clips`}>
-          <ClientClips approved={approved} clips={clips} mainPublished={mainPublished} disabled={publishDisabled} publishStates={clipPublishStates} onPublish={onPublishClip}/>
+          <ClientClips approved={deliveryApproved} clips={clips} mainPublished={mainPublished} disabled={publishDisabled} publishStates={clipPublishStates} onPublish={onPublishClip}/>
         </RetainedView>}
-      </RetainedView>
+      </RetainedView>}
       {showStudio&&<RetainedView active={tab==='studio'} id={`${id}-studio-panel`} labelledBy={`${id}-studio`}><StudioPanel refreshKey={studioRequest} clientPath={clientPath} clientName={parseClientLabel(clientPath.split(/[\\/]/).pop()||'Studio session').name} onSettings={()=>window.dispatchEvent(new CustomEvent('pepper-open-restream-settings'))}/></RetainedView>}
       {advancedMode&&<RetainedView active={tab==='drive'} id={`${id}-drive-panel`} labelledBy={`${id}-drive`}><TakeHomePackage active={tab==='drive'} projectRoot={projectRoot} clientPath={clientPath} clientName={clientPath.split(/[\\/]+/).pop()||clientPath} onFilesChanged={()=>setClientFilesRevision(value=>value+1)}/></RetainedView>}
     </div>

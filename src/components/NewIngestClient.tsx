@@ -1,7 +1,7 @@
 import { companyLabel, identityError, identityFromName, type ClientIdentity } from "./clientIdentity";
 import { NewClientForm } from "./NewClientForm";
-import { isHuddleClientType } from "./clientTypes";
 import { type HuddleTemplate } from "./InterviewTypeSelect";
+import { outputEnabled } from "./workspaceRecipes";
 import { useProjectSeasons } from "./MariyaSeasonSelect";
 import type { WorkspaceClientType, WorkspaceFolderTemplate } from "./workspaceTypes";
 import { useEffect, useState } from 'react';
@@ -24,10 +24,10 @@ export function NewIngestClient({projectRoot,disabled,onCreate,clientTypes,defau
     setError('');
   }, [projectRoot, preferredMode]);
   const selectedType=clientTypes.find(type=>type.id===mode);
-  const needsSeason = Boolean(selectedType?.features.includes('seasons'));
+  const needsSeason = outputEnabled(selectedType, "seasons");
   const seasons = useProjectSeasons(projectRoot,open&&needsSeason);
   const seasonPending = needsSeason && (seasons.loading || seasons.creating || !seasons.season);
-  const bookingPending = isHuddleClientType(mode) && sponsored === null;
+  const bookingPending = outputEnabled(selectedType, "booking") && sponsored === null;
   const submit=async()=>{
     if(!name.trim()||!mode||creating||seasonPending||bookingPending)return;
     const issue = identityError(identity);
@@ -35,7 +35,7 @@ export function NewIngestClient({projectRoot,disabled,onCreate,clientTypes,defau
     const clean=name.trim();
     if(/[\\/:*?"<>|]/.test(clean)||/[. ]$/.test(clean)){setError('Use a client name without file-path characters or a trailing dot.');return;}
     setCreating(true);setError('');
-    try{await onCreate(clean,mode,template,needsSeason?seasons.season:undefined,isHuddleClientType(mode)&&sponsored===true,identity);setIdentity(identityFromName(""));setSponsored(null);setMode(preferredMode);setTemplate('VIDEO_CALL');setOpen(false);}catch(error){setError(String(error));}finally{setCreating(false);}
+    try{await onCreate(clean,mode,template,needsSeason?seasons.season:undefined,outputEnabled(selectedType, "booking")&&sponsored===true,identity);setIdentity(identityFromName(""));setSponsored(null);setMode(preferredMode);setTemplate('VIDEO_CALL');setOpen(false);}catch(error){setError(String(error));}finally{setCreating(false);}
   };
   return <section className={`ig-new-client-card ${open?'open':''}`} aria-label="New client">
     {!open?<button className="ig-new-client-placeholder" disabled={disabled} onClick={()=>setOpen(true)}><Plus size={17}/><span>New client</span></button>:<NewClientForm

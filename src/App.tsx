@@ -21,7 +21,7 @@ import { ClientIssuesDialog, type ClientIssue } from "./components/ClientIssuesD
 import { ClientRowTransfer } from "./components/ClientRowTransfer";
 import { ClientMediaDrop } from "./components/ClientMediaDrop";
 import { mediaDropTarget } from "./components/clientMediaDropTarget";
-import { clientTypeLabel, isHuddleClientType } from "./components/clientTypes";
+import { clientTypeLabel } from "./components/clientTypes";
 import { findProjectProfile, findWorkspaceProject, profileClientTypes } from "./components/projectProfileMatch";
 import { NewClientForm } from "./components/NewClientForm";
 import { type HuddleTemplate } from "./components/InterviewTypeSelect";
@@ -58,7 +58,8 @@ import { CopyReviewLinkButton } from "./components/CopyReviewLinkButton";
 import type { ClientClip } from "./components/useClientClips";
 import { ClipReviewList } from "./components/ClipReviewList";
 import { VersionHistory } from "./components/VersionHistory";
-import { type Booking, bookingLabel, ClientLabel, companyKey, parseClientLabel, videoLabel, withVideoNumbers } from "./components/ClientLabel";
+import { type Booking, bookingLabel, ClientLabel, companyKey, parseClientLabel, setClientLabelSuffixes, videoLabel, withVideoNumbers } from "./components/ClientLabel";
+import { approvalsEnabled, configuredSuffixes, folderSuffix, interviewChoice, outputEnabled, studioSessionApplies, typeByIdOrSuffix } from "./components/workspaceRecipes";
 import pepperIcon from "../src-tauri/icons/128x128.png";
 import "./App.css";
 import { PublishHeading, PublishDestination } from "./components/PublishReview";
@@ -80,7 +81,7 @@ import { SettingsDialog, type SettingsSection } from "./components/SettingsDialo
 import { StudioMailPeopleSettings } from "./components/StudioMailSettings";
 import { IntegrationsSettings, type IntegrationId } from "./components/IntegrationsSettings";
 import { WorkspaceSettings } from "./components/WorkspaceSettings";
-import type { WorkspaceConfig, WorkspaceDiscovery } from "./components/workspaceTypes";
+import type { WorkspaceConfig, WorkspaceDiscovery, WorkspaceProfile } from "./components/workspaceTypes";
 
 type ClientStatus = "OK" | "Missing folders" | "Not a client";
 type ClientSort = { column: "recent" | "name" | "status"; direction: "asc" | "desc" };
@@ -449,6 +450,8 @@ type ClientListRowProps = {
   waitReason: string | null;
   hoverClientRef: RefObject<string | null>;
   workspaceTypeNames: Record<string, string>;
+  workspaceConfig: WorkspaceConfig | null;
+  projectProfile: WorkspaceProfile | null;
   frameIoConfigured: boolean;
   activeProject: ProjectRootOption | undefined;
   clientIsCached: boolean;
@@ -470,7 +473,7 @@ type ClientListRowProps = {
 };
 
 const ClientListRow = memo(function ClientListRow({
-  client, index, reportStatus, onFilterType, onFilterBooking, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, waitReason, hoverClientRef, workspaceTypeNames, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, projectTemplates, actions,
+  client, index, reportStatus, onFilterType, onFilterBooking, screen, frameIoProgress, frameIoConfig, frameIoBusyPath, busy, projectRoot, advancedMode, publishingClientPath, clipPublishStates, publishProgress, copyPercent, waitReason, hoverClientRef, workspaceTypeNames, workspaceConfig, projectProfile, frameIoConfigured, activeProject, clientIsCached, expanded, pinned, pinSaving, manuallyPublished, warningsSuppressed, publishFailedOverride, selectedVersion, dragOver, dragKinds, transferProgress, pendingDrop, creatingStudio, studioRequest, projectTemplates, actions,
 }: ClientListRowProps) {
   const { editClientIdentity, confirmClientDrop, updateClientDropChoices, cancelClientDrop, toggleClientExpanded, openPepperContextMenu, handleOpenFolder, copyFromContextMenu, handleQuickCreateSession, refreshClients, handleUnpublish, toggleClientSponsored, toggleClientPinned, handlePublishClip, notify, toggleManualPublished, toggleStatusWarnings, handleSortDragOver, setDragTarget, handleDropEvent, setPendingPromotion, handleFixClient, handleOpenFinal, handleOpenFileLocation, setSelectedVersionByClient, setPendingFrameIoUpload, uploadApprovalToFrameIo, copyFrameIoShareLink, removeFrameIoUpload } = actions;
 
@@ -554,8 +557,12 @@ const ClientListRow = memo(function ClientListRow({
 
   const published = manuallyPublished || isFinalised(client);
   const publishFailed = exports.publish_failed || publishFailedOverride;
-  const approval = usePublishApproval(client.path, candidate, expanded, published && !publishFailed);
-  const workflowStage = exports.approval_in_progress ? "Approval" : published ? "Published" : approval.approved ? "Delivery" :
+  const recipe = typeByIdOrSuffix(workspaceConfig, client.client_type, client.name);
+  const approvalEligible = approvalsEnabled(workspaceConfig, projectProfile, client.client_type, client.name);
+  const approval = usePublishApproval(client.path, candidate, expanded, published && !publishFailed, approvalEligible);
+  const workflowStage = !approvalEligible
+    ? (published ? "Published" : exports.latest_filename ? "Delivery" : "Editing")
+    : exports.approval_in_progress ? "Approval" : published ? "Published" : approval.approved ? "Delivery" :
     latestApprovalVersion ? "Approval" : "Editing";
   const cleanExportInProgress = exports.approval_progress_phase === "Clean export in progress";
   const beforeRender = exports.approval_progress_phase === "Waiting for approval" && copyPercent === null;
@@ -679,7 +686,7 @@ const ClientListRow = memo(function ClientListRow({
             { icon: Plus, label: "Add another video", action: () => actions.addAnotherVideo(client), disabled: clientIsCached || busy },
             { icon: client.sponsored ? BadgeMinus : BadgeCheck, label: client.sponsored ? "Remove sponsorship" : "Mark as sponsored", action: () => void toggleClientSponsored(client), disabled: clientIsCached || busy || Boolean(publishingClientPath), separatorBefore: true },
           );
-          if (isHuddleClientType(client.client_type) && videoCall) {
+          if (studioSessionApplies(recipe, client.huddle_template) && videoCall) {
             items.push({ icon: VideoIcon, label: creatingStudio ? "Creating session\u2026" : "Create session", action: () => void handleQuickCreateSession(client), disabled: creatingStudio || clientIsCached || busy });
           }
         }
@@ -708,11 +715,11 @@ const ClientListRow = memo(function ClientListRow({
             label: warningsSuppressed ? "Show status warnings" : "Hide status warnings",
             action: () => void toggleStatusWarnings(client),
           });
-          if (label.type === "HUDDLE") {
+          if (interviewChoice(recipe)) {
             items.push({
               icon: Clapperboard, label: videoCall ? "Interview type: Video Call" : "Set interview type to Video Call",
               disabled: videoCall,
-              action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { notify("Huddle interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => notify(`Could not save interview type: ${String(error)}`, "error")); },
+              action: () => { void invoke("set_client_huddle_template", { clientPath: client.path, huddleTemplate: "VIDEO_CALL" }).then(() => { notify("Interview type saved as Video Call.", "success"); void refreshClients(projectRoot, true, true, true); }).catch(error => notify(`Could not save interview type: ${String(error)}`, "error")); },
             });
           }
           items.push(publishedStatusItem(client, manuallyPublished, toggleManualPublished));
@@ -786,7 +793,7 @@ const ClientListRow = memo(function ClientListRow({
               <path d="M1 0 7 4 1 8Z" />
             </svg>
           </span>
-          <ClientLabel stacked grouped={!!reportStatus} onFilterType={onFilterType} onFilterBooking={onFilterBooking} videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored}/>
+          <ClientLabel stacked grouped={!!reportStatus} onFilterType={onFilterType} onFilterBooking={onFilterBooking} videoNumber={client.displayNumber} identity={client.identity} name={client.name} type={client.client_type} typeNames={workspaceTypeNames} season={client.season} sponsored={client.status === "Not a client" ? undefined : client.sponsored} bookingEnabled={outputEnabled(recipe, "booking")}/>
         </div>
       </div>
       <div className={`client-statuses ${clientIsCached ? "" : !client.exportStatusLoading ? "client-status-enter" : ""}`}>
@@ -817,7 +824,7 @@ const ClientListRow = memo(function ClientListRow({
           </ExportStatusTooltip>
         )}
         </>}
-        {approval.approved && (!published || publishFailed) && !operationProgressActive && (
+        {(approvalEligible ? approval.approved : Boolean(exports.latest_filename)) && (!published || publishFailed) && !operationProgressActive && (
           <button type="button" className="ps-publish"
             aria-label={`${publishFailed ? "Retry publish" : "Publish"} ${label.name}`}
             disabled={Boolean(busy || publishingClientPath || !exports.latest_filename || exports.issue)}
@@ -833,7 +840,7 @@ const ClientListRow = memo(function ClientListRow({
         expansion={expansion}
         onRetryingChange={setRetryingDelivery}
         latestSelected={!!latestApprovalVersion && selectedApprovalPath === latestApprovalPath}
-        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>notify(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
+        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>notify(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} workspaceConfig={workspaceConfig} projectProfile={projectProfile} approvalEligible={approvalEligible} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
       {approvalAction => !selectedApprovalVersion || !selectedApprovalPath ? (
         <div className="version-browser">
           <div className="export-preview approval-placeholder" aria-label="No playable approval version" />
@@ -1002,7 +1009,7 @@ const ClientListRow = memo(function ClientListRow({
                       ) : null}
                     </div>
                   )}
-                  {isLatest && selected && approvalAction}
+                  {approvalEligible && isLatest && selected && approvalAction}
                   {frameIoConfigured && !isLatest && versionShareUrl && !versionLinkDuplicatesLatest && <div className="frameio-inline-row">
                     <button type="button" className="frameio-icon-button" title="Open review" aria-label={`Open V${approvalVersion.version} review`}
                       onClick={() => void invoke("frameio_open_external_url", { url: versionShareUrl }).catch((err) => notify(String(err), "error"))}>
@@ -2255,6 +2262,7 @@ export default function App() {
   const defaultProjectClientType = projectClientTypes.find((type) => type.id.toLowerCase() === projectProfile?.defaultClientTypeId.toLowerCase())?.id ?? "";
   const selectedWorkspaceClientType = projectClientTypes.find((type) => type.id.toLowerCase() === newClientType.toLowerCase());
   const workspaceTypeNames = useMemo(() => Object.fromEntries((workspaceConfig?.clientTypes ?? []).map((type) => [type.id.toLowerCase(), type.name])), [workspaceConfig?.clientTypes]);
+  useEffect(() => { setClientLabelSuffixes(configuredSuffixes(workspaceConfig)); }, [workspaceConfig]);
   const publishedRows = useMemo(() => new Set(visibleClients
     .filter(client => client.cachePublished ?? (isFinalised(client) || manualPublishedPaths[client.path]))
     .map(client => client.path)), [visibleClients, manualPublishedPaths]);
@@ -2276,7 +2284,7 @@ export default function App() {
     setNewClientType(defaultProjectClientType);
     setHuddleTemplate("VIDEO_CALL");
   }, [projectRoot, defaultProjectClientType]);
-  const needsProjectSeason = Boolean(selectedWorkspaceClientType?.features.includes("seasons"));
+  const needsProjectSeason = outputEnabled(selectedWorkspaceClientType, "seasons");
   const projectSeasons = useProjectSeasons(projectRoot, showNewClientForm && needsProjectSeason);
 
   const advancedStats = useMemo(() => {
@@ -2990,7 +2998,7 @@ export default function App() {
   };
 
   const handleAddClient = async () => {
-    if (creatingClient || (isHuddleClientType(newClientType) && newClientSponsored === null)) return;
+    if (creatingClient || (outputEnabled(selectedWorkspaceClientType, "booking") && newClientSponsored === null)) return;
     if (!projectRoot) {
       notifyError("Choose a Project Root first.");
       return;
@@ -3015,7 +3023,7 @@ export default function App() {
       return;
     }
     if (!baseName || (needsProjectSeason && (projectSeasons.loading || projectSeasons.creating || !projectSeasons.season))) return;
-    const normalized = `${normalizeClientInput(baseName)}_${newClientType.toUpperCase()}`;
+    const normalized = `${normalizeClientInput(baseName)}_${folderSuffix(selectedWorkspaceClientType, newClientType)}`;
     if (!normalized) return;
 
     setCreatingClient(true);
@@ -3025,9 +3033,9 @@ export default function App() {
         clientName: normalized,
         identity: newIdentity,
         clientType: newClientType,
-        sponsored: isHuddleClientType(newClientType) && newClientSponsored === true,
+        sponsored: outputEnabled(selectedWorkspaceClientType, "booking") && newClientSponsored === true,
         season: needsProjectSeason ? projectSeasons.season : null,
-        huddleTemplate: (selectedWorkspaceClientType?.featureOptions.premiere_project?.length ?? 0) > 1 ? huddleTemplate : null,
+        huddleTemplate: interviewChoice(selectedWorkspaceClientType) ? huddleTemplate : null,
         resourceMappings: workspaceLocalMappings,
       });
       setNewIdentity(identityFromName(""));
@@ -3646,7 +3654,7 @@ export default function App() {
         <IngestWorkspace key={root} visible={ingestOpen&&root===projectRoot}
           onBackgroundError={error=>notify(fileContext(root)+' - '+error,'error')}
           onOrganised={()=>{if(projectRootRef.current===root)void refreshClients(root,false,true).catch(console.error);}}
-          computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} folderTemplates={workspaceConfig?.folderTemplates} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
+          computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} folderTemplates={workspaceConfig?.folderTemplates} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{const type=workspaceConfig?.clientTypes.find(item=>item.id===clientMode);await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${folderSuffix(type, clientMode)}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:interviewChoice(type)?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
       {!ingestOpen && <div className="app-content">
         <section className="panel">
           <div className="panel-project-root client-toolbar">
@@ -3734,7 +3742,7 @@ export default function App() {
             </div>
           </div>
           <WorkspaceBoard order={boardSort} currentRoot={projectRoot} currentClients={clientListReady && !cachedClientNames.size ? sortedClients : undefined}
-            active={boardOpen} opening={boardTarget?.path} typeNames={workspaceTypeNames}
+            active={boardOpen} opening={boardTarget?.path} typeNames={workspaceTypeNames} workspaceConfig={workspaceConfig}
             query={boardQuery} key={workspaceRoot} workspace={workspaceRoot} projects={availableProjectRoots}
             onClientMenu={advancedMode ? (event, client, label) => {
               openPepperContextMenu(event, label, [
@@ -3853,7 +3861,7 @@ export default function App() {
               {showNewClientForm && <NewClientForm
                 project={activeProject && projectTitle(activeProject.name)}
                 identity={newIdentity} onIdentity={setNewIdentity}
-                types={projectClientTypes} folderTemplates={workspaceConfig?.folderTemplates} mode={newClientType} onMode={setNewClientType}
+                types={projectClientTypes} profile={projectProfile} folderTemplates={workspaceConfig?.folderTemplates} mode={newClientType} onMode={setNewClientType}
                 template={huddleTemplate} onTemplate={setHuddleTemplate}
                 sponsored={newClientSponsored} onSponsored={setNewClientSponsored}
                 seasons={projectSeasons} creating={creatingClient}
@@ -3928,6 +3936,8 @@ export default function App() {
                   copyPercent={approvalCopyProgress(workspaceRoot, client.path, approvalPool)}
                   hoverClientRef={hoverClientRef}
                   workspaceTypeNames={workspaceTypeNames}
+                  workspaceConfig={workspaceConfig}
+                  projectProfile={projectProfile ?? null}
                   frameIoConfigured={frameIoConfigured}
                   activeProject={activeProject}
                   clientIsCached={cachedClientNames.has(client.name)}
@@ -3946,8 +3956,7 @@ export default function App() {
                   studioRequest={studioRequests[client.path] ?? 0}
                   projectTemplates={client.status !== "Not a client" && !cachedClientNames.has(client.name) &&
                     (workspaceConfig
-                      ? projectClientTypes.some(type => type.features.includes("premiere_project") &&
-                          type.id.toLowerCase() === (client.client_type || parseClientLabel(client.name).type)?.toLowerCase())
+                      ? outputEnabled(typeByIdOrSuffix(workspaceConfig, client.client_type, client.name), "premiere")
                       : /_(HUDDLE|EXHIBITOR|PRODUCT|MARIYAMEETS)$/i.test(client.path))
                     ? workspaceLocalMappings : undefined}
                   actions={clientRowActions}

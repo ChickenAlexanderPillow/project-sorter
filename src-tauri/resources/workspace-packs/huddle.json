@@ -1,0 +1,199 @@
+{
+  "packId": "huddle",
+  "displayName": "The Huddle",
+  "projectShowNames": ["G2E", "ICE", "SBC Summit"],
+  "clientTypes": [
+    {
+      "id": "exhibitor",
+      "name": "Exhibitor",
+      "folderSuffix": "EXHIBITOR",
+      "folderTemplateId": "standard",
+      "features": ["premiere_project"],
+      "featureOptions": {},
+      "choices": [],
+      "outputs": {
+        "premiere": { "enabled": true },
+        "approval": { "enabled": true },
+        "clips": { "enabled": true },
+        "final": { "enabled": true },
+        "thumbnail": { "enabled": true, "layout": "standard" },
+        "delivery_copy": { "enabled": true, "promptId": "exhibitor" }
+      }
+    },
+    {
+      "id": "huddle",
+      "name": "Huddle",
+      "folderSuffix": "HUDDLE",
+      "folderTemplateId": "standard",
+      "features": ["premiere_project"],
+      "featureOptions": { "premiere_project": ["standard", "video_call"] },
+      "choices": [
+        {
+          "id": "interview",
+          "name": "Interview type",
+          "options": [
+            { "id": "physical", "name": "In person", "storedValue": "PHYSICAL" },
+            { "id": "video_call", "name": "Video call", "storedValue": "VIDEO_CALL" }
+          ]
+        }
+      ],
+      "outputs": {
+        "premiere": {
+          "enabled": true,
+          "templateByChoice": {
+            "physical": "premiere_standard",
+            "video_call": "premiere_video_call"
+          }
+        },
+        "booking": { "enabled": true },
+        "interview_choice": { "enabled": true, "choiceId": "interview" },
+        "studio_session": {
+          "enabled": true,
+          "appliesTo": { "choiceId": "interview", "optionIds": ["video_call"] }
+        },
+        "approval": { "enabled": true },
+        "clips": { "enabled": true },
+        "final": { "enabled": true },
+        "thumbnail": { "enabled": true, "layout": "interview" },
+        "delivery_copy": { "enabled": true, "promptId": "huddle" }
+      }
+    },
+    {
+      "id": "product",
+      "name": "Product",
+      "folderSuffix": "PRODUCT",
+      "folderTemplateId": "standard",
+      "features": ["premiere_project"],
+      "featureOptions": {},
+      "choices": [],
+      "outputs": {
+        "premiere": { "enabled": true },
+        "approval": { "enabled": true },
+        "clips": { "enabled": true },
+        "final": { "enabled": true },
+        "thumbnail": { "enabled": true, "layout": "standard" },
+        "delivery_copy": { "enabled": true, "promptId": "product" }
+      }
+    },
+    {
+      "id": "mariyameets",
+      "name": "Mariya Meets",
+      "folderSuffix": "MARIYAMEETS",
+      "folderTemplateId": "standard",
+      "features": ["premiere_project", "seasons"],
+      "featureOptions": { "seasons": ["enabled"] },
+      "choices": [],
+      "outputs": {
+        "premiere": { "enabled": true },
+        "seasons": { "enabled": true },
+        "clips": { "enabled": true },
+        "final": { "enabled": true }
+      }
+    },
+    {
+      "id": "social",
+      "name": "Social",
+      "folderSuffix": "SOCIAL",
+      "folderTemplateId": "standard",
+      "features": ["social_project"],
+      "featureOptions": {},
+      "choices": [],
+      "outputs": {
+        "social": { "enabled": true },
+        "clips": { "enabled": true },
+        "final": { "enabled": true }
+      }
+    },
+    {
+      "id": "report",
+      "name": "Report",
+      "folderSuffix": "REPORT",
+      "folderTemplateId": "standard",
+      "features": ["reporting"],
+      "featureOptions": {},
+      "choices": [],
+      "outputs": {
+        "reporting": { "enabled": true },
+        "final": { "enabled": true }
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "id": "standard",
+      "name": "Standard projects",
+      "projectIds": [],
+      "allowedClientTypeIds": ["exhibitor", "huddle", "product", "social"],
+      "defaultClientTypeId": "exhibitor"
+    },
+    {
+      "id": "remote",
+      "name": "Remote projects",
+      "projectIds": [],
+      "allowedClientTypeIds": ["exhibitor", "huddle", "product"],
+      "defaultClientTypeId": "exhibitor"
+    },
+    {
+      "id": "socials",
+      "name": "Socials projects",
+      "projectIds": [],
+      "allowedClientTypeIds": ["social"],
+      "defaultClientTypeId": "social"
+    },
+    {
+      "id": "analysis",
+      "name": "Analysis projects",
+      "projectIds": [],
+      "allowedClientTypeIds": ["report"],
+      "defaultClientTypeId": "report"
+    },
+    {
+      "id": "mariya",
+      "name": "Mariya Meets projects",
+      "projectIds": [],
+      "allowedClientTypeIds": ["mariyameets"],
+      "defaultClientTypeId": "mariyameets"
+    },
+    {
+      "id": "fallback",
+      "name": "Other projects",
+      "projectIds": [],
+      "allowedClientTypeIds": ["exhibitor", "huddle", "product", "social"],
+      "defaultClientTypeId": "exhibitor"
+    }
+  ],
+  "folderTemplates": [
+    {
+      "id": "standard",
+      "name": "Standard Pepper folders",
+      "folders": [
+        { "id": "media", "path": "01_MEDIA", "purpose": "media", "enabled": true, "required": true },
+        { "id": "proxy", "path": "01_MEDIA/010_VIDEO_PROXY", "purpose": "video_proxy", "enabled": true, "required": false },
+        { "id": "raw_video", "path": "01_MEDIA/020_VIDEO_RAW", "purpose": "video_raw", "enabled": true, "required": false },
+        { "id": "clean_audio", "path": "01_MEDIA/030_AUDIO_CLEAN", "purpose": "audio_clean", "enabled": true, "required": false },
+        { "id": "raw_audio", "path": "01_MEDIA/040_AUDIO_RAW", "purpose": "audio_raw", "enabled": true, "required": false },
+        { "id": "stills", "path": "01_MEDIA/050_STILLS", "purpose": "stills", "enabled": true, "required": false },
+        { "id": "music", "path": "01_MEDIA/060_MUSIC", "purpose": "music", "enabled": true, "required": false },
+        { "id": "graphics", "path": "01_MEDIA/070_GRAPHICS", "purpose": "graphics", "enabled": true, "required": false },
+        { "id": "misc", "path": "01_MEDIA/080_MISCELLANEOUS", "purpose": "misc", "enabled": true, "required": false },
+        { "id": "stock", "path": "01_MEDIA/090_STOCK", "purpose": "stock", "enabled": true, "required": false },
+        { "id": "edit", "path": "02_EDIT", "purpose": "edit", "enabled": true, "required": true },
+        { "id": "exports", "path": "03_EXPORTS", "purpose": "exports", "enabled": true, "required": true },
+        { "id": "approval", "path": "03_EXPORTS/APPROVAL", "purpose": "approval", "enabled": true, "required": false },
+        { "id": "clips", "path": "03_EXPORTS/CLIPS", "purpose": "clips", "enabled": true, "required": false },
+        { "id": "final", "path": "04_FINAL", "purpose": "final", "enabled": true, "required": true }
+      ]
+    }
+  ],
+  "resources": [
+    { "id": "premiere_standard", "name": "Standard Premiere template", "relativePath": null },
+    { "id": "premiere_video_call", "name": "Video call Premiere template", "relativePath": null }
+  ],
+  "assignProfiles": [
+    { "nameContains": "socials", "profileId": "socials" },
+    { "nameContains": "analysis", "profileId": "analysis" },
+    { "nameContains": "remote", "profileId": "remote" },
+    { "nameContains": "mariya meets", "profileId": "mariya" }
+  ],
+  "defaultProfileId": "standard"
+}

@@ -16,6 +16,7 @@ export function usePublishApproval(
   candidate: Candidate,
   expanded: boolean,
   published: boolean,
+  eligible = /_(HUDDLE|EXHIBITOR|PRODUCT)$/i.test(clientPath),
 ) {
   const [decision, setDecision] = useState<Decision>();
   const [approving, setApproving] = useState(false);
@@ -24,10 +25,14 @@ export function usePublishApproval(
   const key = candidate?.key;
   const version = candidate?.clean.version;
   const localKey = "pepper.delivery.approved." + clientPath.toLowerCase();
-  const eligible = /_(HUDDLE|EXHIBITOR|PRODUCT)$/i.test(clientPath);
-  const check = expanded || (!!key && !published);
+  const check = eligible && (expanded || (!!key && !published));
 
   useEffect(() => {
+    if (!eligible) {
+      setDecision(undefined);
+      setEnabled(false);
+      return;
+    }
     if (!check) return;
     let active = true;
     setError("");
@@ -99,12 +104,13 @@ export function usePublishApproval(
   }
   return {
     native: enabled,
-    approved: !!current?.approved,
+    approved: eligible ? !!current?.approved : true,
     ready: !!key,
-    canApprove: !!current,
+    canApprove: eligible && !!current,
     approving,
     approve,
     error,
     versionKey: key,
+    eligible,
   };
 }

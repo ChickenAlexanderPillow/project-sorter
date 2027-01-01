@@ -98,6 +98,9 @@
 .workspace-settings-view:has(.workspace-setup-heading) { overflow: auto; }
 .workspace-settings-view:has(.workspace-setup-heading) > .settings-group { margin: 0 24px 24px; }
 .workspace-path-choice { margin: 20px 0; }
+.workspace-pack-picker { display: grid; gap: 8px; margin: 12px 0; }
+.workspace-pack-picker .workspace-choice-row { align-items: flex-start; }
+.workspace-pack-picker .workspace-choice-row.selected { background: var(--pepper-surface-raised); }
 .workspace-choice-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 0; border-bottom: 0; }
 .workspace-choice-row > div { display: grid; gap: 7px; }
 .workspace-choice-row strong { font-size: 13px; font-weight: 500; }
