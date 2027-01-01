@@ -1,5 +1,13 @@
 import { Link2 } from 'lucide-react';
+import { SyncMediaDigest } from './SyncMediaDigest';
+import { contentLabel } from './syncMediaDigest';
 import './CameraSync.css';
+
+export type SyncAnchorPreview = {
+  path: string;
+  kind: string;
+  durationNs?: string | null;
+};
 
 export function CameraSyncButton({
   onClick,
@@ -28,7 +36,8 @@ export function CameraSyncBanner({
   confirming,
   running,
   error,
-  anchorName,
+  clientPath,
+  anchor,
   onConfirm,
   onCancel,
 }: {
@@ -36,19 +45,28 @@ export function CameraSyncBanner({
   confirming: boolean;
   running: boolean;
   error: string;
-  anchorName: string;
+  clientPath: string;
+  anchor: SyncAnchorPreview | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   if (!selecting && !confirming && !running && !error) return null;
+  const digest = anchor && (anchor.kind === 'video' || anchor.kind === 'audio') ? (
+    <SyncMediaDigest file={anchor} clientPath={clientPath} size="banner" />
+  ) : null;
+  const label = anchor ? contentLabel(anchor.kind, anchor.durationNs) : '';
   return (
     <div className="cs-banner" role="status">
       {running ? (
-        <span>Matching media to {anchorName || 'the selected file'}…</span>
+        <>
+          {digest}
+          <span>Matching media to {label || 'the selected recording'}…</span>
+        </>
       ) : confirming ? (
         <>
+          {digest}
           <span>
-            Sync to <strong>{anchorName}</strong>?
+            Sync to this <strong>{label || 'recording'}</strong>?
           </span>
           <button type="button" className="cs-banner-action" onClick={onConfirm}>
             Sync to this file
@@ -66,7 +84,7 @@ export function CameraSyncBanner({
         </>
       ) : (
         <>
-          <span>Select the file to sync to.</span>
+          <span>Select the recording to sync to. Preview a row to check it.</span>
           <button type="button" className="cs-banner-cancel" onClick={onCancel}>
             Cancel
           </button>

@@ -22,10 +22,11 @@ test("Editing keeps a visible labeled Sync button with a left icon", () => {
 
 test("Sync enters selection mode and confirms the anchor file", () => {
   assert.match(clientFiles, /setSyncSelecting\(true\)/);
-  assert.match(cameraSync, /Select the file to sync to/);
+  assert.match(cameraSync, /Select the recording to sync to/);
   assert.match(cameraSync, /Sync to this file/);
   assert.match(clientFiles, /startCameraSync\(projectRoot, clientPath, pendingAnchor\.path\)/);
   assert.doesNotMatch(clientFiles, /setSyncOpen\(true\)/);
+  assert.doesNotMatch(clientFiles, /setPendingAnchor\(listing/);
 });
 
 test("A later tap rematches against a new anchor", () => {
