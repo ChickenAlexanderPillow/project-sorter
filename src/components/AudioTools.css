@@ -215,6 +215,7 @@
 .au-row:focus-within .au-quick.cancel,
 .au-row .verified,
 .cf-variant h3:hover .au-select,
+.cf-overlap-type:hover .au-select,
 .au-select:focus-visible {
   opacity: 1;
 }

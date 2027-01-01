@@ -1,6 +1,6 @@
 ﻿import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {clientRecordingFiles,clientOverlapGroups,clientAssetCategory,type ClientAsset} from '../src/components/clientFileGroups.ts';
+import {clientRecordingFiles,clientOverlapGroups,clientAssetCategory,clientAllMediaGroups,videoCounterpartPairs,type ClientAsset} from '../src/components/clientFileGroups.ts';
 const file=(path:string,kind='video'):ClientAsset=>({name:path.split('/').at(-1)!,path,relative_path:path,kind,variant:'Media',size:10,modified_ms:0});
 const metadata=(start=0,duration=60)=>({start_ns:String(BigInt(Date.UTC(2026,0,1)+start*1000)*1_000_000n),duration_ns:String(BigInt(duration)*1_000_000_000n),start_source:'format.creation_time',duration_source:'stream.duration',warning:null,probe_error:null});
 
@@ -25,4 +25,26 @@ test('missing intervals and projects never gain a pill from filesystem dates or 
 test('timeline rows retain distinct paths for identical basenames across raw and proxy',()=>{
  const paths=['raw/take.mp4','proxy/take.mp4','audio/mic.wav'];const rows=clientRecordingFiles(paths.map(p=>file(p)),Object.fromEntries(paths.map(p=>[p,metadata()])));
  assert.equal(new Set(clientOverlapGroups(rows)[0].files.map(f=>f.id)).size,3);
+});
+test('All view splits video raw, proxy and clean, and audio raw and clean',()=>{
+ const files:ClientAsset[]=[
+  {name:'TAKE.mp4',path:'raw/TAKE.mp4',relative_path:'raw/TAKE.mp4',kind:'video',variant:'Raw',size:10,modified_ms:0},
+  {name:'TAKE.mp4',path:'proxy/TAKE.mp4',relative_path:'proxy/TAKE.mp4',kind:'video',variant:'Proxy',size:10,modified_ms:0},
+  {name:'CLEAN_TAKE.mp4',path:'clean/CLEAN_TAKE.mp4',relative_path:'clean/CLEAN_TAKE.mp4',kind:'video',variant:'Clean',size:10,modified_ms:0},
+  {name:'Guest.wav',path:'raw/Guest.wav',relative_path:'raw/Guest.wav',kind:'audio',variant:'Raw',size:10,modified_ms:0},
+  {name:'CLEAN_Guest.wav',path:'clean/CLEAN_Guest.wav',relative_path:'clean/CLEAN_Guest.wav',kind:'audio',variant:'Clean',size:10,modified_ms:0},
+ ];
+ const groups=clientAllMediaGroups(clientRecordingFiles(files,{}));
+ assert.deepEqual(groups.map(group=>[group.variant,group.subgroups.map(part=>part.variant)]),[['Video',['Raw','Clean','Proxy']],['Audio',['Clean','Raw']]]);
+ const pairs=videoCounterpartPairs(files);
+ assert.equal(pairs.get('raw/TAKE.mp4'),undefined);
+});
+test('unique raw and proxy videos pair by name',()=>{
+ const files:ClientAsset[]=[
+  {name:'TAKE.mp4',path:'raw/TAKE.mp4',relative_path:'raw/TAKE.mp4',kind:'video',variant:'Raw',size:10,modified_ms:0},
+  {name:'take.mov',path:'proxy/take.mov',relative_path:'proxy/take.mov',kind:'video',variant:'Proxy',size:10,modified_ms:0},
+ ];
+ const pairs=videoCounterpartPairs(files);
+ assert.equal(pairs.get('raw/TAKE.mp4'),'proxy/take.mov');
+ assert.equal(pairs.get('proxy/take.mov'),'raw/TAKE.mp4');
 });

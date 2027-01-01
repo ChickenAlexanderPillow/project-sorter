@@ -30,6 +30,33 @@ pub struct ClientAssets {
     truncated: bool,
 }
 
+fn media_variant_roots(client_path: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let folders: Vec<(&str, &str, &str)> = vec![
+        ("Raw", "video_raw", "01_MEDIA/020_VIDEO_RAW"),
+        ("Proxy", "video_proxy", "01_MEDIA/010_VIDEO_PROXY"),
+        ("Clean", "audio_clean", "01_MEDIA/030_AUDIO_CLEAN"),
+        ("Raw", "audio_raw", "01_MEDIA/040_AUDIO_RAW"),
+        ("Stills", "stills", "01_MEDIA/050_STILLS"),
+        ("Music", "music", "01_MEDIA/060_MUSIC"),
+        ("Graphics", "graphics", "01_MEDIA/070_GRAPHICS"),
+        ("Misc", "misc", "01_MEDIA/080_MISCELLANEOUS"),
+        ("Stock", "stock", "01_MEDIA/090_STOCK"),
+    ];
+    let mut roots = Vec::new();
+    for (label, purpose, legacy) in folders {
+        let relative = crate::workspace::destination_for_client(client_path, purpose)?.unwrap_or_else(|| legacy.to_string());
+        roots.push((label.to_string(), crate::workspace::join_relative(client_path, &relative)));
+    }
+    roots.sort_by(|a, b| b.1.as_os_str().len().cmp(&a.1.as_os_str().len()));
+    Ok(roots)
+}
+fn all_media_variant(path: &Path, roots: &[(String, PathBuf)]) -> String {
+    roots
+        .iter()
+        .find(|(_, folder)| path.starts_with(folder))
+        .map(|(label, _)| label.clone())
+        .unwrap_or_else(|| "Media".into())
+}
 fn category_roots(client_path: &Path, category: &str) -> Result<Vec<(String, String)>, String> {
     let folders: Vec<(&str, &str, &str)> = match category {
         "all" => vec![("Media", "media", "01_MEDIA")],
@@ -162,6 +189,11 @@ fn list_assets(client_path: &Path, category: &str) -> Result<ClientAssets, Strin
     let mut files = Vec::new();
     let mut folders = Vec::new();
     let mut truncated = false;
+    let variant_roots = if category == "all" {
+        media_variant_roots(client_path)?
+    } else {
+        Vec::new()
+    };
     for (label, relative) in roots {
         let folder = crate::workspace::join_relative(client_path, &relative);
         let available = folder.is_dir();
@@ -233,7 +265,11 @@ fn list_assets(client_path: &Path, category: &str) -> Result<ClientAssets, Strin
                     .to_string_lossy()
                     .into_owned(),
                 kind: kind.into(),
-                variant: label.clone().into(),
+                variant: if category == "all" {
+                    all_media_variant(path, &variant_roots)
+                } else {
+                    label.clone().into()
+                },
                 size: metadata.len(),
                 modified_ms: metadata
                     .modified()
@@ -893,6 +929,7 @@ mod tests {
             "01_MEDIA/020_VIDEO_RAW/Camera A",
             "01_MEDIA/010_VIDEO_PROXY",
             "01_MEDIA/040_AUDIO_RAW",
+            "01_MEDIA/030_AUDIO_CLEAN",
             "02_EDIT/Adobe Premiere Pro Auto-Save",
             "03_EXPORTS/APPROVAL",
         ] {
@@ -903,6 +940,7 @@ mod tests {
             "01_MEDIA/010_VIDEO_PROXY/TAKE.mp4",
             "01_MEDIA/020_VIDEO_RAW/Camera A/TAKE.xml",
             "01_MEDIA/040_AUDIO_RAW/REC.wav",
+            "01_MEDIA/030_AUDIO_CLEAN/CLEAN_REC.wav",
             "02_EDIT/Main.prproj",
             "02_EDIT/Adobe Premiere Pro Auto-Save/Main backup.prproj",
             "02_EDIT/start.exe",
@@ -917,7 +955,7 @@ mod tests {
             .iter()
             .any(|f| f.variant == "Raw" && f.relative_path.contains("Camera A")));
         assert!(video.files.iter().any(|f| f.variant == "Proxy"));
-        assert_eq!(list_assets(root, "audio").unwrap().files[0].name, "REC.wav");
+        assert_eq!(list_assets(root, "audio").unwrap().files.len(), 2);
         let edit = list_assets(root, "edit").unwrap();
         assert_eq!(edit.files.len(), 1);
         assert_eq!(edit.files[0].name, "Main.prproj");
@@ -927,12 +965,16 @@ mod tests {
         assert!(empty.files.is_empty());
         assert!(empty.folders.iter().all(|f| !f.available));
         let all=list_assets(root,"all").unwrap();
-        assert_eq!(all.files.len(),4);
+        assert_eq!(all.files.len(),5);
         assert!(all.files.iter().all(|f|f.relative_path.starts_with("01_MEDIA")));
         assert!(!all.files.iter().any(|f|f.name=="Main.prproj"||f.name=="start.exe"));
         assert!(all.files.iter().any(|f|f.kind=="audio"));
         assert!(all.files.iter().any(|f|f.kind=="video"));
         assert!(all.files.iter().any(|f|f.kind=="other"&&f.name=="TAKE.xml"));
+        assert!(all.files.iter().any(|f| f.variant == "Raw" && f.name == "TAKE.MP4"));
+        assert!(all.files.iter().any(|f| f.variant == "Proxy" && f.name == "TAKE.mp4"));
+        assert!(all.files.iter().any(|f| f.variant == "Raw" && f.name == "REC.wav"));
+        assert!(all.files.iter().any(|f| f.variant == "Clean" && f.name == "CLEAN_REC.wav"));
         assert!(!all.files.iter().any(|f|f.relative_path.contains("Auto-Save")||f.relative_path.contains("03_EXPORTS")));
     }
     #[test]
