@@ -13,6 +13,15 @@
 .gang-time{color:#aaa;white-space:nowrap;font-size:10px;font-variant-numeric:tabular-nums}
 .gang-status,.gang-error{display:flex;align-items:center;justify-content:center;gap:8px;padding:18px;color:#aaa;font-size:11px}
 .gang-error{color:#e5b3ac}
+.gang-preview.has-audio .gang-grid{flex:1 1 auto;min-height:120px}
+.gang-audio{display:flex;flex-direction:column;gap:6px;flex:none;max-height:38%;overflow:auto;padding:6px 8px 2px;border-top:1px solid #2a2a2a;background:#181818}
+.gang-audio-row{display:flex;flex-direction:column;gap:3px;min-width:0}
+.gang-audio-row audio{display:none}
+.gang-audio-meta{display:flex;align-items:center;gap:6px;color:#bbb;font-size:10px}
+.gang-audio-meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.gang-wave{height:36px;border-radius:4px;background:#121212;overflow:hidden}
+.gang-wave svg{display:block;width:100%;height:100%}
+.gang-wave-empty{background:linear-gradient(90deg,#1a1a1a,#222,#1a1a1a)}
 .cf-gang-toggle{border:0;background:transparent;color:#aaa;padding:4px;display:grid;place-items:center;border-radius:var(--pepper-radius-control)}
 .cf-gang-toggle:hover{background:#383838;color:#eee}
 .cf-gang-toggle[aria-pressed=true]{color:#eee}

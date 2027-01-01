@@ -60,6 +60,15 @@ pub struct CameraSyncTake {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct CameraSyncTrack {
+    pub path: String,
+    pub kind: String,
+    pub time_offset: f64,
+    pub standard_score: Option<f64>,
+    pub confidence: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct CameraSyncReport {
     pub otio_path: Option<String>,
     pub edit_folder: String,
@@ -69,6 +78,8 @@ pub struct CameraSyncReport {
     pub takes: Vec<CameraSyncTake>,
     pub unpaired_cameras: Vec<String>,
     pub unpaired_recorders: Vec<String>,
+    pub anchor_path: Option<String>,
+    pub tracks: Vec<CameraSyncTrack>,
 }
 
 #[derive(Clone, Debug)]
@@ -140,16 +151,26 @@ impl OffsetFinder for CliFinder {
 pub async fn sync_camera_recordings(
     project_root: String,
     client_path: String,
+    anchor_path: Option<String>,
 ) -> Result<CameraSyncReport, String> {
     crate::background::run(move || {
         prepare_runtime();
-        sync_client(
-            &native_path(&project_root),
-            &native_path(&client_path),
-            &CliFinder {
-                program: locate_finder()?,
-            },
-        )
+        let finder = CliFinder {
+            program: locate_finder()?,
+        };
+        match anchor_path {
+            Some(anchor) if !anchor.trim().is_empty() => sync_client_to_anchor(
+                &native_path(&project_root),
+                &native_path(&client_path),
+                &native_path(&anchor),
+                &finder,
+            ),
+            _ => sync_client(
+                &native_path(&project_root),
+                &native_path(&client_path),
+                &finder,
+            ),
+        }
         .map_err(public_sync_failure)
     })
     .await?
@@ -160,6 +181,24 @@ fn sync_client(
     client: &Path,
     finder: &dyn OffsetFinder,
 ) -> Result<CameraSyncReport, String> {
+    sync_client_inner(project, client, finder, None)
+}
+
+fn sync_client_to_anchor(
+    project: &Path,
+    client: &Path,
+    anchor: &Path,
+    finder: &dyn OffsetFinder,
+) -> Result<CameraSyncReport, String> {
+    sync_client_inner(project, client, finder, Some(anchor))
+}
+
+fn sync_client_inner(
+    project: &Path,
+    client: &Path,
+    finder: &dyn OffsetFinder,
+    anchor: Option<&Path>,
+) -> Result<CameraSyncReport, String> {
     let (root, real) = validate_client(project, client)?;
     let video_dir = media_folder(&real, "video_raw", "01_MEDIA/020_VIDEO_RAW")?;
     let audio_dir = media_folder(&real, "audio_raw", "01_MEDIA/040_AUDIO_RAW")?;
@@ -168,17 +207,46 @@ fn sync_client(
     let edit_dir = real.join(&edit_rel);
     crate::ensure_client_destination_dir(&real, &edit_dir)?;
 
-    let cameras = collect_media(&video_dir, ClipKind::Camera)?;
-    let recorders = collect_media(&audio_dir, ClipKind::Recorder)?;
+    let mut cameras = collect_media(&video_dir, ClipKind::Camera)?;
+    let mut recorders = collect_media(&audio_dir, ClipKind::Recorder)?;
+    let resolved_anchor = if let Some(anchor) = anchor {
+        let (path, kind) = resolve_anchor(&real, anchor)?;
+        match kind {
+            ClipKind::Camera => ensure_clip(&mut cameras, &path, ClipKind::Camera),
+            ClipKind::Recorder => ensure_clip(&mut recorders, &path, ClipKind::Recorder),
+        }
+        Some((path, kind))
+    } else {
+        None
+    };
+    if cameras.is_empty() && resolved_anchor.is_none() {
+        return Err("No camera files were found in the raw video folder.".into());
+    }
+    if recorders.is_empty() && resolved_anchor.is_none() {
+        return Err("No recorder files were found in the raw audio folder.".into());
+    }
+    if resolved_anchor.is_some() && cameras.len() + recorders.len() < 2 {
+        return Err("Choose another media file to sync to this one.".into());
+    }
+
+    let cameras = attach_timing(&root, cameras)?;
+    let recorders = attach_timing(&root, recorders)?;
+    if let Some((anchor_path, _)) = resolved_anchor.as_ref() {
+        return sync_against_anchor(
+            &real,
+            &edit_dir,
+            &cameras,
+            &recorders,
+            anchor_path,
+            finder,
+        );
+    }
     if cameras.is_empty() {
         return Err("No camera files were found in the raw video folder.".into());
     }
     if recorders.is_empty() {
         return Err("No recorder files were found in the raw audio folder.".into());
     }
-
-    let cameras = attach_timing(&root, cameras)?;
-    let recorders = attach_timing(&root, recorders)?;
     let suggestions = suggest_pairs(&cameras, &recorders);
 
     let mut confirmed = Vec::new();
@@ -255,7 +323,7 @@ fn sync_client(
     Ok(CameraSyncReport {
         otio_path,
         edit_folder: path_string(&edit_dir),
-        pairs: best.into_iter().map(|(_, _, pair)| pair).collect(),
+        pairs: best.iter().map(|(_, _, pair)| pair.clone()).collect(),
         rejected,
         warnings,
         takes: takes
@@ -288,7 +356,323 @@ fn sync_client(
             .filter(|(idx, _)| !paired_recorders.contains(idx))
             .map(|(_, clip)| path_string(&clip.path))
             .collect(),
+        anchor_path: None,
+        tracks: tracks_from_pairs(&cameras, &recorders, &best),
     })
+}
+
+fn resolve_anchor(client: &Path, anchor: &Path) -> Result<(PathBuf, ClipKind), String> {
+    if !anchor.is_absolute() {
+        return Err("Choose a video or audio file in this client.".into());
+    }
+    let real = anchor
+        .canonicalize()
+        .map_err(|_| "That media file is unavailable.".to_string())?;
+    if !real.starts_with(client) || real == client {
+        return Err("Choose a video or audio file in this client.".into());
+    }
+    if crate::is_link_or_reparse(&fs::symlink_metadata(&real).map_err(|error| error.to_string())?) {
+        return Err("Choose a video or audio file in this client.".into());
+    }
+    match crate::media_browser::media_kind(&real) {
+        Some("video") => Ok((real, ClipKind::Camera)),
+        Some("audio") => Ok((real, ClipKind::Recorder)),
+        _ => Err("Choose a video or audio file to sync to.".into()),
+    }
+}
+
+fn ensure_clip(clips: &mut Vec<MediaClip>, path: &Path, kind: ClipKind) {
+    if clips.iter().any(|clip| clip.path == path) {
+        return;
+    }
+    clips.push(MediaClip {
+        path: path.to_path_buf(),
+        kind,
+        start_ns: None,
+        duration_secs: 0.0,
+        sample_rate: DEFAULT_SAMPLE_RATE,
+        frame_rate: DEFAULT_RATE,
+    });
+    clips.sort_by(|a, b| a.path.cmp(&b.path));
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    left == right
+        || left
+            .canonicalize()
+            .ok()
+            .zip(right.canonicalize().ok())
+            .is_some_and(|(a, b)| a == b)
+}
+
+fn sync_against_anchor(
+    client: &Path,
+    edit_dir: &Path,
+    cameras: &[MediaClip],
+    recorders: &[MediaClip],
+    anchor: &Path,
+    finder: &dyn OffsetFinder,
+) -> Result<CameraSyncReport, String> {
+    let mut pairs = Vec::new();
+    let mut rejected = Vec::new();
+    let mut warnings = Vec::new();
+    let mut tracks = vec![CameraSyncTrack {
+        path: path_string(anchor),
+        kind: if cameras.iter().any(|clip| same_path(&clip.path, anchor)) {
+            "video".into()
+        } else {
+            "audio".into()
+        },
+        time_offset: 0.0,
+        standard_score: None,
+        confidence: "anchor".into(),
+    }];
+    let mut camera_offsets = HashMap::new();
+    let mut recorder_offsets = HashMap::new();
+    let mut matched_cameras = Vec::new();
+    let mut matched_recorders = Vec::new();
+
+    let anchor_camera = cameras.iter().position(|clip| same_path(&clip.path, anchor));
+    let anchor_recorder = recorders.iter().position(|clip| same_path(&clip.path, anchor));
+    if let Some(idx) = anchor_camera {
+        camera_offsets.insert(idx, 0.0);
+        matched_cameras.push(idx);
+    }
+    if let Some(idx) = anchor_recorder {
+        recorder_offsets.insert(idx, 0.0);
+        matched_recorders.push(idx);
+    }
+
+    for (idx, camera) in cameras.iter().enumerate() {
+        if same_path(&camera.path, anchor) {
+            continue;
+        }
+        match confirm_against_anchor(finder, camera, anchor, "video") {
+            Ok(track) => {
+                if track.confidence == "low" {
+                    warnings.push(CameraSyncWarning {
+                        track: track.path.clone(),
+                        reference: path_string(anchor),
+                        samples: (track.time_offset * camera.sample_rate.max(1) as f64).round() as i64,
+                        estimated_samples: timestamp_estimate(
+                            camera,
+                            clip_for_anchor(cameras, recorders, anchor),
+                            camera.sample_rate.max(1),
+                        ),
+                    });
+                }
+                if let Some(recorder_idx) = anchor_recorder {
+                    pairs.push(CameraSyncPair {
+                        camera: path_string(&camera.path),
+                        recorder: path_string(anchor),
+                        reference_track: path_string(anchor),
+                        time_offset: track.time_offset,
+                        sample_offset: (track.time_offset * camera.sample_rate.max(1) as f64).round()
+                            as i64,
+                        sample_rate: camera.sample_rate.max(1),
+                        standard_score: track.standard_score.unwrap_or(0.0),
+                        confidence: track.confidence.clone(),
+                        suggested_by_timestamp: intervals_overlap(
+                            camera,
+                            &recorders[recorder_idx],
+                        ),
+                    });
+                }
+                camera_offsets.insert(idx, track.time_offset);
+                matched_cameras.push(idx);
+                tracks.push(track);
+            }
+            Err(rejection) => rejected.push(rejection),
+        }
+    }
+
+    for (idx, recorder) in recorders.iter().enumerate() {
+        if same_path(&recorder.path, anchor) {
+            continue;
+        }
+        match confirm_against_anchor(finder, recorder, anchor, "audio") {
+            Ok(track) => {
+                if track.confidence == "low" {
+                    warnings.push(CameraSyncWarning {
+                        track: track.path.clone(),
+                        reference: path_string(anchor),
+                        samples: (track.time_offset * recorder.sample_rate.max(1) as f64).round()
+                            as i64,
+                        estimated_samples: timestamp_estimate(
+                            recorder,
+                            clip_for_anchor(cameras, recorders, anchor),
+                            recorder.sample_rate.max(1),
+                        ),
+                    });
+                }
+                recorder_offsets.insert(idx, track.time_offset);
+                matched_recorders.push(idx);
+                tracks.push(track);
+            }
+            Err(rejection) => rejected.push(rejection),
+        }
+    }
+
+    tracks.sort_by(|a, b| a.path.cmp(&b.path));
+    matched_cameras.sort_unstable();
+    matched_recorders.sort_unstable();
+
+    let takes = if !matched_cameras.is_empty() && !matched_recorders.is_empty() {
+        let reference = *matched_recorders
+            .iter()
+            .max_by(|a, b| {
+                recorders[**a]
+                    .duration_secs
+                    .partial_cmp(&recorders[**b].duration_secs)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap();
+        let onset_seconds = recorder_onset(&recorders[reference].path).unwrap_or(0.0);
+        let frame_rate = matched_cameras
+            .iter()
+            .map(|idx| cameras[*idx].frame_rate)
+            .find(|rate| *rate > 1.0)
+            .unwrap_or(DEFAULT_RATE);
+        vec![BuiltTake {
+            name: "Take 1".into(),
+            reference,
+            onset_seconds,
+            cameras: matched_cameras.clone(),
+            recorders: matched_recorders.clone(),
+            camera_offsets,
+            recorder_offsets,
+            frame_rate,
+        }]
+    } else {
+        Vec::new()
+    };
+    let otio_path = if takes.is_empty() {
+        None
+    } else {
+        Some(write_otio(client, edit_dir, cameras, recorders, &takes)?)
+    };
+
+    let paired_cameras: HashSet<_> = matched_cameras.iter().copied().collect();
+    let paired_recorders: HashSet<_> = matched_recorders.iter().copied().collect();
+    Ok(CameraSyncReport {
+        otio_path,
+        edit_folder: path_string(edit_dir),
+        pairs,
+        rejected,
+        warnings,
+        takes: takes
+            .iter()
+            .map(|take| CameraSyncTake {
+                name: take.name.clone(),
+                reference_track: path_string(&recorders[take.reference].path),
+                onset_seconds: take.onset_seconds,
+                cameras: take
+                    .cameras
+                    .iter()
+                    .map(|idx| path_string(&cameras[*idx].path))
+                    .collect(),
+                recorders: take
+                    .recorders
+                    .iter()
+                    .map(|idx| path_string(&recorders[*idx].path))
+                    .collect(),
+            })
+            .collect(),
+        unpaired_cameras: cameras
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !paired_cameras.contains(idx))
+            .map(|(_, clip)| path_string(&clip.path))
+            .collect(),
+        unpaired_recorders: recorders
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !paired_recorders.contains(idx))
+            .map(|(_, clip)| path_string(&clip.path))
+            .collect(),
+        anchor_path: Some(path_string(anchor)),
+        tracks,
+    })
+}
+
+fn clip_for_anchor<'a>(
+    cameras: &'a [MediaClip],
+    recorders: &'a [MediaClip],
+    anchor: &Path,
+) -> &'a MediaClip {
+    cameras
+        .iter()
+        .chain(recorders.iter())
+        .find(|clip| same_path(&clip.path, anchor))
+        .or_else(|| cameras.first())
+        .or_else(|| recorders.first())
+        .expect("anchor clip")
+}
+
+fn confirm_against_anchor(
+    finder: &dyn OffsetFinder,
+    clip: &MediaClip,
+    anchor: &Path,
+    kind: &str,
+) -> Result<CameraSyncTrack, CameraSyncRejection> {
+    match finder.find_offset(&clip.path, anchor) {
+        Ok(found) if found.standard_score < SCORE_REJECT => Err(CameraSyncRejection {
+            camera: path_string(&clip.path),
+            recorder: path_string(anchor),
+            standard_score: Some(found.standard_score),
+            reason: format!(
+                "Waveform match scored {:.2}, below 5, so the match was rejected.",
+                found.standard_score
+            ),
+        }),
+        Ok(found) => Ok(CameraSyncTrack {
+            path: path_string(&clip.path),
+            kind: kind.into(),
+            time_offset: found.time_offset,
+            standard_score: Some(found.standard_score),
+            confidence: if found.standard_score > SCORE_WARN {
+                "likely".into()
+            } else {
+                "low".into()
+            },
+        }),
+        Err(error) => Err(CameraSyncRejection {
+            camera: path_string(&clip.path),
+            recorder: path_string(anchor),
+            standard_score: None,
+            reason: public_sync_failure(error),
+        }),
+    }
+}
+
+fn tracks_from_pairs(
+    cameras: &[MediaClip],
+    recorders: &[MediaClip],
+    best: &[(usize, usize, CameraSyncPair)],
+) -> Vec<CameraSyncTrack> {
+    let mut tracks = Vec::new();
+    let mut seen = HashSet::new();
+    for (camera, recorder, pair) in best {
+        if seen.insert(pair.camera.clone()) {
+            tracks.push(CameraSyncTrack {
+                path: path_string(&cameras[*camera].path),
+                kind: "video".into(),
+                time_offset: pair.time_offset,
+                standard_score: Some(pair.standard_score),
+                confidence: pair.confidence.clone(),
+            });
+        }
+        if seen.insert(pair.recorder.clone()) {
+            tracks.push(CameraSyncTrack {
+                path: path_string(&recorders[*recorder].path),
+                kind: "audio".into(),
+                time_offset: 0.0,
+                standard_score: None,
+                confidence: "anchor".into(),
+            });
+        }
+    }
+    tracks
 }
 
 fn validate_client(project: &Path, client: &Path) -> Result<(PathBuf, PathBuf), String> {
@@ -1523,6 +1907,88 @@ mod tests {
             b"keep-me"
         );
         assert!(report.warnings.is_empty());
+        assert!(report.tracks.iter().any(|track| track.kind == "video"));
+    }
+
+    #[test]
+    fn chosen_anchor_is_the_file_other_media_sync_to() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("Show");
+        let client = project.join("Guest_PRODUCT");
+        fs::create_dir_all(client.join("01_MEDIA/020_VIDEO_RAW")).unwrap();
+        fs::create_dir_all(client.join("01_MEDIA/040_AUDIO_RAW")).unwrap();
+        fs::create_dir_all(client.join("02_EDIT")).unwrap();
+        let camera = client.join("01_MEDIA/020_VIDEO_RAW/cam.mov");
+        let recorder = client.join("01_MEDIA/040_AUDIO_RAW/rec.wav");
+        let other = client.join("01_MEDIA/040_AUDIO_RAW/scratch.wav");
+        write_camera_fixture(&camera);
+        write_recorder_fixture(&recorder);
+        write_recorder_fixture(&other);
+        let finder = FakeFinder {
+            scores: HashMap::from([
+                (
+                    ("cam.mov".into(), "rec.wav".into()),
+                    OffsetMatch {
+                        time_offset: 0.4,
+                        standard_score: 16.0,
+                    },
+                ),
+                (
+                    ("scratch.wav".into(), "rec.wav".into()),
+                    OffsetMatch {
+                        time_offset: 0.1,
+                        standard_score: 14.0,
+                    },
+                ),
+                (
+                    ("cam.mov".into(), "scratch.wav".into()),
+                    OffsetMatch {
+                        time_offset: 1.2,
+                        standard_score: 15.0,
+                    },
+                ),
+                (
+                    ("rec.wav".into(), "scratch.wav".into()),
+                    OffsetMatch {
+                        time_offset: -0.1,
+                        standard_score: 14.0,
+                    },
+                ),
+            ]),
+            missing: false,
+        };
+        let report = sync_client_to_anchor(&project, &client, &recorder, &finder).unwrap();
+        assert_eq!(
+            report.anchor_path.as_deref().map(file_name_from_report),
+            Some("rec.wav".into())
+        );
+        let camera_track = report
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with("cam.mov"))
+            .unwrap();
+        assert!((camera_track.time_offset - 0.4).abs() < f64::EPSILON);
+        let rematch = sync_client_to_anchor(&project, &client, &other, &finder).unwrap();
+        let rematched = rematch
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with("cam.mov"))
+            .unwrap();
+        assert!((rematched.time_offset - 1.2).abs() < f64::EPSILON);
+        assert!(rematch
+            .tracks
+            .iter()
+            .any(|track| track.path.ends_with("scratch.wav") && track.time_offset == 0.0));
+    }
+
+    fn file_name_from_report(path: &str) -> String {
+        Path::new(path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string())
     }
 
     #[test]

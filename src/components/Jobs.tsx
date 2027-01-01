@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, X, Pause, Play, ChevronDown, ChevronRight, ListChecks, MonitorPlay, TriangleAlert } from 'lucide-react';
+import { AudioLines, X, Pause, Play, ChevronDown, ChevronRight, ListChecks, MonitorPlay, TriangleAlert, Link2 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { active, control, nameOf, setup, useAudio, type Job } from './audioQueue';
+import { activeCameraSync, useCameraSyncJobs } from './cameraSyncQueue';
+import type { CameraSyncJob } from './cameraSyncTypes';
 import { Reveal, Warnings } from './AudioTools';
 import { computerDisplayName, type ComputerNameMap } from './computerNames';
 import type { Pool, RenderJob } from './ApprovalWorker';
@@ -36,6 +38,7 @@ export function Jobs({ workspace, pool, advanced, names }: {
   workspace: string; pool?: Pool; advanced: boolean; names: ComputerNameMap;
 }) {
   const { jobs: allAudio, info, progress, paused, error, checking } = useAudio();
+  const { jobs: syncJobs } = useCameraSyncJobs();
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -76,13 +79,16 @@ export function Jobs({ workspace, pool, advanced, names }: {
   const waiting = renders.filter(j => ['queued', 'waiting-for-stable-input'].includes(j.state));
   const problems = renders.filter(j => !rendering.includes(j) && !waiting.includes(j));
   const completed = pool?.completed ?? [];
-  const past = completed.length + finished.length;
-  const busy = rendering.length + running.length + checking.length;
+  const syncRunning = syncJobs.filter(activeCameraSync);
+  const syncIssues = syncJobs.filter(job => job.state === 'failed');
+  const syncDone = syncJobs.filter(job => job.state === 'complete');
+  const past = completed.length + finished.length + syncDone.length;
+  const busy = rendering.length + running.length + checking.length + syncRunning.length;
   const next = waiting.length + queued.length;
   const count = busy + next;
   const summary = [busy && busy + ' running', next && next + ' queued'].filter(Boolean).join(' · ');
   const poolError = pool?.error || (live && !pool.ready && 'Render pool stopped. Check handover in Advanced Settings.');
-  const attention = Boolean(error || poolError || problems.length || issues.length);
+  const attention = Boolean(error || poolError || problems.length || issues.length || syncIssues.length);
   const pauseLabel = paused ? 'Resume audio on this PC' : 'Pause audio on this PC';
 
   function renderRow(job: RenderJob) {
@@ -158,6 +164,21 @@ export function Jobs({ workspace, pool, advanced, names }: {
       </details>
     </li>;
   }
+  function syncRow(job: CameraSyncJob) {
+    const client = nameOf(job.clientPath)?.replace(/_/g, ' ') || 'Client';
+    const anchor = nameOf(job.anchorPath) || 'media';
+    const title = `${client} · ${anchor}`;
+    const stage = job.state === 'running' ? 'Matching' : job.state === 'complete' ? 'Synced' : 'Sync failed';
+    return <li key={'sync-' + job.id}>
+      <div className="aq-line">
+        <Link2 size={13}/><strong title={title}>{title}</strong>
+      </div>
+      <div className="aq-line">
+        <span className="aq-client">{stage} · This PC</span>
+      </div>
+      {job.error && <div className="au-warn">{job.error}</div>}
+    </li>;
+  }
   const label = ['Jobs', summary, attention && 'Needs attention'].filter(Boolean).join(' · ');
   return <div className="aq" ref={root}>
     <button ref={trigger} type="button" className="window-control jobs-trigger"
@@ -173,7 +194,7 @@ export function Jobs({ workspace, pool, advanced, names }: {
           <div className="aq-line aq-section aq-issues"><TriangleAlert size={14}/>Needs attention</div>
           {poolError && <div className="au-warn" role="alert">{poolError}</div>}
           {error && <div className="au-warn" role="alert">{error}</div>}
-          <ul>{problems.map(renderRow)}{issues.map(row)}</ul>
+          <ul>{problems.map(renderRow)}{issues.map(row)}{syncIssues.map(syncRow)}</ul>
         </>}
         {renders.length > problems.length && <>
           <div className="aq-line aq-section"><MonitorPlay size={15}/><strong>Render pool</strong>
@@ -191,11 +212,15 @@ export function Jobs({ workspace, pool, advanced, names }: {
           {checking.map((d, i) => <div className="aq-note" key={i}>Checking {d.tracks.length === 1 ? nameOf(d.tracks[0].path) : d.tracks.length + ' recordings'}…</div>)}
           <ul>{running.map(row)}{queued.map(row)}</ul>
         </>}
+        {syncRunning.length > 0 && <>
+          <div className="aq-line aq-section"><Link2 size={15}/><strong>Sync</strong></div>
+          <ul>{syncRunning.map(syncRow)}</ul>
+        </>}
         {!count && !attention && <div className="aq-note">No jobs in progress</div>}
         {past > 0 && <button className="aq-history" aria-expanded={history} onClick={() => setHistory(!history)}>
           {history ? <ChevronDown size={13}/> : <ChevronRight size={13}/>} Completed · {past}
         </button>}
-        {history && <ul>{completed.map(renderRow)}{finished.map(row)}</ul>}
+        {history && <ul>{completed.map(renderRow)}{finished.map(row)}{syncDone.map(syncRow)}</ul>}
       </div>
     </section>}
   </div>;
