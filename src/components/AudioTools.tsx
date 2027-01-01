@@ -68,7 +68,7 @@ export function AudioSetup({ integration = false }: { integration?: boolean }) {
       : (percent < 50 ? update ? 'Updating' : 'Installing' : 'Verifying') + ' \u00b7 ' + percent + '%'
     : info?.disabled ? 'Disabled'
     : update ? 'Update required'
-    : info?.installed ? 'Installed on this PC' : 'Install from NAS \u00b7 4.4 GB';
+    : info?.installed ? 'Installed on this PC' : 'Install bundled cleanup';
   return (
     <section className={integration ? 'integration-provider au-setup' : 'au-setup'} aria-label="Audio cleanup & sync">
       <div className={integration ? 'integration-heading' : 'settings-row'}>

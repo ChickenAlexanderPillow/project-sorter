@@ -116,7 +116,13 @@ The Windows build outputs an NSIS installer. A macOS build uses `src-tauri/tauri
 scripts/fetch-macos-media-tools.sh
 ```
 
-macOS microphone sync uses the bundled Python worker and does not need the Windows CUDA `PepperAudio.exe` package. Camera sync uses the helper installed by that script. Cleanup on a Mac needs Resemble Enhance on CPU or Metal. Distribution still needs an Apple Developer ID, code signing, and notarization; this repository does not contain those credentials.
+macOS microphone sync uses the bundled Python worker. Camera sync uses the helper installed by that script. Cleanup uses the bundled Resemble denoiser fetched by `python3 scripts/fetch-audio-runtime.py` (also run from the Mac media-tools script). The denoiser binaries stay out of Git and are pinned by `runtime.json` SHA-256. Windows setup copies the same trimmed package; the 4.4 GB NAS CUDA tree is no longer the default install. Distribution still needs an Apple Developer ID, code signing, and notarization; this repository does not contain those credentials.
+
+Windows and Mac packaging both need the audio runtime fetch before `tauri build` or `cargo test` on those platforms:
+
+```bash
+python3 scripts/fetch-audio-runtime.py
+```
 
 The build outputs native installers/bundles for Windows/macOS (no external runtime required).
 

@@ -238,9 +238,7 @@ export async function runAudio(draft: AudioDraft, approved?: AudioReview): Promi
       if (render && !result.weights)
         throw Error('Repair audio in Settings before cleaning. Sync only is still available.');
       if (render && !result.driver)
-        throw Error(navigator.userAgent.includes('Windows')
-          ? 'An NVIDIA driver is required for cleanup. Sync only is still available.'
-          : 'Cleanup needs the Mac audio engine on CPU or Metal. Sync only is still available.');
+        throw Error('Cleanup needs the bundled denoiser. Repair audio in Settings. Sync only is still available.');
       if (review) return { draft, plan, confirmation };
       if (reuse) {
         window.dispatchEvent(new CustomEvent('pepper-audio-files', { detail: plan.clean_dir }));

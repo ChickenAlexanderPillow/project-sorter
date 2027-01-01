@@ -39,6 +39,10 @@ dist-ssr
 /src-tauri/resources/camera-sync/python/
 /src-tauri/resources/camera-sync/bin/ffmpeg
 /src-tauri/resources/camera-sync/bin/ffprobe
+/src-tauri/resources/audio-runtime/windows-x64/
+/src-tauri/resources/audio-runtime/macos-arm64/
+/src-tauri/resources/audio-runtime/macos-x64/
+/src-tauri/resources/audio-runtime/linux-x64/
 /src-tauri/approval-manifest.json
 /tools/render-pool/bin/
 /tools/render-pool/obj/

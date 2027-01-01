@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Pepper audio worker for macOS.
+"""Pepper audio worker.
 
-Sync uses FFmpeg and does not need the Windows CUDA denoiser. Cleanup tries
-Resemble Enhance on CPU, or Metal (MPS) when PyTorch reports it. The Windows
-PepperAudio.exe package is never launched from this worker.
+Sync uses FFmpeg. Cleanup runs the bundled Resemble denoiser through ONNX
+Runtime: CoreML/Metal on Mac, CUDA when that provider is present, otherwise CPU.
 """
 from __future__ import annotations
 
@@ -21,6 +20,11 @@ import uuid
 import wave
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+for extra in (HERE, HERE / "site-packages"):
+    if extra.is_dir() and str(extra) not in sys.path:
+        sys.path.insert(0, str(extra))
+
 VERSION = "5.1.0"
 PROTOCOL = 2
 
@@ -36,7 +40,7 @@ def ffmpeg_bin() -> str:
     if env and Path(env).is_file():
         return env
     here = Path(__file__).resolve().parent
-    names = ["ffmpeg"]
+    names = ["ffmpeg", "ffmpeg.exe"]
     if sys.platform == "darwin":
         machine = os.uname().machine
         names = (
@@ -47,12 +51,13 @@ def ffmpeg_bin() -> str:
     for name in names:
         for candidate in (
             here / name,
+            here / "vendor" / "ffmpeg_bin" / name,
             here.parent / "darwin-media-tools" / name,
             here.parent / "media-tools" / name,
         ):
             if candidate.is_file():
                 return str(candidate)
-    found = shutil.which("ffmpeg")
+    found = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
     if not found:
         raise RuntimeError("FFmpeg is unavailable for microphone sync.")
     return found
@@ -197,44 +202,57 @@ def publish_sync(plan: dict, tracks: list[dict]) -> str:
     return str(output)
 
 
-def cleanup_device() -> str | None:
-    try:
-        import torch  # type: ignore
+def denoiser_model() -> Path:
+    env = os.environ.get("PEPPER_DENOISER_MODEL")
+    if env and Path(env).is_file():
+        return Path(env)
+    runtime = os.environ.get("PEPPER_AUDIO_RUNTIME")
+    candidates = [HERE / "denoiser.onnx"]
+    if runtime:
+        candidates.append(Path(runtime) / "denoiser.onnx")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise RuntimeError(
+        "Cleanup needs the bundled denoiser. Repair audio in Settings → Integrations."
+    )
 
-        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-            return "mps"
-        return "cpu"
-    except Exception:
-        return "cpu" if shutil.which("resemble-enhance") else None
+
+def decode_cleanup(src: Path, dst: Path) -> None:
+    subprocess.run(
+        [
+            ffmpeg_bin(),
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(src),
+            "-ac",
+            "1",
+            "-ar",
+            "44100",
+            "-c:a",
+            "pcm_s16le",
+            str(dst),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
 
 
 def run_cleanup(src: Path, dst: Path) -> None:
-    device = cleanup_device()
-    if not device:
-        raise RuntimeError(
-            "Mac cleanup needs Resemble Enhance on CPU or Metal. Sync only is available."
-        )
-    binary = shutil.which("resemble-enhance")
-    if not binary:
-        raise RuntimeError(
-            "Mac cleanup needs Resemble Enhance on CPU or Metal. Sync only is available."
-        )
-    out_dir = dst.parent / f".clean-{uuid.uuid4().hex}"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        subprocess.run(
-            [binary, str(src.parent), str(out_dir), "--device", device, "--denoise_only"],
-            check=True,
-        )
-        produced = out_dir / src.name
-        if not produced.is_file():
-            matches = list(out_dir.glob("*"))
-            if not matches:
-                raise RuntimeError("Cleanup produced no output.")
-            produced = matches[0]
-        shutil.copy2(produced, dst)
-    finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+    import pepper_denoise
+
+    model = denoiser_model()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="pepper-clean-") as tmp:
+        decoded = Path(tmp) / "in.wav"
+        cleaned = Path(tmp) / "out.wav"
+        decode_cleanup(src, decoded)
+        pepper_denoise.denoise_file(decoded, cleaned, model)
+        shutil.copy2(cleaned, dst)
 
 
 class Worker:

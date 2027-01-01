@@ -70,3 +70,6 @@ python3 -m pip install --disable-pip-version-check --no-input --quiet --upgrade 
   --target "$sync_python" "audio-offset-finder==0.5.5"
 "$sync_bin/audio-offset-finder" --help >/dev/null
 echo "camera-sync helper ready"
+
+python3 "$root/scripts/fetch-audio-runtime.py"
+echo "audio runtime ready"
