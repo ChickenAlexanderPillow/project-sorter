@@ -179,8 +179,8 @@ export function CameraSyncPanel({
 
 export function CameraSyncButton({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" className="cs-header-button" title="Sync cameras" aria-label="Sync cameras" onClick={onClick}>
-      <RefreshCw size={14} />
+    <button type="button" className="cs-header-button" title="Sync cameras to recorder" aria-label="Sync cameras" onClick={onClick}>
+      Sync cameras
     </button>
   );
 }

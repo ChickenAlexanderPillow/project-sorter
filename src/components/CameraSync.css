@@ -1,16 +1,18 @@
 .cs-header-button {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 28px;
+  flex: none;
   height: 28px;
   min-height: 28px;
   margin-left: 4px;
-  padding: 0;
+  padding: 0 9px;
   background: #2c2c2c;
   color: #ddd;
   border: 1px solid transparent;
   border-radius: var(--pepper-radius-control);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 .cs-header-button:hover { background: #393939; color: #fff; }
 .cs-header-button:focus-visible { outline: 1px solid var(--pepper-focus); outline-offset: 2px; }

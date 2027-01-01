@@ -112,14 +112,14 @@
 .editing-header {
   flex:none;
   display:grid;
-  grid-template-columns:minmax(0,1fr) min(320px,37vw);
+  grid-template-columns:minmax(0,1fr) auto;
   align-items:center;
   min-height:32px;
   gap:10px;
   margin-bottom:10px;
 }
 .editing-header .cw-child-tabs {margin:0}
-.editing-project-actions {min-width:0;display:flex;justify-content:flex-end;align-items:center}
+.editing-project-actions {min-width:0;display:flex;justify-content:flex-end;align-items:center;gap:4px}
 @media(max-width:560px) {
   .editing-header {grid-template-columns:minmax(0,1fr);grid-template-rows:auto 28px}
   .editing-project-actions {justify-content:flex-start}
