@@ -81,7 +81,9 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
   useLayoutEffect(()=>{
     if(!posterPath)return;
     const key=owner.current;
-    videoPosters.setForeground(key,true);
+    // Mac posters are extracted with FFmpeg. Holding foreground would stall
+    // that queue, and canvas capture cannot read a peppermedia frame.
+    if(!navigator.userAgent.includes("Mac"))videoPosters.setForeground(key,true);
     const video=media.current;
     const capture=()=>{
       if(!videoPosters.get(posterPath) && video){
@@ -91,11 +93,12 @@ function VideoSurface({ src, poster, posterPath, className, onContextMenu, onErr
     };
     // Safari 15.4+ / WKWebView expose requestVideoFrameCallback. Older Mac
     // WebViews would throw here and unmount the whole video player.
+    // loadeddata still runs when a frame callback never fires before play.
+    video?.addEventListener('loadeddata',capture);
     if(video && typeof video.requestVideoFrameCallback==='function'){
       const frame=video.requestVideoFrameCallback(()=>capture());
-      return()=>{video.cancelVideoFrameCallback(frame);videoPosters.release(key);};
+      return()=>{video.cancelVideoFrameCallback(frame);video.removeEventListener('loadeddata',capture);videoPosters.release(key);};
     }
-    video?.addEventListener('loadeddata',capture);
     return()=>{video?.removeEventListener('loadeddata',capture);videoPosters.release(key);};
   },[src,posterPath]);
   const macPreview=navigator.userAgent.includes("Mac");

@@ -3854,6 +3854,7 @@ pub fn run() {
             media_browser::media_browse_folder,
             media_browser::media_resolve_files,
             media_browser::media_prepare_preview,
+            media_browser::media_preview_poster,
             media_drop::client_media_drop_folders,
             media_drop::media_drop_kinds,
             media_drop::media_drop_preview,

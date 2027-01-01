@@ -1,5 +1,8 @@
+import {invoke} from '@tauri-apps/api/core';
 import {createPosterCache} from './posterCache';
 import {previewPreparation} from './previewPreparation';
+
+const macPreview=()=>navigator.userAgent.includes("Mac");
 
 /** Cache an image, never a resident video player. */
 export function captureVideoPoster(video:HTMLVideoElement):string|undefined {
@@ -12,11 +15,22 @@ export function captureVideoPoster(video:HTMLVideoElement):string|undefined {
     const context=canvas.getContext('2d');
     if(!context)return;
     context.drawImage(video,0,0,canvas.width,canvas.height);
-    return canvas.toDataURL('image/webp',0.7);
+    // JPEG is encoded by every Pepper webview. WebKit may ignore image/webp
+    // and emit PNG, and a custom-scheme frame taints the canvas on Mac.
+    const jpeg=canvas.toDataURL('image/jpeg',0.72);
+    return jpeg.startsWith('data:image/jpeg')?jpeg:undefined;
   }catch{return;}
 }
 
 async function loadPoster(path:string,signal:AbortSignal):Promise<string> {
+  if(macPreview()){
+    // WKWebView cannot read a peppermedia frame back from canvas, so ask
+    // FFmpeg for a JPEG the poster <img> can show before playback starts.
+    const poster=await invoke<string>('media_preview_poster',{path});
+    signal.throwIfAborted();
+    if(poster.startsWith('data:image/jpeg'))return poster;
+    throw new Error('No preview frame');
+  }
   const src=await previewPreparation.prepare(path);
   signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
@@ -34,9 +48,7 @@ async function loadPoster(path:string,signal:AbortSignal):Promise<string> {
     const timeout=setTimeout(()=>finish(undefined,new Error('Preview timed out')),5000);
     signal.addEventListener('abort',abort,{once:true});
     video.muted=true;video.playsInline=true;video.preload='metadata';
-    // crossOrigin turns the load into a CORS request. WKWebView audio plays
-    // without that flag; Mac video posters can skip canvas capture if needed.
-    if(!navigator.userAgent.includes("Mac"))video.crossOrigin='anonymous';
+    video.crossOrigin='anonymous';
     video.onloadedmetadata=()=>{
       // Seeking is the normal thumbnail extraction path. Metadata/loadeddata can
       // precede the first composited frame in WebView2 hardware decoders.

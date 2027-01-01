@@ -312,7 +312,6 @@ pub fn webkit_can_play_video(
     }
 }
 
-#[cfg(target_os = "macos")]
 fn which_tool(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
@@ -327,10 +326,55 @@ fn preview_ffprobe() -> Result<PathBuf, String> {
         .or_else(|_| which_tool("ffprobe").ok_or_else(|| "FFprobe is unavailable.".to_string()))
 }
 
-#[cfg(target_os = "macos")]
 fn preview_ffmpeg() -> Result<PathBuf, String> {
     crate::media_tools::bundled_ffmpeg()
         .or_else(|_| which_tool("ffmpeg").ok_or_else(|| "FFmpeg is unavailable.".to_string()))
+}
+
+fn jpeg_poster_frame(ffmpeg: &Path, source: &Path, seek: &str) -> Result<Vec<u8>, String> {
+    let output = std::process::Command::new(ffmpeg)
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-ss",
+            seek,
+            "-i",
+        ])
+        .arg(source)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=min(640\\,iw):-2",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() || output.stdout.len() < 32 || output.stdout[0..2] != [0xFF, 0xD8] {
+        return Err("Could not extract a preview frame.".into());
+    }
+    Ok(output.stdout)
+}
+
+/// Decode one JPEG frame for the preview poster. Canvas capture is unreliable
+/// in WKWebView: custom-scheme video taints the canvas, and WebKit may not
+/// encode WebP.
+pub fn preview_poster_jpeg(path: &Path) -> Result<Vec<u8>, String> {
+    let ffmpeg = preview_ffmpeg()?;
+    jpeg_poster_frame(&ffmpeg, path, "0.1").or_else(|_| jpeg_poster_frame(&ffmpeg, path, "0"))
+}
+
+pub fn preview_poster_data_url(path: &Path) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let jpeg = preview_poster_jpeg(path)?;
+    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
 }
 
 #[cfg(target_os = "macos")]
@@ -562,5 +606,16 @@ mod tests {
         assert!(!webkit_can_play_video("mov", Some("h264"), Some("pcm_s24le")));
         assert!(!webkit_can_play_video("mxf", Some("h264"), Some("aac")));
         assert!(!webkit_can_play_video("mkv", Some("h264"), Some("aac")));
+    }
+
+    #[test]
+    fn preview_poster_is_a_jpeg_data_url() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/recording.mp4");
+        if !fixture.is_file() {
+            return;
+        }
+        let url = preview_poster_data_url(&fixture).expect("poster");
+        assert!(url.starts_with("data:image/jpeg;base64,"), "{url}");
+        assert!(url.len() > 64, "{url}");
     }
 }

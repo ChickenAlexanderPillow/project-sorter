@@ -126,6 +126,30 @@ pub async fn media_prepare_preview(app: tauri::AppHandle, path: String) -> Resul
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn media_preview_poster(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(not(windows))]
+        let path = path.replace('\\', "/");
+        let path = PathBuf::from(path);
+        if media_kind(&path) != Some("video") || !path.is_file() {
+            return Err("This recording is unavailable for preview.".into());
+        }
+        let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let playable = crate::media_playback::macos_preview_path(&app, &canonical)
+            .unwrap_or_else(|_| canonical.clone());
+        #[cfg(not(target_os = "macos"))]
+        let playable = {
+            let _ = app;
+            canonical
+        };
+        crate::media_playback::preview_poster_data_url(&playable)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[derive(Serialize)]
 pub struct MediaLocation {
     name: String,

@@ -2980,6 +2980,9 @@ html.is-macos .topbar {
 .pepper-video-skin {
   --media-border-color: transparent;
   --media-ring: transparent;
+  /* NeutralVideoSkin hides the bar until playback unless this is visible.
+     Pepper already keeps idle opacity at 1; WebKit still honours visibility. */
+  --media-controls-before-start: visible;
 }
 
 .pepper-video-skin:focus-visible,
@@ -3120,6 +3123,10 @@ html.is-macos .topbar {
   pointer-events: auto !important;
   translate: 0 0 !important;
   filter: none !important;
+}
+
+.pepper-media-layer.controls-current .video-controls-content {
+  visibility: visible !important;
 }
 
 @media (pointer: fine) {
