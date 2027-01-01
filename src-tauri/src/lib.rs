@@ -496,8 +496,16 @@ const WINDOWS_NOT_SAME_DEVICE: i32 = 17;
 const VIDEO_EXTENSIONS: [&str; 9] = [
     "mp4", "mov", "mxf", "m4v", "webm", "avi", "mkv", "mpg", "mpeg",
 ];
-const CLIENT_TEMPLATE_PROJECT_SOURCE: &str = r#"Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj"#;
-const CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE: &str = r#"Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj"#;
+const CLIENT_TEMPLATE_PROJECT_SOURCE: &str = if cfg!(windows) {
+    r#"Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj"#
+} else {
+    "/Volumes/The Huddle/Templates/Copied_Huddle Master Template 2026_4K_2/Huddle Master Template 2026_4K_2.prproj"
+};
+const CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE: &str = if cfg!(windows) {
+    r#"Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj"#
+} else {
+    "/Volumes/The Huddle/Templates/Copied_Huddle Master Template Scenes Switching 2026 4K_1/Huddle Master Template Scenes Switching 2026 4K_1.prproj"
+};
 const CLIENT_TYPES: [&str; 6] = ["EXHIBITOR", "HUDDLE", "PRODUCT", "MARIYAMEETS", "SOCIAL", "REPORT"];
 const TEMPLATE_DIRS: [&str; 15] = [
     "01_MEDIA",
@@ -2487,15 +2495,13 @@ async fn list_project_roots(workspace_root: String) -> Result<Vec<ProjectRootOpt
             let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
                 continue;
             };
-            let Some((number, _)) = name.split_once('_') else {
-                continue;
-            };
-            if number.is_empty() || !number.chars().all(|character| character.is_ascii_digit()) {
+            if !workspace::is_workspace_project_dir(&path, name) {
                 continue;
             }
-            let Ok(number) = number.parse::<u32>() else {
-                continue;
-            };
+            let number = name
+                .split_once('_')
+                .and_then(|(prefix, _)| prefix.parse::<u32>().ok())
+                .unwrap_or(0);
             projects.push(ProjectRootOption {
                 name: name.to_string(),
                 path: path.to_string_lossy().to_string(),
@@ -3272,7 +3278,7 @@ fn create_client_with_identity(
         let folder_template = config.as_ref().and_then(|config| selected_type.and_then(|kind| config.folder_templates.iter().find(|template| template.id == kind.folder_template_id)));
         if let Some(template) = folder_template {
             for folder in template.folders.iter().filter(|folder| folder.enabled) {
-                ensure_dir(&stage.join(&folder.path)).map_err(|error| error.to_string())?;
+                ensure_dir(&workspace::join_relative(&stage, &folder.path)).map_err(|error| error.to_string())?;
             }
         } else {
             for dir in TEMPLATE_DIRS.iter() { ensure_dir(&stage.join(dir)).map_err(|error| error.to_string())?; }
@@ -3283,7 +3289,7 @@ fn create_client_with_identity(
                     .folders
                     .iter()
                     .filter(|folder| folder.enabled && folder.purpose != "other")
-                    .map(|folder| (folder.purpose.clone(), folder.path.clone()))
+                    .map(|folder| (folder.purpose.clone(), folder.path.replace('\\', "/")))
                     .collect()
             })
             .unwrap_or_default();

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const SCHEMA_VERSION: u32 = 1;
@@ -558,6 +558,45 @@ fn profile(
     }
 }
 
+fn numbered_project_name(name: &str) -> bool {
+    let Some((prefix, _)) = name.split_once('_') else {
+        return false;
+    };
+    !prefix.is_empty() && prefix.chars().all(|character| character.is_ascii_digit())
+}
+
+fn client_folder_name(name: &str) -> bool {
+    let Some((_, suffix)) = name.rsplit_once('_') else {
+        return false;
+    };
+    matches!(
+        suffix.to_ascii_uppercase().as_str(),
+        "EXHIBITOR" | "HUDDLE" | "PRODUCT" | "MARIYAMEETS" | "SOCIAL" | "REPORT"
+    )
+}
+
+/// Numbered NAS folders stay projects. Local Mac folders such as `ICE Test`
+/// also count when they already hold Pepper client folders.
+pub fn is_workspace_project_dir(path: &Path, name: &str) -> bool {
+    if name.eq_ignore_ascii_case(".pepper") || name.starts_with('.') || name.starts_with('_') {
+        return false;
+    }
+    if numbered_project_name(name) {
+        return true;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let child = entry.file_name();
+        let Some(child) = child.to_str() else {
+            return false;
+        };
+        entry.path().is_dir()
+            && (client_folder_name(child) || entry.path().join(".pepper-client.json").is_file())
+    })
+}
+
 pub fn projects_from_filesystem(root: &Path) -> Result<Vec<WorkspaceProject>, String> {
     let entries = fs::read_dir(root)
         .map_err(|error| format!("Could not read workspace project catalog: {error}"))?;
@@ -574,13 +613,7 @@ pub fn projects_from_filesystem(root: &Path) -> Result<Vec<WorkspaceProject>, St
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name.eq_ignore_ascii_case(".pepper") {
-            continue;
-        }
-        let Some((prefix, _)) = name.split_once('_') else {
-            continue;
-        };
-        if prefix.is_empty() || !prefix.chars().all(|character| character.is_ascii_digit()) {
+        if !is_workspace_project_dir(&entry.path(), &name) {
             continue;
         }
         let relative_path = name.replace('\\', "/");
@@ -594,50 +627,87 @@ pub fn projects_from_filesystem(root: &Path) -> Result<Vec<WorkspaceProject>, St
     Ok(projects)
 }
 
+fn relative_path_parts(path: &str) -> Option<Vec<&str>> {
+    let trimmed = path.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || Path::new(trimmed).is_absolute()
+    {
+        return None;
+    }
+    let parts: Vec<&str> = trimmed.split(['/', '\\']).collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        return None;
+    }
+    Some(parts)
+}
+
 fn valid_relative_path(path: &str) -> bool {
-    let path = Path::new(path);
-    !path.as_os_str().is_empty()
-        && !path.is_absolute()
-        && path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
-        && !path.components().any(|component| {
-            let part = component.as_os_str().to_string_lossy();
-            let upper = part.to_ascii_uppercase();
-            part.eq_ignore_ascii_case(".pepper")
-                || part.is_empty()
-                || part.ends_with('.')
-                || part.ends_with(' ')
-                || part.chars().any(|character| {
-                    matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*')
-                        || character.is_control()
-                })
-                || matches!(
-                    upper.split('.').next().unwrap_or(""),
-                    "CON"
-                        | "PRN"
-                        | "AUX"
-                        | "NUL"
-                        | "COM1"
-                        | "COM2"
-                        | "COM3"
-                        | "COM4"
-                        | "COM5"
-                        | "COM6"
-                        | "COM7"
-                        | "COM8"
-                        | "COM9"
-                        | "LPT1"
-                        | "LPT2"
-                        | "LPT3"
-                        | "LPT4"
-                        | "LPT5"
-                        | "LPT6"
-                        | "LPT7"
-                        | "LPT8"
-                        | "LPT9"
-                )
-        })
+    let Some(parts) = relative_path_parts(path) else {
+        return false;
+    };
+    parts.iter().all(|part| {
+        let upper = part.to_ascii_uppercase();
+        !part.eq_ignore_ascii_case(".pepper")
+            && !part.ends_with('.')
+            && !part.ends_with(' ')
+            && !part.chars().any(|character| {
+                matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+                    || character.is_control()
+            })
+            && !matches!(
+                upper.split('.').next().unwrap_or(""),
+                "CON"
+                    | "PRN"
+                    | "AUX"
+                    | "NUL"
+                    | "COM1"
+                    | "COM2"
+                    | "COM3"
+                    | "COM4"
+                    | "COM5"
+                    | "COM6"
+                    | "COM7"
+                    | "COM8"
+                    | "COM9"
+                    | "LPT1"
+                    | "LPT2"
+                    | "LPT3"
+                    | "LPT4"
+                    | "LPT5"
+                    | "LPT6"
+                    | "LPT7"
+                    | "LPT8"
+                    | "LPT9"
+            )
+    })
+}
+
+/// Join a workspace-relative path using either separator so Windows-saved
+/// settings still resolve on macOS, where `\` is not a path separator.
+pub fn join_relative(base: &Path, relative: &str) -> PathBuf {
+    let mut path = base.to_path_buf();
+    for part in relative
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+    {
+        if part == ".." {
+            continue;
+        }
+        path.push(part);
+    }
+    path
+}
+
+fn slash_path_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
 }
 
 fn unique_ids<'a>(mut items: impl Iterator<Item = &'a String>) -> bool {
@@ -840,16 +910,17 @@ pub fn validate(config: &WorkspaceConfig) -> Result<(), String> {
                     folder.purpose
                 ));
             }
-            if folder.required && folder.path.eq_ignore_ascii_case("01_MEDIA") {
+            let required_path = folder.path.replace('\\', "/");
+            if folder.required && required_path.eq_ignore_ascii_case("01_MEDIA") {
                 required_media = true;
             }
-            if folder.required && folder.path.eq_ignore_ascii_case("02_EDIT") {
+            if folder.required && required_path.eq_ignore_ascii_case("02_EDIT") {
                 required_edit = true;
             }
-            if folder.required && folder.path.eq_ignore_ascii_case("03_EXPORTS") {
+            if folder.required && required_path.eq_ignore_ascii_case("03_EXPORTS") {
                 required_exports = true;
             }
-            if folder.required && folder.path.eq_ignore_ascii_case("04_FINAL") {
+            if folder.required && required_path.eq_ignore_ascii_case("04_FINAL") {
                 required_final = true;
             }
         }
@@ -1082,7 +1153,7 @@ fn client_uses_type(client_path: &Path, type_id: &str) -> bool {
 
 fn existing_clients_use_type(root: &Path, type_id: &str) -> Result<bool, String> {
     for project in projects_from_filesystem(root)? {
-        let project_path = root.join(&project.relative_path);
+        let project_path = join_relative(root, &project.relative_path);
         for entry in fs::read_dir(&project_path).map_err(|error| error.to_string())? {
             let entry = entry.map_err(|error| error.to_string())?;
             if !entry
@@ -1189,6 +1260,9 @@ pub fn snapshot(root: &str, file_name: &str) -> Result<WorkspaceConfig, String> 
 }
 
 pub fn load_for_project(project_root: &Path) -> Result<Option<WorkspaceConfig>, String> {
+    let project_root = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
     let Some(workspace_root) = project_root.parent() else {
         return Ok(None);
     };
@@ -1210,12 +1284,22 @@ pub fn load_for_project(project_root: &Path) -> Result<Option<WorkspaceConfig>, 
 }
 
 pub fn project_id(workspace_root: &Path, project_root: &Path) -> Option<String> {
-    let relative = project_root.strip_prefix(workspace_root).ok()?;
-    let normalized = relative
-        .to_string_lossy()
-        .replace('\\', "/")
-        .to_ascii_lowercase();
-    Some(format!("project:{normalized}"))
+    let workspace = slash_path_key(workspace_root);
+    let project = slash_path_key(project_root);
+    let relative = if let Some(rest) = project.strip_prefix(&format!("{workspace}/")) {
+        rest.to_string()
+    } else {
+        project_root.strip_prefix(workspace_root).ok().map(|relative| {
+            relative
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase()
+        })?
+    };
+    if relative.is_empty() {
+        return None;
+    }
+    Some(format!("project:{relative}"))
 }
 
 pub fn register_project(
@@ -1270,21 +1354,68 @@ pub fn register_project(
     )
 }
 
+fn catalog_project<'a>(
+    config: &'a WorkspaceConfig,
+    project_root: &Path,
+) -> Option<&'a WorkspaceProject> {
+    let folder = project_root.file_name()?.to_str()?;
+    if let Some(workspace_root) = project_root.parent() {
+        if let Some(id) = project_id(workspace_root, project_root) {
+            if let Some(project) = config
+                .projects
+                .iter()
+                .find(|project| project.id.eq_ignore_ascii_case(&id))
+            {
+                return Some(project);
+            }
+        }
+    }
+    config.projects.iter().find(|project| {
+        project.name.eq_ignore_ascii_case(folder)
+            || project
+                .relative_path
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(folder)
+    })
+}
+
+fn fallback_profile(config: &WorkspaceConfig) -> Option<&WorkspaceProfile> {
+    config
+        .profiles
+        .iter()
+        .find(|profile| profile.id.eq_ignore_ascii_case("fallback"))
+        .or_else(|| {
+            config
+                .profiles
+                .iter()
+                .find(|profile| profile.id.eq_ignore_ascii_case("standard"))
+        })
+        .or_else(|| {
+            config
+                .profiles
+                .iter()
+                .find(|profile| !profile.allowed_client_type_ids.is_empty())
+        })
+}
+
 pub fn profile_for_project<'a>(
     config: &'a WorkspaceConfig,
     project_root: &Path,
 ) -> Option<&'a WorkspaceProfile> {
-    let workspace_root = project_root.parent()?;
-    let id = project_id(workspace_root, project_root)?;
-    config
-        .profiles
-        .iter()
-        .find(|profile| {
+    if let Some(project) = catalog_project(config, project_root) {
+        if let Some(profile) = config.profiles.iter().find(|profile| {
             profile
                 .project_ids
                 .iter()
-                .any(|project| project.eq_ignore_ascii_case(&id))
-        })
+                .any(|id| id.eq_ignore_ascii_case(&project.id))
+        }) {
+            return Some(profile);
+        }
+    }
+    if project_root.is_dir() {
+        return fallback_profile(config);
+    }
+    None
 }
 
 pub fn client_type<'a>(config: &'a WorkspaceConfig, id: &str) -> Option<&'a WorkspaceClientType> {
@@ -1328,7 +1459,7 @@ pub fn destination_for_client_in_config(
 	{
 		return Err(format!("Saved '{}' destination is unsafe; no files were moved", purpose));
 	}
-	Ok(Some(path.to_owned()))
+	Ok(Some(path.replace('\\', "/")))
 }
 
 pub fn season_support_available(project_root: &Path) -> Result<bool, String> {
@@ -1455,5 +1586,48 @@ mod tests {
         )
         .unwrap();
         assert!(destination_for_client_in_config(&customized, "video_raw", None).is_err());
+    }
+
+    #[test]
+    fn unix_and_windows_relative_paths_share_one_validator() {
+        assert!(valid_relative_path("01_MEDIA/020_VIDEO_RAW"));
+        assert!(valid_relative_path("01_MEDIA\\020_VIDEO_RAW"));
+        assert!(!valid_relative_path("..\\outside"));
+        assert!(!valid_relative_path("../outside"));
+        assert!(!valid_relative_path(r"Z:\The Huddle\Templates\a.prproj"));
+        let joined = join_relative(Path::new("/tmp/client"), "01_MEDIA\\020_VIDEO_RAW");
+        assert_eq!(joined, Path::new("/tmp/client").join("01_MEDIA").join("020_VIDEO_RAW"));
+    }
+
+    #[test]
+    fn local_mac_project_folders_receive_a_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let numbered = temp.path().join("1_Remote");
+        let local = temp.path().join("ICE Test");
+        fs::create_dir_all(numbered.join("PLAYTECH_HUDDLE")).unwrap();
+        fs::create_dir_all(local.join("PLAYTECH_HUDDLE")).unwrap();
+        fs::create_dir_all(temp.path().join("Coding")).unwrap();
+        let projects = projects_from_filesystem(temp.path()).unwrap();
+        assert!(projects.iter().any(|project| project.name == "1_Remote"));
+        assert!(projects.iter().any(|project| project.name == "ICE Test"));
+        assert!(!projects.iter().any(|project| project.name == "Coding"));
+        let root = temp.path().to_string_lossy().into_owned();
+        let config = starter(&root, projects, Vec::new(), "Test workspace".into());
+        assert_eq!(
+            profile_for_project(&config, &local).map(|profile| profile.id.as_str()),
+            Some("standard")
+        );
+        let empty = temp.path().join("Scratch Project");
+        fs::create_dir_all(&empty).unwrap();
+        assert_eq!(
+            profile_for_project(&config, &empty).map(|profile| profile.id.as_str()),
+            Some("fallback")
+        );
+        let mixed = slash_path_key(&local);
+        assert!(mixed.contains("ice test"));
+        assert_eq!(
+            project_id(temp.path(), &local).as_deref(),
+            Some("project:ice test")
+        );
     }
 }

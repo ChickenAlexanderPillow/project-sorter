@@ -23,6 +23,7 @@ import { ClientRowTransfer } from "./components/ClientRowTransfer";
 import { ClientMediaDrop } from "./components/ClientMediaDrop";
 import { mediaDropTarget } from "./components/clientMediaDropTarget";
 import { clientTypeLabel, isHuddleClientType } from "./components/clientTypes";
+import { findProjectProfile, findWorkspaceProject, profileClientTypes } from "./components/projectProfileMatch";
 import { NewClientForm } from "./components/NewClientForm";
 import { type HuddleTemplate } from "./components/InterviewTypeSelect";
 import { memo, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -2225,19 +2226,9 @@ export default function App() {
     }
   }, [boardTarget, projectRoot, clientListReady, visibleClients, cachedClientNames, loading, statsRefreshing, clientRefreshFailedRoot]);
 
-  const normalizeProjectPath = (path: string) => path.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "\\").replace(/\\+$/, "").toLowerCase();
-  const normalizedWorkspacePath = normalizeProjectPath(workspaceRoot);
-  const normalizedProjectPath = normalizeProjectPath(projectRoot);
-  const projectPathPrefix = normalizedWorkspacePath ? `${normalizedWorkspacePath}\\` : "";
-  const currentProjectRelativePath = projectPathPrefix && normalizedProjectPath.startsWith(projectPathPrefix)
-    ? normalizedProjectPath.slice(projectPathPrefix.length).replace(/\\/g, "/")
-    : normalizedProjectPath.split("\\").pop() ?? "";
-  const currentProjectFolderName = normalizedProjectPath.split("\\").pop() ?? "";
-  const currentWorkspaceProject = workspaceConfig?.projects.find((item) => item.relativePath.replace(/[\\/]+/g, "/").toLowerCase() === currentProjectRelativePath)
-    ?? workspaceConfig?.projects.find((item) => item.name.toLowerCase() === currentProjectFolderName);
-  const projectProfile = workspaceConfig?.profiles.find((profile) => currentWorkspaceProject && profile.projectIds.some((id) => id.toLowerCase() === currentWorkspaceProject.id.toLowerCase()));
-  const profileClientTypes = projectProfile?.allowedClientTypeIds.map((id) => workspaceConfig?.clientTypes.find((type) => type.id.toLowerCase() === id.toLowerCase())).filter((type): type is NonNullable<typeof type> => Boolean(type)) ?? [];
-  const projectClientTypes = projectProfile ? profileClientTypes : [];
+  const currentWorkspaceProject = findWorkspaceProject(workspaceConfig, workspaceRoot, projectRoot);
+  const projectProfile = findProjectProfile(workspaceConfig, currentWorkspaceProject);
+  const projectClientTypes = profileClientTypes(workspaceConfig, projectProfile);
   const defaultProjectClientType = projectClientTypes.find((type) => type.id.toLowerCase() === projectProfile?.defaultClientTypeId.toLowerCase())?.id ?? "";
   const selectedWorkspaceClientType = projectClientTypes.find((type) => type.id.toLowerCase() === newClientType.toLowerCase());
   const workspaceTypeNames = useMemo(() => Object.fromEntries((workspaceConfig?.clientTypes ?? []).map((type) => [type.id.toLowerCase(), type.name])), [workspaceConfig?.clientTypes]);

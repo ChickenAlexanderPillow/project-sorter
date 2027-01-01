@@ -651,7 +651,7 @@ pub(crate) fn asset_roots(client_path: &Path) -> Result<Vec<PathBuf>, String> {
     ] {
         relative.push(crate::workspace::destination_for_client(client_path, purpose)?.unwrap_or_else(|| legacy.into()));
     }
-    let mut roots: Vec<_> = relative.into_iter().filter_map(|path| client_path.join(path).canonicalize().ok())
+    let mut roots: Vec<_> = relative.into_iter().filter_map(|path| crate::workspace::join_relative(client_path, &path).canonicalize().ok())
         .filter(|path| path.is_dir() && path.starts_with(&client)).collect();
     roots.sort(); roots.dedup();
     Ok(roots)

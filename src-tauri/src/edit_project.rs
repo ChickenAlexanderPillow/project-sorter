@@ -47,9 +47,21 @@ pub(crate) fn template_source(
         .iter()
         .find(|item| item.id == resource)
         .and_then(|item| item.relative_path.as_ref())
-        .and_then(|path| project.parent().map(|root| root.join(path)));
+        .and_then(|path| project.parent().map(|root| workspace::join_relative(root, path)));
     let local = mappings.get(resource).map(PathBuf::from);
-    [shared, local, Some(PathBuf::from(default))].into_iter().flatten()
+    let beside_share = project.parent().and_then(|workspace| workspace.parent()).map(|share| {
+        let relative = Path::new(default)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(default);
+        let folder = Path::new(default)
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or("Templates");
+        share.join("Templates").join(folder).join(relative)
+    });
+    [shared, local, beside_share, Some(PathBuf::from(default))].into_iter().flatten()
         .find(|path| path.is_file()).map(Some)
         .ok_or_else(|| format!("The local Premiere template for '{label}' is unresolved. Map it in Workspace settings on this computer."))
 }
@@ -145,8 +157,9 @@ fn create(
         mappings,
     )?
     .ok_or("Premiere projects are not enabled for this client type.")?;
-    let folder = client.join(
-        workspace::destination_for_client(client, "edit")?.unwrap_or_else(|| "02_EDIT".into()),
+    let folder = workspace::join_relative(
+        client,
+        &workspace::destination_for_client(client, "edit")?.unwrap_or_else(|| "02_EDIT".into()),
     );
     ensure_client_destination_dir(client, &folder)?;
     if client_files::has_edit_project(client)? {
