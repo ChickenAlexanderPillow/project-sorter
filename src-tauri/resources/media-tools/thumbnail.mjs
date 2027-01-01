@@ -8,8 +8,11 @@ import { fileURLToPath } from "node:url";
 import { hostname } from "node:os";
 const tools = dirname(fileURLToPath(import.meta.url));
 function executable(cmd) {
-  const bundled =
-    cmd === "ffprobe"
+  const darwin = process.platform === "darwin";
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  const bundled = darwin
+    ? join(tools, "../darwin-media-tools", `${cmd}-darwin-${arch}`)
+    : cmd === "ffprobe"
       ? join(tools, "ffprobe.exe")
       : join(tools, "../approvals/ffmpeg.exe");
   return fs.existsSync(bundled) ? bundled : cmd;

@@ -2061,6 +2061,10 @@ button.ghost,
   color: var(--pepper-text);
 }
 
+html.is-macos .topbar {
+  padding-left: 78px;
+}
+
 .topbar-brand {
   display: flex;
   flex: 0 0 auto;

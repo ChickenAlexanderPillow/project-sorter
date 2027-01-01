@@ -8,6 +8,7 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 pub const VERSION: &str = "5.1.0";
+#[cfg_attr(not(windows), allow(dead_code))]
 const PIN: &str = include_str!("../audio-runtime.sha256");
 type Result<T> = std::result::Result<T, String>;
 pub fn base(app: &tauri::AppHandle) -> Result<PathBuf> {
@@ -22,10 +23,36 @@ pub fn hash(p: &Path) -> Result<String> {
     Ok(format!("{:x}", h.finalize()))
 }
 // Use the UNC path so installation does not depend on a drive mapping or project.
+#[cfg_attr(not(windows), allow(dead_code))]
 const PACKAGE_SHARE: &str = r"\\NASPLUS\Vault\.pepper-packages\audio";
+#[cfg(not(windows))]
+#[cfg_attr(not(windows), allow(dead_code))]
+const MAC_PACKAGE_SHARES: &[&str] = &[
+    "/Volumes/Vault/.pepper-packages/audio",
+    "/Volumes/NASPLUS/Vault/.pepper-packages/audio",
+    "/Volumes/The Huddle/.pepper-packages/audio",
+];
 
+#[cfg_attr(not(windows), allow(dead_code))]
+fn package_share() -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(PACKAGE_SHARE)
+    }
+    #[cfg(not(windows))]
+    {
+        MAC_PACKAGE_SHARES
+            .iter()
+            .map(PathBuf::from)
+            .find(|path| path.is_dir())
+            .unwrap_or_else(|| PathBuf::from(MAC_PACKAGE_SHARES[0]))
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 fn install_source() -> Result<PathBuf> {
-    let shared = Path::new(PACKAGE_SHARE).join(PIN.trim());
+    let share = package_share();
+    let shared = share.join(PIN.trim());
     if shared.join("runtime.json").is_file() {
         return Ok(shared);
     }
@@ -34,12 +61,20 @@ fn install_source() -> Result<PathBuf> {
     if local.join("runtime.json").is_file() {
         return Ok(local);
     }
-    if Path::new(PACKAGE_SHARE).is_dir() {
+    if share.is_dir() {
         return Err(format!("Audio package {VERSION} is missing from the NAS. Retry after it has been published."));
     }
-    Err("Audio package unavailable. Connect to NASPLUS\\Vault and try again.".into())
+    #[cfg(windows)]
+    {
+        Err("Audio package unavailable. Connect to NASPLUS\\Vault and try again.".into())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Audio package unavailable. Mount the NAS share and try again.".into())
+    }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn staged() -> Result<PathBuf> {
     Ok(std::env::current_exe()
         .map_err(err)?
@@ -47,10 +82,12 @@ fn staged() -> Result<PathBuf> {
         .ok_or("Application folder unavailable")?
         .join("PepperAudio"))
 }
+#[cfg_attr(not(windows), allow(dead_code))]
 fn manifest(root: &Path) -> Result<std::collections::BTreeMap<String, String>> {
     read_manifest(root).map(|(_, files)| files)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn read_manifest(root: &Path) -> Result<(Vec<u8>, std::collections::BTreeMap<String, String>)> {
     let bytes = fs::read(root.join("runtime.json")).map_err(|_| {
         "Cannot read the audio package. Check access or repair audio in Settings → Integrations."
@@ -68,9 +105,18 @@ fn read_manifest(root: &Path) -> Result<(Vec<u8>, std::collections::BTreeMap<Str
     ))
 }
 pub fn verify(app: &tauri::AppHandle, root: &Path, install: bool) -> Result<bool> {
+    #[cfg(not(windows))]
+    {
+        let _ = (app, root, install);
+        // Sync does not need CUDA weights. Report the worker as present so
+        // cleanup can proceed when Resemble Enhance is installed.
+        return macos_worker_script().map(|_| true);
+    }
+    #[cfg(windows)]
     verify_files(root, install, |n| progress(app, n))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn verify_files(root: &Path, install: bool, mut report: impl FnMut(usize)) -> Result<bool> {
     let files = manifest(root)?;
     let mut weights = true;
@@ -126,6 +172,7 @@ fn config(dir: &Path) -> Result<Value> {
         Err(e) => Err(err(e)),
     }
 }
+#[cfg_attr(not(windows), allow(dead_code))]
 fn slot(dir: &Path, id: &Value) -> Result<PathBuf> {
     let uuid = uuid::Uuid::parse_str(id.as_str().unwrap_or(""))
         .map_err(|_| "Set up Pepper audio first.")?;
@@ -133,13 +180,26 @@ fn slot(dir: &Path, id: &Value) -> Result<PathBuf> {
 }
 pub fn active(app: &tauri::AppHandle) -> Result<PathBuf> {
     let dir = base(app)?;
-    let cfg = config(&dir)?;
-    if cfg["disabled"] == true {
-        return Err("Enable audio in Settings.".into());
+    fs::create_dir_all(dir.join("queue")).map_err(err)?;
+    #[cfg(not(windows))]
+    {
+        let cfg = config(&dir)?;
+        if cfg["disabled"] == true {
+            return Err("Enable audio in Settings.".into());
+        }
+        return macos_worker_root();
     }
-    slot(&dir, &cfg["active"])
+    #[cfg(windows)]
+    {
+        let cfg = config(&dir)?;
+        if cfg["disabled"] == true {
+            return Err("Enable audio in Settings.".into());
+        }
+        slot(&dir, &cfg["active"])
+    }
 }
 // A pin change means an update only for a PC that already opted in.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn update_needed(dir: &Path, cfg: &Value) -> bool {
     slot(dir, &cfg["active"]).is_ok_and(|root| manifest(&root).is_err())
 }
@@ -149,6 +209,7 @@ fn progress(app: &tauri::AppHandle, percent: usize) {
 }
 
 #[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct Transfer {
     reused: usize,
     fetched: usize,
@@ -157,6 +218,7 @@ struct Transfer {
 
 // The target manifest is the only authority. Never take file names or
 // expected hashes from an older (or damaged) local package.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn populate(
     source: &Path,
     local: Option<&Path>,
@@ -189,6 +251,7 @@ fn populate(
     Ok(transfer)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn install(
     dir: &Path,
     cfg: &Value,
@@ -219,9 +282,54 @@ fn save(dir: &Path, cfg: &Value) -> Result<()> {
 }
 
 pub fn manage(app: &tauri::AppHandle, action: &str) -> Result<Value> {
+    #[cfg(not(windows))]
+    {
+        return macos_manage(app, action);
+    }
+    #[cfg(windows)]
     manage_at(&base(app)?, action, install_source, |n| progress(app, n))
 }
 
+#[cfg(not(windows))]
+fn macos_worker_root() -> Result<PathBuf> {
+    let script = macos_worker_script()?;
+    Ok(script.parent().unwrap_or(Path::new(".")).to_path_buf())
+}
+
+#[cfg(not(windows))]
+fn macos_manage(app: &tauri::AppHandle, action: &str) -> Result<Value> {
+    let dir = base(app)?;
+    fs::create_dir_all(dir.join("queue")).map_err(err)?;
+    let mut cfg = config(&dir)?;
+    match action {
+        "info" => {}
+        "install" | "update" | "enable" => {
+            macos_worker_script()?;
+            crate::media_tools::bundled_ffmpeg()?;
+            cfg["disabled"] = json!(false);
+            cfg["active"] = json!("macos-sync");
+            save(&dir, &cfg)?;
+            progress(app, 100);
+        }
+        "disable" => {
+            cfg["disabled"] = json!(true);
+            save(&dir, &cfg)?;
+        }
+        "rollback" => return Err("The Mac audio worker has no previous package to restore.".into()),
+        _ => return Err("Unknown audio component action".into()),
+    }
+    Ok(json!({
+        "installed": macos_worker_script().is_ok(),
+        "updateAvailable": false,
+        "disabled": cfg["disabled"]==true,
+        "rollback": false,
+        "version": VERSION,
+        "history": dir.join("queue").is_dir(),
+        "transfer": Value::Null
+    }))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 fn manage_at(
     dir: &Path,
     action: &str,
@@ -278,12 +386,71 @@ fn manage_at(
     }))
 }
 pub fn ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf> {
-    let root = active(app)?;
-    let name = "vendor/ffmpeg_bin/ffmpeg.exe";
-    if manifest(&root)?.get(name) != Some(&hash(&root.join(name))?) {
-        return Err("Repair Pepper audio to audition MOV streams.".into());
+    #[cfg(windows)]
+    {
+        let root = active(app)?;
+        let name = "vendor/ffmpeg_bin/ffmpeg.exe";
+        if manifest(&root)?.get(name) != Some(&hash(&root.join(name))?) {
+            return Err("Repair Pepper audio to audition MOV streams.".into());
+        }
+        return Ok(root.join(name));
     }
-    Ok(root.join(name))
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        crate::media_tools::bundled_ffmpeg()
+    }
+}
+
+pub fn worker_command(root: &Path) -> Result<std::process::Command> {
+    #[cfg(windows)]
+    {
+        Ok(std::process::Command::new(root.join("PepperAudio.exe")))
+    }
+    #[cfg(not(windows))]
+    {
+        let native = root.join("PepperAudio");
+        if native.is_file() {
+            return Ok(std::process::Command::new(native));
+        }
+        let script = macos_worker_script()?;
+        let python = ["python3", "python"]
+            .into_iter()
+            .find(|name| {
+                std::process::Command::new(name)
+                    .arg("--version")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .map(|status| status.success())
+                    .unwrap_or(false)
+            })
+            .ok_or("Python 3 is required to run microphone sync on this Mac.")?;
+        let mut cmd = std::process::Command::new(python);
+        cmd.arg(script);
+        if let Ok(ffmpeg) = crate::media_tools::bundled_ffmpeg() {
+            cmd.env("PEPPER_FFMPEG", ffmpeg);
+        }
+        Ok(cmd)
+    }
+}
+
+#[cfg(not(windows))]
+fn macos_worker_script() -> Result<PathBuf> {
+    let debug = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/audio/pepper_audio_macos.py");
+    if debug.is_file() {
+        return Ok(debug);
+    }
+    let installed = std::env::current_exe()
+        .map_err(err)?
+        .parent()
+        .ok_or("Application folder unavailable")?
+        .join("resources/audio/pepper_audio_macos.py");
+    if installed.is_file() {
+        Ok(installed)
+    } else {
+        Err("The macOS audio worker is missing from this Pepper build.".into())
+    }
 }
 
 #[cfg(test)]

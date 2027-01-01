@@ -4,6 +4,10 @@ import App from "./App";
 import { PepperTooltips } from "./components/PepperTooltips";
 import "./PepperSelect.css";
 
+if (navigator.userAgent.includes("Mac")) {
+  document.documentElement.classList.add("is-macos");
+}
+
 // Scroll events don't bubble. Capture the actual moving pane, including
 // keyboard and touch scrolling, without triggering React renders.
 let moving: Element | null = null;

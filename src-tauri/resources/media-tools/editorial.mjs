@@ -380,7 +380,12 @@ export async function transcribe(media, key, cache, send = request, refresh = fa
   try {
     const before = stamp();
     const ffmpeg = fileURLToPath(
-      new URL("../approvals/ffmpeg.exe", import.meta.url),
+      process.platform === "darwin"
+        ? new URL(
+            `../darwin-media-tools/ffmpeg-darwin-${process.arch === "arm64" ? "arm64" : "x64"}`,
+            import.meta.url,
+          )
+        : new URL("../approvals/ffmpeg.exe", import.meta.url),
     );
     check(
       fs.existsSync(ffmpeg),

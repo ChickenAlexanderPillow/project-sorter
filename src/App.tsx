@@ -1422,6 +1422,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!navigator.userAgent.includes("Mac")) return;
+    const unlisten = listen("pepper-menu-settings", () => {
+      setShowNotificationMenu(false);
+      setSettingsSection("general");
+      setShowAdvancedMenu(true);
+    });
+    return () => {
+      void unlisten.then((stop) => stop()).catch(() => undefined);
+    };
+  }, []);
+
+  useEffect(() => {
     const appWindow = getCurrentWindow();
     const applySize = async () => {
       try {
@@ -3575,6 +3587,8 @@ export default function App() {
           >
             <Settings size={17} aria-hidden="true" />
           </button>
+          {!navigator.userAgent.includes("Mac") && (
+            <>
           <button
             type="button"
             className="window-control minimize"
@@ -3602,6 +3616,8 @@ export default function App() {
           >
             <X size={15} aria-hidden="true" />
           </button>
+            </>
+          )}
         </div>
       </header>
 

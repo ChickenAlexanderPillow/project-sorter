@@ -1,14 +1,13 @@
 //! Original-file evidence only. No media writes, PATH lookup, or runtime download.
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+#[cfg(test)]
+use std::fs;
 
-const PROBE_SHA256: &str = "05e8fa639450f8191635192871ae37a3ec3e4638fa12f3b7d49c6522ba16a8ed";
 const MAX_DURATION_NS: u64 = 7 * 24 * 60 * 60 * 1_000_000_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
@@ -32,27 +31,7 @@ pub struct EmbeddedTime {
 fn probe_path() -> Result<PathBuf, String> {
     static TOOL: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     TOOL.get_or_init(|| {
-        if !cfg!(all(windows, target_arch = "x86_64")) {
-            return Err("Bundled FFprobe is unavailable on this platform".into());
-        }
-        // Windows Tauri resources live alongside the installed executable.
-        let installed = std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .parent()
-            .ok_or("Application directory unavailable")?
-            .join("resources/media-tools/ffprobe.exe");
-        #[cfg(debug_assertions)]
-        let installed = if installed.is_file() {
-            installed
-        } else {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/media-tools/ffprobe.exe")
-        };
-        let bytes =
-            fs::read(&installed).map_err(|e| format!("Bundled FFprobe unavailable: {e}"))?;
-        if format!("{:x}", Sha256::digest(bytes)) != PROBE_SHA256 {
-            return Err("Bundled FFprobe checksum mismatch".into());
-        }
-        Ok(installed)
+        crate::media_tools::bundled_ffprobe()
     })
     .clone()
 }
@@ -317,7 +296,7 @@ mod tests {
     }
     #[test]
     fn packaged_probe_reads_original_wav_and_handles_bad_media() {
-        if !cfg!(all(windows, target_arch = "x86_64")) {
+        if crate::media_tools::bundled_ffprobe().is_err() {
             return;
         }
         assert!(probe_path().unwrap().is_file());

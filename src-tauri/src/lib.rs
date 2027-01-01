@@ -39,6 +39,9 @@ mod render_pool;
 mod pepper_update;
 mod computer_names;
 mod nas_storage;
+mod media_tools;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 struct ClientInfo {
@@ -231,7 +234,11 @@ struct FinalPromotionAttempt {
 
 const FINAL_PROMOTION_RECORD: &str = ".pepper-final.json";
 const FINAL_PROMOTION_ATTEMPT: &str = ".pepper-publish-attempt.json";
-const PRODUCTION_PROJECTS_ROOT: &str = r"Z:\The Huddle\Production";
+const PRODUCTION_PROJECTS_ROOT: &str = if cfg!(windows) {
+    r"Z:\The Huddle\Production"
+} else {
+    "/Volumes/The Huddle/Production"
+};
 const APPROVAL_PROGRESS_STALE_AFTER: Duration = Duration::from_secs(300);
 const UNVERSIONED_EXPORT_HANDOFF_WINDOW: Duration = Duration::from_secs(600);
 
@@ -3814,6 +3821,8 @@ pub fn run() {
             use tauri_plugin_deep_link::DeepLinkExt;
             #[cfg(windows)]
             app.deep_link().register_all()?;
+            #[cfg(target_os = "macos")]
+            macos_menu::install(app)?;
             let app_handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 let runtime = app_handle.state::<frameio::Runtime>();

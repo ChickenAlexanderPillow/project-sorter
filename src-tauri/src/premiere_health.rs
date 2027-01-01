@@ -173,11 +173,19 @@ fn absolute_reference(value: &str, project_path: &Path) -> String {
 }
 
 fn clean_project_path(value: &str) -> String {
-    let normalized = value.trim().replace('/', "\\");
-    if let Some(unc) = normalized.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else {
-        normalized.strip_prefix(r"\\?\").unwrap_or(&normalized).to_owned()
+    let trimmed = value.trim();
+    #[cfg(not(windows))]
+    {
+        return trimmed.to_owned();
+    }
+    #[cfg(windows)]
+    {
+        let normalized = trimmed.replace('/', "\\");
+        if let Some(unc) = normalized.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            normalized.strip_prefix(r"\\?\").unwrap_or(&normalized).to_owned()
+        }
     }
 }
 
@@ -190,6 +198,14 @@ mod location_tests {
         let project = Path::new(r"Z:\Client\Edit.prproj");
         assert!(is_nas_reference(Path::new(r"\\NASPLUS\Production\Media\clip.mp4"), project));
         assert!(is_nas_reference(Path::new(r"\\?\UNC\NASPLUS\Production\Media\clip.mp4"), project));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn volumes_are_network_locations_on_macos() {
+        let project = Path::new("/Volumes/Vault/Client/Edit.prproj");
+        assert!(is_nas_reference(Path::new("/Volumes/Vault/Client/Media/clip.mp4"), project));
+        assert!(!is_nas_reference(Path::new("/Users/editor/clip.mp4"), project));
     }
 
     #[cfg(windows)]
@@ -249,6 +265,13 @@ pub(crate) fn is_network_path(original: &Path) -> bool {
         if original_text.as_bytes().get(1) == Some(&b':') {
             let root: Vec<u16> = format!("{}\\", &original_text[..2]).encode_utf16().chain(Some(0)).collect();
             return unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_REMOTE;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let path = original.to_string_lossy();
+        if path.starts_with("/Volumes/") || path.starts_with("/Network/") || path.starts_with("/net/") {
+            return true;
         }
     }
     false

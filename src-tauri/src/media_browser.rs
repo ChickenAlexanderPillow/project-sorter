@@ -332,7 +332,11 @@ pub async fn media_source_locations(project_root: String) -> Result<Vec<MediaLoc
 
 fn browse_folder(path: &Path) -> Result<MediaFolder, String> {
     if !path.is_absolute() {
-        return Err("Enter a full folder path, such as C:\\Media or \\\\server\\share.".into());
+        return Err(if cfg!(windows) {
+            "Enter a full folder path, such as C:\\Media or \\\\server\\share.".into()
+        } else {
+            "Enter a full folder path, such as /Volumes/Vault/Media.".into()
+        });
     }
     let mut entries = Vec::new();
     for entry in fs::read_dir(path).map_err(|e| format!("This folder could not be opened: {e}"))? {

@@ -82,19 +82,203 @@ pub async fn client_files_start_drag(
         .map_err(|_| "The media folder did not respond. Check the NAS connection.".to_string())?
         .map_err(|e| e.to_string())??;
     let (tx, rx) = tokio::sync::oneshot::channel();
+    #[cfg(target_os = "macos")]
+    let drag_app = app.clone();
     app.run_on_main_thread(move || {
-        let _guard = guard;
         #[cfg(windows)]
-        let result = native::start(paths).map_err(|e| format!("Could not drag these files: {e}"));
-        #[cfg(not(windows))]
-        let result: Result<String, String> = {
+        {
+            let _guard = guard;
+            let result = native::start(paths).map_err(|e| format!("Could not drag these files: {e}"));
+            let _ = tx.send(result);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // AppKit drag sessions finish asynchronously. Keep the in-progress
+            // guard until NSDraggingSource reports the drop or cancel.
+            macos::start(&drag_app, paths, guard, tx);
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let _guard = guard;
             let _ = paths;
-            Err("Native file dragging is currently available on Windows.".into())
-        };
-        let _ = tx.send(result);
+            let _ = tx.send(Err(
+                "Native file dragging is currently available on Windows and macOS.".into(),
+            ));
+        }
     })
     .map_err(|e| e.to_string())?;
     rx.await.map_err(|e| e.to_string())?
+}
+
+// Existing NAS files are dragged as file URLs. NSFilePromiseProvider is the
+// right API when the drop target must materialize a new file; Pepper only
+// offers paths that already exist, matching the Windows CF_HDROP references.
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
+    use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSApplication, NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession,
+        NSDraggingSource, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSPasteboardWriting,
+        NSView, NSWorkspace,
+    };
+    use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
+    use std::cell::RefCell;
+    use std::sync::Mutex;
+    use tauri::Manager;
+
+    thread_local! {
+        static ACTIVE_SOURCE: RefCell<Option<Retained<FileDragSource>>> = const { RefCell::new(None) };
+    }
+
+    struct DragIvars {
+        done: Mutex<Option<tokio::sync::oneshot::Sender<Result<String, String>>>>,
+        guard: Mutex<Option<DragGuard>>,
+    }
+
+    define_class!(
+        #[unsafe(super = NSObject)]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = DragIvars]
+        struct FileDragSource;
+
+        unsafe impl NSObjectProtocol for FileDragSource {}
+
+        unsafe impl NSDraggingSource for FileDragSource {
+            #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+            fn source_operation_mask(
+                &self,
+                _session: &NSDraggingSession,
+                _context: NSDraggingContext,
+            ) -> NSDragOperation {
+                NSDragOperation::Copy
+            }
+
+            #[unsafe(method(draggingSession:endedAtPoint:operation:))]
+            fn ended(
+                &self,
+                _session: &NSDraggingSession,
+                _screen_point: NSPoint,
+                operation: NSDragOperation,
+            ) {
+                let result = if operation == NSDragOperation::None {
+                    "cancelled"
+                } else {
+                    "dropped"
+                };
+                if let Some(tx) = self.ivars().done.lock().ok().and_then(|mut done| done.take()) {
+                    let _ = tx.send(Ok(result.into()));
+                }
+                let _ = self.ivars().guard.lock().ok().and_then(|mut guard| guard.take());
+                ACTIVE_SOURCE.with(|slot| {
+                    slot.borrow_mut().take();
+                });
+            }
+        }
+    );
+
+    impl FileDragSource {
+        fn new(
+            mtm: MainThreadMarker,
+            guard: DragGuard,
+            done: tokio::sync::oneshot::Sender<Result<String, String>>,
+        ) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(DragIvars {
+                done: Mutex::new(Some(done)),
+                guard: Mutex::new(Some(guard)),
+            });
+            unsafe { msg_send![super(this), init] }
+        }
+
+        fn finish(&self, result: Result<String, String>) {
+            if let Some(tx) = self.ivars().done.lock().ok().and_then(|mut done| done.take()) {
+                let _ = tx.send(result);
+            }
+            let _ = self.ivars().guard.lock().ok().and_then(|mut guard| guard.take());
+        }
+    }
+
+    pub(super) fn start(
+        app: &tauri::AppHandle,
+        paths: Vec<String>,
+        guard: DragGuard,
+        done: tokio::sync::oneshot::Sender<Result<String, String>>,
+    ) {
+        let mtm = match MainThreadMarker::new() {
+            Some(mtm) => mtm,
+            None => {
+                let _ = done.send(Err("Drag must start on the main thread".into()));
+                return;
+            }
+        };
+        let source = FileDragSource::new(mtm, guard, done);
+        match begin_file_drag(app, &paths, &source) {
+            Ok(()) => {
+                ACTIVE_SOURCE.with(|slot| {
+                    *slot.borrow_mut() = Some(source);
+                });
+            }
+            Err(error) => source.finish(Err(format!("Could not drag these files: {error}"))),
+        }
+    }
+
+    fn begin_file_drag(
+        app: &tauri::AppHandle,
+        paths: &[String],
+        source: &FileDragSource,
+    ) -> Result<(), String> {
+        let window = app
+            .get_webview_window("main")
+            .ok_or("Pepper window unavailable")?;
+        let ns_window = window.ns_window().map_err(|e| e.to_string())?;
+        if ns_window.is_null() {
+            return Err("Pepper window unavailable".into());
+        }
+        unsafe {
+            let ns_window: &objc2_app_kit::NSWindow = &*ns_window.cast();
+            let view: Retained<NSView> = ns_window
+                .contentView()
+                .ok_or("Pepper content view unavailable")?;
+            let ns_app = NSApplication::sharedApplication(
+                MainThreadMarker::new().ok_or("Drag must start on the main thread")?,
+            );
+            let event: Retained<NSEvent> = ns_app
+                .currentEvent()
+                .or_else(|| {
+                    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                        NSEventType::LeftMouseDragged,
+                        NSPoint::new(0.0, 0.0),
+                        NSEventModifierFlags::empty(),
+                        0.0,
+                        ns_window.windowNumber(),
+                        None,
+                        0,
+                        1,
+                        1.0,
+                    )
+                })
+                .ok_or("Could not start a file drag")?;
+            let workspace = NSWorkspace::sharedWorkspace();
+            let mut items = Vec::new();
+            for path in paths {
+                let ns_path = NSString::from_str(path);
+                let url = NSURL::fileURLWithPath(&ns_path);
+                let writer = ProtocolObject::<dyn NSPasteboardWriting>::from_retained(url);
+                let item = NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), &writer);
+                let icon: Retained<NSImage> = workspace.iconForFile(&ns_path);
+                let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(32.0, 32.0));
+                let contents: &AnyObject = &*(&*icon as *const NSImage as *const AnyObject);
+                item.setDraggingFrame_contents(frame, Some(contents));
+                items.push(item);
+            }
+            let array = NSArray::from_retained_slice(&items);
+            let source_obj = ProtocolObject::<dyn NSDraggingSource>::from_ref(source);
+            let _session = view.beginDraggingSessionWithItems_event_source(&array, &event, source_obj);
+            Ok(())
+        }
+    }
 }
 
 #[cfg(windows)]
