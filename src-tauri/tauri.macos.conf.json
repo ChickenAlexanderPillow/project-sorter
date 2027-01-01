@@ -35,9 +35,7 @@
       "resources/media-tools/*",
       "resources/darwin-media-tools/*",
       "resources/audio/*",
-      "resources/camera-sync/README.md",
-      "resources/camera-sync/bin/*",
-      "resources/camera-sync/python/**/*"
+      "resources/camera-sync/"
     ],
     "createUpdaterArtifacts": true,
     "icon": [
