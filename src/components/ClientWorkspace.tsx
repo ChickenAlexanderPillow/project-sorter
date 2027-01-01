@@ -4,7 +4,7 @@ import { ThumbnailEditor } from '../thumbnail/Editor';
 import { HelpLink } from "./Help";
 import type { ClientIdentity } from './clientIdentity';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { MessageSquareCheck, Video, HardDrive, Clapperboard } from 'lucide-react';
+import { Send, Video, HardDrive, Clapperboard } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { RetainedView } from './RetainedView';
 import { ClientFiles, type FileContextMenu } from './ClientFiles';
@@ -135,7 +135,7 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
     <nav className="cw-tabs cw-stage-tabs" role="tablist" aria-label="Client workspace">
       {showStudio&&<button type="button" id={`${id}-studio`} aria-current={stage==='studio'?'step':undefined} role="tab" aria-selected={tab==='studio'} aria-controls={`${id}-studio-panel`} onClick={()=>setTab('studio')}><Video size={15}/>Studio</button>}
       <button type="button" id={`${id}-files`} aria-current={stage==='files'?'step':undefined} role="tab" aria-selected={tab==='files'} aria-controls={`${id}-files-panel`} onClick={()=>setTab('files')}><Scissors size={15}/>Editing</button>
-      {approvalsOn&&<button type="button" id={`${id}-review`} aria-current={stage==='review'?'step':undefined} role="tab" aria-selected={tab==='review'} aria-controls={`${id}-review-panel`} onClick={()=>setTab('review')}><MessageSquareCheck size={15}/>Approval</button>}
+      {approvalsOn&&<button type="button" id={`${id}-review`} aria-current={stage==='review'?'step':undefined} role="tab" aria-selected={tab==='review'} aria-controls={`${id}-review-panel`} onClick={()=>setTab('review')}><Send size={15}/>Approval</button>}
       {(showThumbnail || tab==='thumbnail')&&<button type="button" id={`${id}-thumbnail`} aria-current={stage==='thumbnail'?'step':undefined} role="tab" disabled={!unlocked} title={unlocked||!approvalsOn?undefined:'Approve the latest version to unlock Delivery'} aria-controls={`${id}-thumbnail-panel`} aria-selected={tab==='thumbnail'} onClick={()=>setTab('thumbnail')}><ArrowUpRight size={15}/>Delivery</button>}
       {advancedMode&&driveVisited&&<button type="button" id={`${id}-drive`} role="tab" aria-selected={tab==='drive'} aria-controls={`${id}-drive-panel`} onClick={()=>setTab('drive')}><HardDrive size={15}/>Drive</button>}
     </nav>
