@@ -73,7 +73,7 @@ pub(crate) fn category_drag_paths(client_path: &Path, category: &str) -> Result<
     }
     let mut paths = Vec::new();
     for (_, relative) in category_roots(client_path, category)? {
-        let folder = client_path.join(relative);
+        let folder = crate::workspace::join_relative(client_path, &relative);
         if !folder.is_dir() { continue; }
         if category == "all" {
             for entry in std::fs::read_dir(&folder).map_err(|e| format!("Could not read {}: {e}", folder.display()))? {
@@ -163,7 +163,7 @@ fn list_assets(client_path: &Path, category: &str) -> Result<ClientAssets, Strin
     let mut folders = Vec::new();
     let mut truncated = false;
     for (label, relative) in roots {
-        let folder = client_path.join(relative);
+        let folder = crate::workspace::join_relative(client_path, &relative);
         let available = folder.is_dir();
         folders.push(AssetFolder {
             label: label.clone().into(),

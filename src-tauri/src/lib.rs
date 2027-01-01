@@ -3490,7 +3490,7 @@ async fn sort_files(
                 workspace_destinations.insert(route_key, destination.clone());
                 destination
             };
-            let dest_dir = client_path.join(destination_rel);
+            let dest_dir = workspace::join_relative(&client_path, &destination_rel);
             if !dry_run && ensured_dirs.insert(dest_dir.clone()) {
                 ensure_client_destination_dir(&client_path, &dest_dir)?;
             }

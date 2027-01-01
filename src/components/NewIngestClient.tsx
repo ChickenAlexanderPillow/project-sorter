@@ -3,12 +3,12 @@ import { NewClientForm } from "./NewClientForm";
 import { isHuddleClientType } from "./clientTypes";
 import { type HuddleTemplate } from "./InterviewTypeSelect";
 import { useProjectSeasons } from "./MariyaSeasonSelect";
-import type { WorkspaceClientType } from "./workspaceTypes";
+import type { WorkspaceClientType, WorkspaceFolderTemplate } from "./workspaceTypes";
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 
 export type CreateIngestClient = (name:string,mode:string,template:string,season?:string,sponsored?:boolean,identity?:ClientIdentity)=>Promise<void>;
-export function NewIngestClient({projectRoot,disabled,onCreate,clientTypes,defaultClientType}:{projectRoot:string;disabled:boolean;onCreate:CreateIngestClient;clientTypes:WorkspaceClientType[];defaultClientType:string}) {
+export function NewIngestClient({projectRoot,disabled,onCreate,clientTypes,defaultClientType,folderTemplates}:{projectRoot:string;disabled:boolean;onCreate:CreateIngestClient;clientTypes:WorkspaceClientType[];defaultClientType:string;folderTemplates?:WorkspaceFolderTemplate[]}) {
   const [open,setOpen]=useState(false),[mode,setMode]=useState('');
   const [template,setTemplate]=useState<HuddleTemplate>('VIDEO_CALL'),[creating,setCreating]=useState(false),[error,setError]=useState('');
   const [identity,setIdentity]=useState(() => identityFromName(""));
@@ -39,7 +39,7 @@ export function NewIngestClient({projectRoot,disabled,onCreate,clientTypes,defau
   };
   return <section className={`ig-new-client-card ${open?'open':''}`} aria-label="New client">
     {!open?<button className="ig-new-client-placeholder" disabled={disabled} onClick={()=>setOpen(true)}><Plus size={17}/><span>New client</span></button>:<NewClientForm
-      identity={identity} onIdentity={setIdentity} types={clientTypes} mode={mode} onMode={setMode}
+      identity={identity} onIdentity={setIdentity} types={clientTypes} folderTemplates={folderTemplates} mode={mode} onMode={setMode}
       template={template} onTemplate={setTemplate} sponsored={sponsored} onSponsored={setSponsored}
       seasons={seasons} creating={creating} disabled={disabled} error={error} onSubmit={submit}
       onCancel={()=>{setOpen(false);setIdentity(identityFromName(""));setSponsored(null);setMode(preferredMode);setError('');setTemplate('VIDEO_CALL');}}

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  enabledFolderPaths,
   findProjectProfile,
   findWorkspaceProject,
   joinWorkspacePath,
@@ -45,6 +46,22 @@ test("shows video types for an uncatalogued Mac folder such as ICE Test", () => 
   const profile = findProjectProfile(config, project);
   assert.equal(profile?.id, "fallback");
   assert.deepEqual(profileClientTypes(config, profile).map((type) => type.id), ["exhibitor", "huddle"]);
+});
+
+test("shows the selected type folder structure with portable separators", () => {
+  const paths = enabledFolderPaths(
+    [{
+      id: "standard",
+      name: "Standard Pepper folders",
+      folders: [
+        { id: "media", path: "01_MEDIA", purpose: "media", enabled: true, required: true },
+        { id: "proxy", path: "01_MEDIA\\010_VIDEO_PROXY", purpose: "video_proxy", enabled: true, required: false },
+        { id: "hidden", path: "01_MEDIA/080_MISCELLANEOUS", purpose: "misc", enabled: false, required: false },
+      ],
+    }],
+    config.clientTypes[0],
+  );
+  assert.deepEqual(paths, ["01_MEDIA", "01_MEDIA/010_VIDEO_PROXY"]);
 });
 
 test("joins preview paths with the workspace separator", () => {

@@ -3623,7 +3623,7 @@ export default function App() {
         <IngestWorkspace key={root} visible={ingestOpen&&root===projectRoot}
           onBackgroundError={error=>notify(fileContext(root)+' - '+error,'error')}
           onOrganised={()=>{if(projectRootRef.current===root)void refreshClients(root,false,true).catch(console.error);}}
-          computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
+          computerNames={computerNames.names} currentMachine={computerNames.machine} projectRoot={root} projectTitle={formatProjectName(root.split(/[\\/]/).filter(Boolean).slice(-1)[0] || "Import media")} clients={clients} clientTypes={projectClientTypes} folderTemplates={workspaceConfig?.folderTemplates} defaultClientType={defaultProjectClientType} onActivityChange={trackIngest} onBack={()=>setIngestOpen(false)} onCreateClient={async(name,clientMode,template,season,sponsored,identity)=>{await invoke("create_client",{projectRoot,clientName:`${normalizeClientInput(name)}_${clientMode.toUpperCase()}`,clientType:clientMode,identity:identity??identityFromName(name),sponsored:sponsored??false,season:season||null,huddleTemplate:(workspaceConfig?.clientTypes.find(type=>type.id===clientMode)?.featureOptions.premiere_project?.length??0)>1?template:null,resourceMappings:workspaceLocalMappings});await refreshClients(undefined,false);}} />)}
       {!ingestOpen && <div className="app-content">
         <section className="panel">
           <div className="panel-project-root client-toolbar">
@@ -3829,7 +3829,7 @@ export default function App() {
               {showNewClientForm && <NewClientForm
                 project={activeProject && projectTitle(activeProject.name)}
                 identity={newIdentity} onIdentity={setNewIdentity}
-                types={projectClientTypes} mode={newClientType} onMode={setNewClientType}
+                types={projectClientTypes} folderTemplates={workspaceConfig?.folderTemplates} mode={newClientType} onMode={setNewClientType}
                 template={huddleTemplate} onTemplate={setHuddleTemplate}
                 sponsored={newClientSponsored} onSponsored={setNewClientSponsored}
                 seasons={projectSeasons} creating={creatingClient}

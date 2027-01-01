@@ -83,9 +83,6 @@ fn drive_kind(p: &Path) -> u32 {
     }
 }
 
-fn native_relative(relative: &str) -> String {
-    relative.replace('/', std::path::MAIN_SEPARATOR_STR)
-}
 fn remote_drive(p: &Path) -> bool {
     drive_kind(p) == 4
 }
@@ -169,7 +166,7 @@ impl Routes {
             let relative = crate::workspace::destination_for_client(client, key)?
                 .or_else(|| legacy.then(|| default.to_owned()))
                 .ok_or_else(|| format!("Enable {key} in this client's folder template first."))?;
-            let p = client.join(native_relative(&relative));
+            let p = crate::workspace::join_relative(client, &relative);
             if !p.starts_with(client)
                 || p.strip_prefix(client)
                     .unwrap()
@@ -201,7 +198,7 @@ impl Routes {
             {
                 let other = crate::workspace::destination_for_client(client, key)?
                     .unwrap_or_else(|| default.into());
-                let p = client.join(other);
+                let p = crate::workspace::join_relative(client, &other);
                 if [&raw, &clean]
                     .iter()
                     .any(|dir| dir.starts_with(&p) || p.starts_with(dir))

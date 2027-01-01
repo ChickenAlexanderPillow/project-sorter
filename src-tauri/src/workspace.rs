@@ -1586,6 +1586,19 @@ mod tests {
         )
         .unwrap();
         assert!(destination_for_client_in_config(&customized, "video_raw", None).is_err());
+
+        fs::write(
+            customized.join(".pepper-client.json"),
+            br#"{"schema_version":1,"folder_destinations":{"video_raw":"01_MEDIA\\020_VIDEO_RAW"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            destination_for_client_in_config(&customized, "video_raw", None).unwrap(),
+            Some("01_MEDIA/020_VIDEO_RAW".into()),
+            "Windows-saved destinations must resolve on Unix clients"
+        );
+        let joined = join_relative(&customized, "01_MEDIA\\020_VIDEO_RAW");
+        assert_eq!(joined, customized.join("01_MEDIA").join("020_VIDEO_RAW"));
     }
 
     #[test]

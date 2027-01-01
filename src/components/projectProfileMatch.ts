@@ -1,4 +1,4 @@
-import type { WorkspaceClientType, WorkspaceConfig, WorkspaceProfile, WorkspaceProject } from "./workspaceTypes";
+import type { WorkspaceClientType, WorkspaceConfig, WorkspaceFolderTemplate, WorkspaceProfile, WorkspaceProject } from "./workspaceTypes";
 
 /** Compare workspace and project paths with either separator, ignoring case. */
 export function normalizeProjectPath(path: string) {
@@ -50,6 +50,15 @@ export function profileClientTypes(config: WorkspaceConfig | null | undefined, p
   return profile.allowedClientTypeIds
     .map((id) => config.clientTypes.find((type) => type.id.toLowerCase() === id.toLowerCase()))
     .filter((type): type is WorkspaceClientType => Boolean(type));
+}
+
+/** Enabled folder paths for a client type, with either separator shown as `/`. */
+export function enabledFolderPaths(templates: WorkspaceFolderTemplate[] | undefined, type: WorkspaceClientType | undefined) {
+  if (!templates || !type) return [] as string[];
+  const template = templates.find((item) => item.id.toLowerCase() === type.folderTemplateId.toLowerCase());
+  return (template?.folders ?? [])
+    .filter((folder) => folder.enabled)
+    .map((folder) => folder.path.replace(/\\/g, "/"));
 }
 
 export function joinWorkspacePath(root: string, ...parts: string[]) {
