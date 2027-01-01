@@ -3,7 +3,7 @@ param(
   [Parameter(Mandatory = $true)][string]$InstallerArtifact,
   [Parameter(Mandatory = $true)][string]$Signature,
   [string]$ServerData = "update-server/data",
-  [string]$ServerHost = "DESKTOP-CALLUM"
+  [string]$ServerHost = "127.0.0.1"
 )
 
 $ErrorActionPreference = "Stop"
