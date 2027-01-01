@@ -36,6 +36,7 @@ Created under each client folder:
   - video-call `HUDDLE` clients copy the video-call Premiere template from the templates folder
   - When no templates folder is saved, Windows uses `Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj` and `Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj`
   - When no templates folder is saved on macOS, Pepper uses the matching files under `/Volumes/The Huddle/Templates`
+  - `PEPPER_TEMPLATE_STANDARD` and `PEPPER_TEMPLATE_VIDEO_CALL` replace those default template files for another site
   - Workspace settings → Templates can point Pepper at another folder and upload `.prproj` files into that folder
   - `MARIYAMEETS`, `SOCIAL`, and custom modes do not include a Premiere project
   - renames it to the client name, for example `DIGITAIN.prproj`
@@ -43,6 +44,17 @@ Created under each client folder:
 - `03_EXPORTS/APPROVAL/`
 - `04_FINAL/`
 - `Changelog.txt` is never deleted if present
+
+## Site paths
+
+Pepper keeps the current Huddle NAS layout unless an environment variable replaces it:
+
+- `PEPPER_WORKSPACE_ROOT` defaults to `Z:\The Huddle\Production` on Windows and `/Volumes/The Huddle/Production` on macOS
+- `PEPPER_TEMPLATE_STANDARD` defaults to the standard Huddle Premiere template
+- `PEPPER_TEMPLATE_VIDEO_CALL` defaults to the video-call Huddle Premiere template
+- `PEPPER_AUDIO_PACKAGE_SHARE` defaults to `\\NASPLUS\Vault\.pepper-packages\audio` on Windows and the mounted Mac package shares on macOS
+
+Empty values keep the Huddle preset. Workspace resource mappings still override the template files on a given computer.
 
 ## Development
 

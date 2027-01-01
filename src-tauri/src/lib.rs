@@ -45,6 +45,7 @@ mod nas_storage;
 mod media_tools;
 #[cfg(target_os = "macos")]
 mod macos_menu;
+mod site_defaults;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 struct ClientInfo {
@@ -237,11 +238,6 @@ struct FinalPromotionAttempt {
 
 const FINAL_PROMOTION_RECORD: &str = ".pepper-final.json";
 const FINAL_PROMOTION_ATTEMPT: &str = ".pepper-publish-attempt.json";
-const PRODUCTION_PROJECTS_ROOT: &str = if cfg!(windows) {
-    r"Z:\The Huddle\Production"
-} else {
-    "/Volumes/The Huddle/Production"
-};
 const APPROVAL_PROGRESS_STALE_AFTER: Duration = Duration::from_secs(300);
 const UNVERSIONED_EXPORT_HANDOFF_WINDOW: Duration = Duration::from_secs(600);
 
@@ -1903,7 +1899,7 @@ async fn workspace_discover(root: String) -> Result<workspace::WorkspaceDiscover
 
 #[tauri::command]
 fn default_workspace_root() -> String {
-    PRODUCTION_PROJECTS_ROOT.to_string()
+    site_defaults::workspace_root()
 }
 
 #[tauri::command]
@@ -3836,6 +3832,10 @@ pub fn run() {
                     let _ = runtime.accept_auth_callback(url.as_str());
                 }
             });
+            // Keep the packaged Huddle asset scope, and also allow the configured
+            // workspace so another site can preview media after an override.
+            app.asset_protocol_scope()
+                .allow_directory(site_defaults::workspace_root(), true)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

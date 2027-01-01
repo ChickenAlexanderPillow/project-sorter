@@ -22,30 +22,27 @@ pub fn hash(p: &Path) -> Result<String> {
     std::io::copy(&mut fs::File::open(p).map_err(err)?, &mut h).map_err(err)?;
     Ok(format!("{:x}", h.finalize()))
 }
-// Use the UNC path so installation does not depend on a drive mapping or project.
-#[cfg_attr(not(windows), allow(dead_code))]
-const PACKAGE_SHARE: &str = r"\\NASPLUS\Vault\.pepper-packages\audio";
-#[cfg(not(windows))]
-#[cfg_attr(not(windows), allow(dead_code))]
-const MAC_PACKAGE_SHARES: &[&str] = &[
-    "/Volumes/Vault/.pepper-packages/audio",
-    "/Volumes/NASPLUS/Vault/.pepper-packages/audio",
-    "/Volumes/The Huddle/.pepper-packages/audio",
-];
-
+// The Huddle preset uses the UNC path on Windows so installation does not depend
+// on a drive mapping. macOS probes the mounted package shares. PEPPER_AUDIO_PACKAGE_SHARE
+// replaces that folder for another site.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn package_share() -> PathBuf {
+    if let Some(share) = crate::site_defaults::audio_package_share_override() {
+        return share;
+    }
     #[cfg(windows)]
     {
-        PathBuf::from(PACKAGE_SHARE)
+        PathBuf::from(crate::site_defaults::HUDDLE_AUDIO_PACKAGE_SHARE)
     }
     #[cfg(not(windows))]
     {
-        MAC_PACKAGE_SHARES
+        crate::site_defaults::MAC_HUDDLE_AUDIO_PACKAGE_SHARES
             .iter()
             .map(PathBuf::from)
             .find(|path| path.is_dir())
-            .unwrap_or_else(|| PathBuf::from(MAC_PACKAGE_SHARES[0]))
+            .unwrap_or_else(|| {
+                PathBuf::from(crate::site_defaults::MAC_HUDDLE_AUDIO_PACKAGE_SHARES[0])
+            })
     }
 }
 
@@ -62,15 +59,34 @@ fn install_source() -> Result<PathBuf> {
         return Ok(local);
     }
     if share.is_dir() {
-        return Err(format!("Audio package {VERSION} is missing from the NAS. Retry after it has been published."));
+        return Err(missing_package_message(&share));
     }
-    #[cfg(windows)]
-    {
-        Err("Audio package unavailable. Connect to NASPLUS\\Vault and try again.".into())
+    Err(unavailable_package_message(&share))
+}
+
+fn missing_package_message(share: &Path) -> String {
+    if crate::site_defaults::is_huddle_audio_package_share(share) {
+        format!(
+            "Audio package {VERSION} is missing from the NAS. Retry after it has been published."
+        )
+    } else {
+        format!(
+            "Audio package {VERSION} is missing from {}. Retry after it has been published.",
+            share.display()
+        )
     }
-    #[cfg(not(windows))]
-    {
-        Err("Audio package unavailable. Mount the NAS share and try again.".into())
+}
+
+fn unavailable_package_message(share: &Path) -> String {
+    if share == Path::new(crate::site_defaults::HUDDLE_AUDIO_PACKAGE_SHARE) {
+        "Audio package unavailable. Connect to NASPLUS\\Vault and try again.".into()
+    } else if crate::site_defaults::is_huddle_audio_package_share(share) {
+        "Audio package unavailable. Mount the NAS share and try again.".into()
+    } else {
+        format!(
+            "Audio package unavailable. Connect to {} and try again.",
+            share.display()
+        )
     }
 }
 

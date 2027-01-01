@@ -50,10 +50,10 @@ impl TemplateKind {
         }
     }
 
-    fn default_source(self) -> &'static str {
+    fn default_source(self) -> String {
         match self {
-            Self::Standard => CLIENT_TEMPLATE_PROJECT_SOURCE,
-            Self::VideoCall => CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE,
+            Self::Standard => crate::site_defaults::template_standard(),
+            Self::VideoCall => crate::site_defaults::template_video_call(),
         }
     }
 
@@ -318,6 +318,9 @@ mod tests {
 
     #[test]
     fn unsaved_location_keeps_the_platform_template_paths() {
+        let _lock = crate::site_defaults::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         assert_eq!(
             fallback_template_path(None, TemplateKind::Standard),
             PathBuf::from(CLIENT_TEMPLATE_PROJECT_SOURCE)
