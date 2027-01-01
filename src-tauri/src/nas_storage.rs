@@ -47,5 +47,23 @@ fn storage_for_path(path: &Path) -> Result<NasStorage, String> {
     let total_bytes = stat.f_blocks as u64 * stat.f_frsize as u64;
     let available_bytes = stat.f_bavail as u64 * stat.f_frsize as u64;
     let total_free = stat.f_bfree as u64 * stat.f_frsize as u64;
-    Ok(NasStorage { network: true, total_bytes, used_bytes: total_bytes.saturating_sub(total_free), available_bytes })
+    Ok(NasStorage {
+        network: crate::premiere_health::is_network_path(path),
+        total_bytes,
+        used_bytes: total_bytes.saturating_sub(total_free),
+        available_bytes,
+    })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_folders_are_not_reported_as_network_storage() {
+        let local = tempfile::tempdir().unwrap();
+        let storage = storage_for_path(local.path()).unwrap();
+        assert!(!storage.network);
+        assert!(storage.total_bytes > 0);
+    }
 }

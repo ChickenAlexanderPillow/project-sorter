@@ -378,13 +378,16 @@ mod unix_tests {
     }
 
     #[test]
-    fn volumes_paths_are_treated_as_network_projects() {
-        assert_eq!(drive_kind(Path::new("/Volumes/Vault/The Huddle/Production")), 4);
-        assert!(crate::premiere_health::is_network_path(Path::new(
-            "/Volumes/Vault/Client/mic.wav"
+    fn local_volume_paths_are_fixed_drives_until_the_mount_is_network() {
+        assert_eq!(drive_kind(Path::new("/Volumes/CallumDrive/Production")), 3);
+        assert!(!crate::premiere_health::is_network_path(Path::new(
+            "/Volumes/CallumDrive/Client/mic.wav"
         )));
         assert!(!crate::premiere_health::is_network_path(Path::new(
             "/Users/editor/Movies/clip.mp4"
+        )));
+        assert!(crate::premiere_health::is_network_path(Path::new(
+            "/Network/Servers/nas/mic.wav"
         )));
     }
 }
