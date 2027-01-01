@@ -33,6 +33,20 @@ test('synced preview splits video and audio and keeps offsets from the anchor', 
   assert.equal(preview.offsets['/rec.wav'], 0);
 });
 
+test('synced preview keeps every angle and sequential audio offset', () => {
+  const files = [file('/a.mov', 'video'), file('/b.mov', 'video'), file('/part-a.wav', 'audio'), file('/part-b.wav', 'audio')];
+  const preview = syncedPreviewMedia(report([
+    { path: '/a.mov', kind: 'video', time_offset: 0, standard_score: null, confidence: 'anchor' },
+    { path: '/b.mov', kind: 'video', time_offset: 0.2, standard_score: 16, confidence: 'likely' },
+    { path: '/part-a.wav', kind: 'audio', time_offset: 0, standard_score: 15, confidence: 'likely' },
+    { path: '/part-b.wav', kind: 'audio', time_offset: -2, standard_score: 15, confidence: 'likely' },
+  ], '/a.mov'), files);
+  assert.deepEqual(preview.videos.map(item => item.path), ['/a.mov', '/b.mov']);
+  assert.deepEqual(preview.audio.map(item => item.path), ['/part-a.wav', '/part-b.wav']);
+  assert.equal(preview.offsets['/b.mov'], 0.2);
+  assert.equal(preview.offsets['/part-b.wav'], -2);
+});
+
 test('media local time follows the shared clock minus the track offset', () => {
   assert.equal(mediaLocalTime(2, 0.4), 1.6);
   assert.equal(mediaLocalTime(0.2, 0.4), -0.2);
