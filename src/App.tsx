@@ -690,7 +690,7 @@ const ClientListRow = memo(function ClientListRow({
             items.push({ icon: VideoIcon, label: creatingStudio ? "Creating session\u2026" : "Create session", action: () => void handleQuickCreateSession(client), disabled: creatingStudio || clientIsCached || busy });
           }
         }
-        if (approvalMismatch && !published) {
+        if (approvalEligible && approvalMismatch && !published) {
           items.push({
             icon: RotateCw, label: "Regenerate approval with current companies",
             disabled: busy || exports.approval_in_progress,

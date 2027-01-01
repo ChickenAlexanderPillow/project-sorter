@@ -5,6 +5,7 @@ import {
   creationPreview,
   folderSuffix,
   interviewChoice,
+  approvalsEnabled,
   outputEnabled,
   profileOutputEnabled,
   setTypeOutput,
@@ -116,6 +117,15 @@ test("Turning approvals off keeps the rest of the type recipe and can be set on 
   };
   assert.equal(profileOutputEnabled(profile, huddle, "approval"), false);
   assert.equal(profileOutputEnabled(profile, huddle, "booking"), true);
+  const huddleConfig = {
+    ...config,
+    packId: "huddle",
+    profiles: [profile],
+    clientTypes: [next],
+  } as WorkspaceConfig;
+  assert.equal(approvalsEnabled(huddleConfig, null, "huddle", "Acme_HUDDLE"), false);
+  assert.equal(approvalsEnabled({ ...huddleConfig, clientTypes: [huddle] }, profile, "huddle", "Acme_HUDDLE"), false);
+  assert.equal(approvalsEnabled({ ...huddleConfig, clientTypes: [huddle] }, null, "huddle", "Acme_HUDDLE"), true);
 });
 
 test("Version 1 Huddle types still infer booking from the type id", () => {

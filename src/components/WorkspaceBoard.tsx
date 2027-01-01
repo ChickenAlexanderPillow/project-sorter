@@ -212,7 +212,7 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
       }
       const version = manual[path] ? null : done ? status.final_version
         : status.approval_progress_version ?? status.latest_version ?? status.final_version;
-      let percent = approvalCopyProgress(workspace,path,pool);
+      let percent = approvalOn ? approvalCopyProgress(workspace,path,pool) : null;
       let group = "Editing";
       let detail = "";
       if (publishing === path) {
@@ -222,17 +222,17 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
         group = "Published";
         detail = "Published manually";
         percent = null;
-      } else if (status.approval_in_progress || percent !== null) {
+      } else if (approvalOn && (status.approval_in_progress || percent !== null)) {
         const waiting = status.approval_progress_phase === "Waiting for approval" && percent === null;
         const reason = waiting ? approvalWaitReason(workspace,path,pool) : null;
         group = status.approval_progress_phase === "Clean export in progress" ? "Exporting"
           : reason === "Needs attention" ? "Needs attention" : reason ? "Waiting for worker" : "Rendering";
         detail = reason ?? status.approval_progress_phase ?? "";
       } else if (status.issue || status.publish_failed) {
-        group = "Needs attention";
+        group = approvalOn ? "Needs attention" : (status.latest_filename || pair ? "Ready to publish" : "Editing");
         detail = status.issue || "Publish failed";
       } else if (done) group = "Published";
-      else if (!approvalOn && (status.latest_filename || pair)) {
+      else if (!approvalOn && (status.latest_filename || pair || status.approval_in_progress)) {
         group = "Ready to publish";
       } else if (approvalOn && pair) {
         const decision = decisions[pair.key];

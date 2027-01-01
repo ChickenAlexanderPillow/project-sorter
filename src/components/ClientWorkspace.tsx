@@ -37,7 +37,7 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
     && (import.meta.env.DEV || native !== false);
   const deliveryAvailable = unlocked || deliveryPending;
   const openStudio = showStudio && studioRequest > (studioRequestsHandled.get(clientPath) ?? 0);
-  const workflowTab: Stage | undefined = exporting ? 'review'
+  const workflowTab: Stage | undefined = approvalsOn && exporting ? 'review'
     : unlocked ? 'thumbnail'
     : deliveryPending || (defaultTab === 'files' && showStudio) ? undefined
     : defaultTab;
@@ -136,7 +136,7 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
       {showStudio&&<button type="button" id={`${id}-studio`} aria-current={stage==='studio'?'step':undefined} role="tab" aria-selected={tab==='studio'} aria-controls={`${id}-studio-panel`} onClick={()=>setTab('studio')}><Video size={15}/>Studio</button>}
       <button type="button" id={`${id}-files`} aria-current={stage==='files'?'step':undefined} role="tab" aria-selected={tab==='files'} aria-controls={`${id}-files-panel`} onClick={()=>setTab('files')}><Scissors size={15}/>Editing</button>
       {approvalsOn&&<button type="button" id={`${id}-review`} aria-current={stage==='review'?'step':undefined} role="tab" aria-selected={tab==='review'} aria-controls={`${id}-review-panel`} onClick={()=>setTab('review')}><MessageSquareCheck size={15}/>Approval</button>}
-      {(showThumbnail || tab==='thumbnail')&&<button type="button" id={`${id}-thumbnail`} aria-current={stage==='thumbnail'?'step':undefined} role="tab" disabled={!unlocked} title={unlocked?undefined:'Approve the latest version to unlock Delivery'} aria-controls={`${id}-thumbnail-panel`} aria-selected={tab==='thumbnail'} onClick={()=>setTab('thumbnail')}><ArrowUpRight size={15}/>Delivery</button>}
+      {(showThumbnail || tab==='thumbnail')&&<button type="button" id={`${id}-thumbnail`} aria-current={stage==='thumbnail'?'step':undefined} role="tab" disabled={!unlocked} title={unlocked||!approvalsOn?undefined:'Approve the latest version to unlock Delivery'} aria-controls={`${id}-thumbnail-panel`} aria-selected={tab==='thumbnail'} onClick={()=>setTab('thumbnail')}><ArrowUpRight size={15}/>Delivery</button>}
       {advancedMode&&driveVisited&&<button type="button" id={`${id}-drive`} role="tab" aria-selected={tab==='drive'} aria-controls={`${id}-drive-panel`} onClick={()=>setTab('drive')}><HardDrive size={15}/>Drive</button>}
     </nav>
     <HelpLink topic={tab ?? defaultTab} />

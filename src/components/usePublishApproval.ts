@@ -25,14 +25,10 @@ export function usePublishApproval(
   const key = candidate?.key;
   const version = candidate?.clean.version;
   const localKey = "pepper.delivery.approved." + clientPath.toLowerCase();
-  const check = eligible && (expanded || (!!key && !published));
+  const check = eligible ? (expanded || (!!key && !published)) : expanded;
 
   useEffect(() => {
-    if (!eligible) {
-      setDecision(undefined);
-      setEnabled(false);
-      return;
-    }
+    if (!eligible) setDecision(undefined);
     if (!check) return;
     let active = true;
     setError("");
@@ -40,12 +36,10 @@ export function usePublishApproval(
     // Keep a confirmed decision for this exact pair while refreshing.
     setDecision(previous => previous?.key === key && previous?.approved ? previous : undefined);
     async function load() {
-      const native =
-        eligible &&
-        (await invoke<boolean>("thumbnail_editor", { clientPath, request: { action: "enabled" } }));
+      const native = await invoke<boolean>("thumbnail_editor", { clientPath, request: { action: "enabled" } });
       if (!active) return;
       setEnabled(native);
-      if (!key) return;
+      if (!eligible || !key) return;
       if (!native) {
         const approved = localStorage.getItem(localKey) === key;
         recordApproval(key, approved ? Number(localStorage.getItem(localKey + ".at")) : 0);
