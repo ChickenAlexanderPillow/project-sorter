@@ -27,22 +27,20 @@ pub fn hash(p: &Path) -> Result<String> {
 // replaces that folder for another site.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn package_share() -> PathBuf {
-    if let Some(share) = crate::site_defaults::audio_package_share_override() {
-        return share;
-    }
     #[cfg(windows)]
     {
-        PathBuf::from(crate::site_defaults::HUDDLE_AUDIO_PACKAGE_SHARE)
+        crate::site_defaults::audio_package_share()
     }
     #[cfg(not(windows))]
     {
+        if let Some(share) = crate::site_defaults::audio_package_share_override() {
+            return share;
+        }
         crate::site_defaults::MAC_HUDDLE_AUDIO_PACKAGE_SHARES
             .iter()
             .map(PathBuf::from)
             .find(|path| path.is_dir())
-            .unwrap_or_else(|| {
-                PathBuf::from(crate::site_defaults::MAC_HUDDLE_AUDIO_PACKAGE_SHARES[0])
-            })
+            .unwrap_or_else(crate::site_defaults::audio_package_share)
     }
 }
 

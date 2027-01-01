@@ -15,16 +15,6 @@ pub(crate) const DEFAULT_TEMPLATES_FOLDER: &str = if cfg!(windows) {
 pub(crate) const STANDARD_TEMPLATE_RELATIVE: &str =
     r"Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj";
 pub(crate) const VIDEO_CALL_TEMPLATE_RELATIVE: &str = r"Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj";
-pub(crate) const CLIENT_TEMPLATE_PROJECT_SOURCE: &str = if cfg!(windows) {
-    r"Z:\The Huddle\Templates\Copied_Huddle Master Template 2026_4K_2\Huddle Master Template 2026_4K_2.prproj"
-} else {
-    "/Volumes/The Huddle/Templates/Copied_Huddle Master Template 2026_4K_2/Huddle Master Template 2026_4K_2.prproj"
-};
-pub(crate) const CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE: &str = if cfg!(windows) {
-    r"Z:\The Huddle\Templates\Copied_Huddle Master Template Scenes Switching 2026 4K_1\Huddle Master Template Scenes Switching 2026 4K_1.prproj"
-} else {
-    "/Volumes/The Huddle/Templates/Copied_Huddle Master Template Scenes Switching 2026 4K_1/Huddle Master Template Scenes Switching 2026 4K_1.prproj"
-};
 
 const SETTINGS_FILE: &str = "premiere-templates.json";
 
@@ -318,25 +308,44 @@ mod tests {
 
     #[test]
     fn unsaved_location_keeps_the_platform_template_paths() {
+        struct Restore(Option<String>, Option<String>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => std::env::set_var("PEPPER_TEMPLATE_STANDARD", value),
+                    None => std::env::remove_var("PEPPER_TEMPLATE_STANDARD"),
+                }
+                match &self.1 {
+                    Some(value) => std::env::set_var("PEPPER_TEMPLATE_VIDEO_CALL", value),
+                    None => std::env::remove_var("PEPPER_TEMPLATE_VIDEO_CALL"),
+                }
+            }
+        }
+
         let _lock = crate::site_defaults::TEST_ENV_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        let _restore = Restore(
+            std::env::var("PEPPER_TEMPLATE_STANDARD").ok(),
+            std::env::var("PEPPER_TEMPLATE_VIDEO_CALL").ok(),
+        );
+        std::env::remove_var("PEPPER_TEMPLATE_STANDARD");
+        std::env::remove_var("PEPPER_TEMPLATE_VIDEO_CALL");
+        let standard = crate::site_defaults::HUDDLE_TEMPLATE_STANDARD;
+        let video_call = crate::site_defaults::HUDDLE_TEMPLATE_VIDEO_CALL;
         assert_eq!(
             fallback_template_path(None, TemplateKind::Standard),
-            PathBuf::from(CLIENT_TEMPLATE_PROJECT_SOURCE)
+            PathBuf::from(standard)
         );
         assert_eq!(
             fallback_template_path(Some("  "), TemplateKind::VideoCall),
-            PathBuf::from(CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE)
+            PathBuf::from(video_call)
         );
         let status = status_for(None);
         assert!(status.using_default);
         assert_eq!(status.location, DEFAULT_TEMPLATES_FOLDER);
-        assert_eq!(status.standard_path, CLIENT_TEMPLATE_PROJECT_SOURCE);
-        assert_eq!(
-            status.video_call_path,
-            CLIENT_SCENE_SWITCHING_TEMPLATE_SOURCE
-        );
+        assert_eq!(status.standard_path, standard);
+        assert_eq!(status.video_call_path, video_call);
     }
 
     #[test]
