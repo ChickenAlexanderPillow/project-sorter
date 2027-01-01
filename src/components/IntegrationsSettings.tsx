@@ -329,7 +329,8 @@ export function IntegrationsSettings({
         {selected === "templates" && <TemplatesIntegration />}
 
         {selected === "frameio" && <>
-          {!frameIoCredentialsReady && <p className="frameio-help">Frame.io is optional. Pepper runs without it. Add a Client ID and OAuth scopes only if you want review links.</p>}
+          {!frameIoCredentialsReady && <p className="frameio-help">Frame.io is optional. Pepper runs without it. Frame.io is off and local mode is active. Pepper creates the approval copy on this computer so you can upload that file yourself. Add a Client ID and OAuth scopes only if you want review links.</p>}
+          {frameIoCredentialsReady && !frameIoConfigured && <p className="frameio-help">Frame.io is off until an account and project are selected. Local mode is active, and Pepper still creates the approval copy on this computer.</p>}
           {frameIoCredentialsReady && frameIoAccounts.length === 0 && <div className="settings-actions integration-connect">
             <button type="button" className="ghost" disabled={!frameIoConfig.clientId || !frameIoConfig.scopes || frameIoLoadingChoices || frameIoAuthBusy} onClick={() => connectFrameIo()}>{frameIoAuthBusy ? "Waiting for Adobe..." : "Connect Adobe"}</button>
           </div>}

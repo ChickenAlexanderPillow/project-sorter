@@ -3153,6 +3153,10 @@ html.is-macos .topbar {
   width: 56px;
   justify-content: flex-end;
 }
+.frameio-inline-row:has(.frameio-icon-button:nth-child(2)) {
+  width: auto;
+  max-width: 84px;
+}
 
 .frameio-link-warning-modal {
   box-sizing: border-box;

@@ -17,6 +17,7 @@ import { approvalCandidate } from "./approvalCandidate";
 import { usePublishApproval } from "./usePublishApproval";
 import { approvalCopyProgress, approvalWaitReason } from "./approvalCopyProgress";
 import { approvalsEnabled } from "./workspaceRecipes";
+import { localApprovalBoardDetail, localApprovalBoardGroup } from "../localApproval";
 import { findProjectProfile, findWorkspaceProject } from "./projectProfileMatch";
 import type { WorkspaceConfig } from "./workspaceTypes";
 
@@ -40,6 +41,7 @@ type Props = {
     latestFrameIoBusy: boolean; latestFrameIoState?: string | null; approvalProgressPercent: number;
   };
   frameIoEnabled?: boolean;
+  localApproval?: boolean;
   onClientMenu?: (event: MouseEvent, client: ClientInfo, label: string) => void;
   visit: (project: Project, client: ClientInfo) => void;
 };
@@ -47,12 +49,12 @@ type Snapshot = { scanId: number; clients: ClientInfo[] };
 type Row = { project: Project; client: ClientInfo; label: string; metadata: string; version: number | null; percent: number | null; detail: string; activity?: Activity; sortTime?: Activity };
 const columns = [
   ["Editing", ["Editing", "Exporting"]],
-  ["Approval", ["Needs attention", "Send for review", "Waiting for worker", "Rendering", "Uploading", "Checking approval", "With client"]],
+  ["Approval", ["Needs attention", "Send for review", "Waiting for worker", "Rendering", "Uploading", "Checking approval", "Local review", "With client"]],
   ["Delivery", ["Ready to publish", "Publishing"]],
 ] as const;
 const groupIcons: Record<string, typeof Film | undefined> = {
   Exporting: Film, "Needs attention": TriangleAlert, "Waiting for worker": Pause,
-  Rendering: Clapperboard, Uploading: CloudUpload, "Checking approval": LoaderCircle,
+  Rendering: Clapperboard, Uploading: CloudUpload, "Checking approval": LoaderCircle, "Local review": Send,
   "With client": Link, Publishing: HardDriveUpload,
 };
 const BOARD_REFRESH_INTERVAL = 60_000;
@@ -168,7 +170,7 @@ function Decision({client, report, eligible}: {client: ClientInfo; report:(key:s
   return null;
 }
 
-export function WorkspaceBoard({order = "priority", active, opening, typeNames, workspaceConfig = null, currentRoot, currentClients, query, workspace, projects, manual, published, publishing, progress, pool, review, frameIoEnabled = false, onClientMenu, visit}: Props) {
+export function WorkspaceBoard({order = "priority", active, opening, typeNames, workspaceConfig = null, currentRoot, currentClients, query, workspace, projects, manual, published, publishing, progress, pool, review, frameIoEnabled = false, localApproval = false, onClientMenu, visit}: Props) {
   const approvalTimes = useApprovalTimes();
   const {snapshots, errors, loaded} = useBoardScan(projects, active, currentClients?.length ? currentRoot : "");
   const legacyRows = useMemo(() => import.meta.env.DEV && active
@@ -224,7 +226,7 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
         percent = null;
       } else if (approvalOn && (status.approval_in_progress || percent !== null)) {
         const waiting = status.approval_progress_phase === "Waiting for approval" && percent === null;
-        const reason = waiting ? approvalWaitReason(workspace,path,pool) : null;
+        const reason = waiting ? approvalWaitReason(workspace,path,pool, localApproval) : null;
         group = status.approval_progress_phase === "Clean export in progress" ? "Exporting"
           : reason === "Needs attention" ? "Needs attention" : reason ? "Waiting for worker" : "Rendering";
         detail = reason ?? status.approval_progress_phase ?? "";
@@ -240,11 +242,11 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
         group = frameIoEnabled && upload.latestFrameIoBusy ? "Uploading" : decision === "approved" ? "Ready to publish"
           : decision === "error" ? "Needs attention"
           : frameIoEnabled && upload.latestFrameIoState === "ready" ? "With client"
-          : decision ? (frameIoEnabled ? "Send for review" : "Checking approval") : "Checking approval";
+          : decision ? (frameIoEnabled ? "Send for review" : "Local review") : localApprovalBoardGroup(frameIoEnabled);
         if (frameIoEnabled && upload.latestFrameIoBusy) {
           percent = upload.approvalProgressPercent;
           detail = "Uploading";
-        } else if (!decision) detail = "Checking approval";
+        } else if (!decision) detail = localApprovalBoardDetail(frameIoEnabled) ?? "Checking approval";
       } else if (approvalOn && status.approval_versions.length) group = "Needs attention";
       const target = groups.get(group) ?? [];
       const timed = {...status, ...(status.edit_ms === undefined && editTimes.get(path)), draft_ms: draftTime(path, status.draft_ms)};
@@ -287,7 +289,7 @@ export function WorkspaceBoard({order = "priority", active, opening, typeNames, 
           <span><strong>{label}</strong><small>{metadata}</small></span>
           {activity && <span className="wb-activity"><History size={13} aria-hidden="true"/><span>{activity.event}</span><ActivityTime activity={activity}/></span>}
           {opening === client.path ? <LoaderCircle className="spin" size={15} aria-label="Opening client"/>
-            : ["Rendering","Uploading","Exporting","Publishing","Checking approval"].includes(group)
+            : ["Rendering","Uploading","Exporting","Publishing","Checking approval","Local review"].includes(group)
             ? <span className="ps-meter" data-moving={percent===null}><i style={{width:(percent??32)+"%"}}/></span>
             : archive ? <small className="wb-published-status" aria-label={version == null ? detail : "Published V" + version}>
                 <Check size={16} aria-hidden="true"/>

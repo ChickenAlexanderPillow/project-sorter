@@ -185,13 +185,14 @@ Export the clean video to the client's **03_EXPORTS** folder. Wait for the revie
 1. Expand the client and choose **Approval → Main video**. Choose **Clips** to inspect available short edits.
 2. Check **Latest** and the version number. Select an older version to compare edits. When no approvals exist, Approval may display a published final instead.
 3. Play the entire approval. Check the opening, ending, sound and review markings. Right-click the player to **Copy timecode** for a change request.
+4. If Frame.io is off, Approval says **Frame.io is off. Local mode is active.** Copy the file path or open the approval folder, then upload that copy yourself.
 
 > **Check before sharing** An approval copy being ready means it can be reviewed. Confirm the client's decision separately before publishing.
 
 ## Frame.io links
 <!-- frameio -->
 
-Frame.io is optional. Pepper runs without it. If you use review links, go to **Approval → Main video**. Check the client and play the latest version before sharing it. To connect Frame.io, open **Settings → Integrations**, choose **Frame.io**, add the Adobe Client ID and scopes, then choose the account and project.
+Frame.io is optional. Pepper runs without it. When Frame.io is off, local mode is active: Pepper still creates the approval copy, and you upload that file yourself. If you use review links, go to **Approval → Main video**. Check the client and play the latest version before sharing it. To connect Frame.io, open **Settings → Integrations**, choose **Frame.io**, add the Adobe Client ID and scopes, then choose the account and project.
 
 ### Send for review
 
@@ -410,7 +411,7 @@ Check the export finished in the correct folder. Wait for approval processing, r
 The next version may still be **Exporting** or **Rendering**. The previous version stays available while you wait. Check the number beside the new copy before sharing it.
 
 ### Why is the Frame.io link missing?
-Confirm the active project and connection. Wait until upload activity ends. If the upload finished but the link failed, choose **Send for review** again on the same version. Check the latest version for a reused link.
+If Frame.io is off, local mode is active and Pepper does not create a review link. Copy the approval file path or open the approval folder, then upload that copy yourself. If Frame.io is connected, confirm the active project and connection. Wait until upload activity ends. If the upload finished but the link failed, choose **Send for review** again on the same version. Check the latest version for a reused link.
 
 ### How do I copy a review link that already exists?
 Open **Approval → Main video** and find **Shared**. The chain opens the review. The two squares copy the link. A tick confirms you can paste it into a message.

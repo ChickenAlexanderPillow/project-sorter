@@ -20,8 +20,9 @@ export function approvalCopyProgress(
 export function approvalWaitReason(
   root: string, clientPath: string,
   pool?: { mode: string | null; ready: boolean; jobs: ApprovalJob[]; workers: { availability: string }[] },
+  local = false,
 ): string | null {
-  if (!pool?.mode) return "Pool unavailable";
+  if (!pool?.mode) return local ? null : "Pool unavailable";
   const jobs = pool.jobs.filter(j => j.client && pathKey(root + "/" + j.client) === pathKey(clientPath));
   if (jobs.some(j => j.state === "claimed")) return null;
   if (jobs.some(j => ["failed", "needs-review"].includes(j.state))) return "Needs attention";

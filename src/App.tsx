@@ -43,7 +43,7 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { PlaybackVideoPlayer } from "./components/usePlaybackSrc";
 import { joinFsPath } from "./components/fsPath";
 import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
-import { ArrowUpDown, ArrowUpRight, Bell, Columns3, List, Clapperboard, CloudUpload, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, ArrowUpRight, Bell, Columns3, Copy, List, Clapperboard, CloudUpload, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
 import { isNativeFileDragActive } from "./components/nativeFileDrag";
@@ -69,6 +69,7 @@ import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { projectTitle } from "./components/projectTitle";
 import { WorkspaceBoard } from "./components/WorkspaceBoard";
 import { frameIoConfigured as isFrameIoConfigured, frameIoCredentialsConfigured } from "./frameIoConfig";
+import { approvalCopyPath, approvalFolderPath } from "./localApproval";
 import "./components/WorkspaceBoard.css";
 import "./components/ClientCompact.css";
 import { PublishMotion } from "./components/PublishMotion";
@@ -840,7 +841,7 @@ const ClientListRow = memo(function ClientListRow({
         expansion={expansion}
         onRetryingChange={setRetryingDelivery}
         latestSelected={!!latestApprovalVersion && selectedApprovalPath === latestApprovalPath}
-        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>notify(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} workspaceConfig={workspaceConfig} projectProfile={projectProfile} approvalEligible={approvalEligible} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?`${client.path.replace(/[\\/]+$/, "")}\\04_FINAL\\${exports.final_filename}`:null}>
+        driveRequest={driveRequest} projectTemplates={projectTemplates} sponsored={client.sponsored} clean={candidate?.clean} thumbnailRequest={thumbnailRequest} onDelivered={()=>void refreshClients(projectRoot,false,true,false,[client.name]).catch(e=>notify(String(e),"error"))} onIdentitySaved={actions.onIdentitySaved} identity={client.identity ?? (client.status !== "Not a client" ? fallbackIdentity : null)} studioRequest={studioRequest} key={client.path} projectRoot={projectRoot} clientPath={client.path} clientType={client.client_type} huddleTemplate={client.huddle_template} workspaceConfig={workspaceConfig} projectProfile={projectProfile} approvalEligible={approvalEligible} advancedMode={advancedMode && client.status !== "Not a client"} onContextMenu={openPepperContextMenu} exporting={exports.approval_in_progress} reviewDefault={sortedApprovalVersions.length>0||published} hasApprovals={sortedApprovalVersions.length>0} clipPublishStates={clipPublishStates} publishDisabled={Boolean(busy || (publishingClientPath && !Object.keys(clipPublishStates).length))} onPublishClip={clip=>handlePublishClip(client,clip)} mainPublished={Boolean(exports.final_filename)} finalPath={published&&exports.final_filename?joinFsPath(client.path, "04_FINAL", exports.final_filename):null} frameIoConfigured={frameIoConfigured} latestApprovalPath={latestApprovalPath} onCopyApprovalPath={() => { if (latestApprovalPath) copyFromContextMenu(latestApprovalPath, "File path"); }} onOpenApprovalFolder={() => void handleOpenFolder(approvalFolderPath(client.path))}>
       {approvalAction => !selectedApprovalVersion || !selectedApprovalPath ? (
         <div className="version-browser">
           <div className="export-preview approval-placeholder" aria-label="No playable approval version" />
@@ -905,7 +906,7 @@ const ClientListRow = memo(function ClientListRow({
               const versionFailed = !approvalIsBeingRendered && !versionBusy && !versionShareUrl
                 && Boolean(versionError || /fail|error/.test(versionRecord?.state ?? ""));
               const versionStatus = approvalIsBeingRendered ? versionProgress
-                : !frameIoConfigured ? null
+                : !frameIoConfigured ? (isLatest ? "Local copy" : null)
                   : versionBusy ? frameIoUploadLabel
                     : versionFailed ? "Failed"
                       : versionShareUrl && !versionLinkDuplicatesLatest ? "Shared"
@@ -924,12 +925,12 @@ const ClientListRow = memo(function ClientListRow({
                     ...(frameIoConfigured && versionRecord && activeProject ? [{
                       label: "Remove from Frame.io",
                       separatorBefore: true,
-                      action: () => removeFrameIoUpload(`${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${approvalVersion.relative_path.replace(/[\\/]+/g, "\\")}`, client.name, activeProject.path, approvalVersion.version),
+                      action: () => removeFrameIoUpload(approvalCopyPath(client.path, approvalVersion.relative_path), client.name, activeProject.path, approvalVersion.version),
                     }] : []),
                     { label: "Copy version name", action: () => copyFromContextMenu(`V${approvalVersion.version}`, "Version name") },
                     { label: "Copy file name", action: () => copyFromContextMenu(approvalVersion.filename, "File name") },
-                    { label: "Copy file path", action: () => copyFromContextMenu(`${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${approvalVersion.relative_path.replace(/[\\/]+/g, "\\")}`, "File path") },
-                    { label: "Open file location", action: () => void handleOpenFileLocation(`${client.path.replace(/[\\/]+$/, "")}\\03_EXPORTS\\${approvalVersion.relative_path.replace(/[\\/]+/g, "\\")}`) },
+                    { label: "Copy file path", action: () => copyFromContextMenu(approvalCopyPath(client.path, approvalVersion.relative_path), "File path") },
+                    { label: "Open file location", action: () => void handleOpenFileLocation(approvalCopyPath(client.path, approvalVersion.relative_path)) },
                   ])}
                 >
                   <button
@@ -955,7 +956,7 @@ const ClientListRow = memo(function ClientListRow({
                     </time>}
                     {versionStatus && <span className={`version-state ${versionFailed ? "failed" : ""}`} title={versionError ?? undefined}>{versionStatus}</span>}
                   </button>
-                  {isLatest && latestApprovalPath && !approvalIsBeingRendered && ((approvalMismatch && !published) || frameIoConfigured) && (
+                  {isLatest && latestApprovalPath && !approvalIsBeingRendered && ((approvalMismatch && !published) || frameIoConfigured || !frameIoConfigured) && (
                     <div className="frameio-inline-row">
                       {approvalMismatch && !published && (
                         <button
@@ -1007,6 +1008,18 @@ const ClientListRow = memo(function ClientListRow({
                       {frameIoConfigured && latestFrameIoShareUrl ? (
                         <CopyReviewLinkButton url={latestFrameIoShareUrl} version={approvalVersion.version} onCopy={copyFrameIoShareLink} />
                       ) : null}
+                      {!frameIoConfigured && (
+                        <>
+                          <button type="button" className="frameio-icon-button" title="Copy file path" aria-label={`Copy V${approvalVersion.version} file path`}
+                            onClick={() => copyFromContextMenu(latestApprovalPath, "File path")}>
+                            <Copy size={15} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="frameio-icon-button" title="Open approval folder" aria-label="Open approval folder"
+                            onClick={() => void handleOpenFolder(approvalFolderPath(client.path))}>
+                            <FolderOpen size={15} aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                   {approvalEligible && isLatest && selected && approvalAction}
@@ -3752,6 +3765,7 @@ export default function App() {
             manual={manualPublishedPaths} published={isFinalised} publishing={publishingClientPath} progress={publishProgress}
             review={(client, copy) => reviewStatus(client, copy, frameIoProgress, frameIoBusyPath, frameIoConfig, frameIoConfigured)}
             frameIoEnabled={frameIoConfigured}
+            localApproval={!navigator.userAgent.includes("Windows")}
             pool={approvalPool} visit={(project,client) => {
               setSearch("");
               setExpandedClients(new Set());
@@ -3932,7 +3946,7 @@ export default function App() {
                   clipPublishStates={clipPublishStates}
                   publishProgress={publishProgress?.client_path === client.path ? publishProgress : null}
                   waitReason={client.export_status.approval_progress_phase === "Waiting for approval"
-                    ? approvalWaitReason(workspaceRoot, client.path, approvalPool) : null}
+                    ? approvalWaitReason(workspaceRoot, client.path, approvalPool, !navigator.userAgent.includes("Windows")) : null}
                   copyPercent={approvalCopyProgress(workspaceRoot, client.path, approvalPool)}
                   hoverClientRef={hoverClientRef}
                   workspaceTypeNames={workspaceTypeNames}

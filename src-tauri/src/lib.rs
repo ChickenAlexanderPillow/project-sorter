@@ -38,6 +38,7 @@ mod workspace;
 mod premiere_templates;
 mod background;
 mod render_pool;
+mod local_approval;
 #[cfg(windows)]
 mod pepper_update;
 mod computer_names;
@@ -312,7 +313,7 @@ fn has_adobe_export_intermediate(exports_dir: &Path) -> bool {
 
 // Match the Render Pool's MP4 intake and creation cutoff. Only live render
 // markers expire. A finished source can wait indefinitely for a worker.
-fn waiting_source(exports: &Path) -> Option<String> {
+pub(crate) fn waiting_source(exports: &Path) -> Option<String> {
     let cutoff = std::time::UNIX_EPOCH + Duration::from_secs(1_792_080_203);
     fs::read_dir(exports).ok()?.flatten().filter_map(|entry| {
         let path = entry.path();
@@ -623,7 +624,7 @@ fn is_video_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn versioned_stem(stem: &str) -> Result<(String, Option<u32>), String> {
+pub(crate) fn versioned_stem(stem: &str) -> Result<(String, Option<u32>), String> {
     let upper = stem.to_ascii_uppercase();
     let version_marker = upper.char_indices().rev().find_map(|(index, character)| {
         if character != 'V' || index == 0 {
@@ -2230,6 +2231,7 @@ async fn scan_project_root(
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(&project_root);
+        crate::local_approval::kick_project(root.clone());
         let partial = client_names.is_some();
         let requested_names: HashSet<String> =
             client_names.unwrap_or_default().into_iter().collect();
@@ -2465,6 +2467,7 @@ async fn scan_approval_progress(
         if !root.is_dir() {
             return Err("Project root is not a directory".to_string());
         }
+        crate::local_approval::kick_project(root.clone());
         let season_names = if workspace::season_support_available(&root).unwrap_or(false) {
             mariya_meets_seasons(&root).unwrap_or_default()
         } else {
@@ -2954,6 +2957,7 @@ fn set_watch_root_sync(
     state.watcher = Some(watcher);
     state.stop_tx = Some(stop_tx);
     state.thread = Some(handle);
+    crate::local_approval::kick_project(root_canon);
     Ok(())
 }
 
@@ -3033,7 +3037,9 @@ async fn request_approval_identity_refresh(client_path:String)->Result<(),String
         let source=if pending.is_file(){format!("APPROVAL/PENDING/{filename}")}else if exports.join(&filename).is_file(){filename}else{return Err("The original clean export is unavailable".into())};
         let marker=exports.join(".pepper-approval-refresh.json");
         let mut file=fs::OpenOptions::new().write(true).create_new(true).open(marker).map_err(|e|format!("An approval refresh is already pending or cannot be requested ({e})"))?;
-        file.write_all(&serde_json::to_vec(&serde_json::json!({"request_id":uuid::Uuid::new_v4().to_string(),"source":source})).map_err(|e|e.to_string())?).and_then(|_|file.sync_all()).map_err(|e|e.to_string())
+        file.write_all(&serde_json::to_vec(&serde_json::json!({"request_id":uuid::Uuid::new_v4().to_string(),"source":source})).map_err(|e|e.to_string())?).and_then(|_|file.sync_all()).map_err(|e|e.to_string())?;
+        crate::local_approval::kick_client(root);
+        Ok(())
     }).await?
 }
 

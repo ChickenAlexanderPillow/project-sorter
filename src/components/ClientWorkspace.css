@@ -1083,3 +1083,8 @@ dialog.cf-move{margin:auto;padding:0;width:min(440px,95vw);color:#ddd;font-size:
   max-width:56px;
   flex-wrap:wrap;
 }
+.cw-local-approval{margin:0 0 12px;padding:10px 12px;border-radius:var(--pepper-radius-card);background:#2a2a2a;color:#cfcfcf}
+.cw-local-approval strong{display:block;font-size:12px;font-weight:600;color:#eee}
+.cw-local-approval p{margin:6px 0 10px;font-size:11px;color:#aaa}
+.cw-local-approval-actions{display:flex;flex-wrap:wrap;gap:8px}
+.cw-local-approval-actions .ghost{display:inline-flex;align-items:center;gap:6px}

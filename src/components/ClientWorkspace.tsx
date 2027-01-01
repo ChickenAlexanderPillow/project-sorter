@@ -1,5 +1,5 @@
 import type { usePublishApproval } from './usePublishApproval';
-import { ArrowUpRight, CheckCheck, CircleCheck, LoaderCircle, Scissors } from 'lucide-react';
+import { ArrowUpRight, CheckCheck, CircleCheck, Copy, FolderOpen, LoaderCircle, Scissors } from 'lucide-react';
 import { ThumbnailEditor } from '../thumbnail/Editor';
 import { HelpLink } from "./Help";
 import type { ClientIdentity } from './clientIdentity';
@@ -18,11 +18,12 @@ import { useClientClips, type ClientClip } from './useClientClips';
 import { isVideoCallHuddle } from './gangPreview';
 import { approvalsEnabled, outputEnabled, studioSessionApplies, typeByIdOrSuffix } from './workspaceRecipes';
 import type { WorkspaceConfig, WorkspaceProfile } from './workspaceTypes';
+import { LOCAL_APPROVAL_MODE_DETAIL, LOCAL_APPROVAL_MODE_TITLE } from '../localApproval';
 
 type Stage = 'studio' | 'files' | 'review' | 'thumbnail' | 'drive';
 const studioRequestsHandled = new Map<string, number>();
 
-export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=0,projectTemplates,sponsored,clean,thumbnailRequest,onDelivered,onRetryingChange,onIdentitySaved,identity, projectRoot,clientPath,exporting,reviewDefault,hasApprovals,finalPath,mainPublished=false,publishDisabled=false,clipPublishStates,onPublishClip,clientType,huddleTemplate,studioRequest=0,advancedMode=false,workspaceConfig=null,projectProfile=null,approvalEligible,children,onContextMenu}:{approval:ReturnType<typeof usePublishApproval>;expansion:number;latestSelected:boolean;driveRequest?:number;projectTemplates?:Record<string,string>;sponsored?:boolean;clean?:{version:number;filename:string;relative_path:string;size?:number|null;added_at:string};thumbnailRequest?:number;onDelivered?:()=>void;onRetryingChange?:(retrying:boolean)=>void;projectRoot:string;clientPath:string;identity?:ClientIdentity|null; onIdentitySaved:(path:string,identity:ClientIdentity)=>void;exporting:boolean;reviewDefault:boolean;hasApprovals:boolean;finalPath?:string|null;mainPublished?:boolean;publishDisabled?:boolean;clipPublishStates:Record<string,"Queued"|"Publishing">;onPublishClip:(clip:ClientClip)=>Promise<void>;clientType?:string|null;huddleTemplate?:string|null;studioRequest?:number;advancedMode?:boolean;workspaceConfig?:WorkspaceConfig|null;projectProfile?:WorkspaceProfile|null;approvalEligible?:boolean;children:(approvalAction:ReactNode)=>ReactNode;onContextMenu:FileContextMenu}){
+export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=0,projectTemplates,sponsored,clean,thumbnailRequest,onDelivered,onRetryingChange,onIdentitySaved,identity, projectRoot,clientPath,exporting,reviewDefault,hasApprovals,finalPath,mainPublished=false,publishDisabled=false,clipPublishStates,onPublishClip,clientType,huddleTemplate,studioRequest=0,advancedMode=false,workspaceConfig=null,projectProfile=null,approvalEligible,children,onContextMenu,frameIoConfigured=true,latestApprovalPath=null,onCopyApprovalPath,onOpenApprovalFolder}:{approval:ReturnType<typeof usePublishApproval>;expansion:number;latestSelected:boolean;driveRequest?:number;projectTemplates?:Record<string,string>;sponsored?:boolean;clean?:{version:number;filename:string;relative_path:string;size?:number|null;added_at:string};thumbnailRequest?:number;onDelivered?:()=>void;onRetryingChange?:(retrying:boolean)=>void;projectRoot:string;clientPath:string;identity?:ClientIdentity|null; onIdentitySaved:(path:string,identity:ClientIdentity)=>void;exporting:boolean;reviewDefault:boolean;hasApprovals:boolean;finalPath?:string|null;mainPublished?:boolean;publishDisabled?:boolean;clipPublishStates:Record<string,"Queued"|"Publishing">;onPublishClip:(clip:ClientClip)=>Promise<void>;clientType?:string|null;huddleTemplate?:string|null;studioRequest?:number;advancedMode?:boolean;workspaceConfig?:WorkspaceConfig|null;projectProfile?:WorkspaceProfile|null;approvalEligible?:boolean;children:(approvalAction:ReactNode)=>ReactNode;onContextMenu:FileContextMenu;frameIoConfigured?:boolean;latestApprovalPath?:string|null;onCopyApprovalPath?:()=>void;onOpenApprovalFolder?:()=>void}){
   const recipe=typeByIdOrSuffix(workspaceConfig, clientType, clientPath.split(/[\\/]/).pop());
   const showStudio=isVideoCallHuddle(clientType,huddleTemplate, studioSessionApplies(recipe, huddleTemplate));
   const type=(clientType||parseClientLabel(clientPath.split(/[\\/]/).pop()||'').type||'').toUpperCase();
@@ -158,6 +159,14 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
         </nav>
         </div>
         {(approval.error || error)&&hasApprovals&&<div className="cf-error" role="alert">{approval.error || error}</div>}
+        {!frameIoConfigured&&<div className="cw-local-approval" role="status">
+          <strong>{LOCAL_APPROVAL_MODE_TITLE}</strong>
+          <p>{LOCAL_APPROVAL_MODE_DETAIL}</p>
+          <div className="cw-local-approval-actions">
+            <button type="button" className="ghost" disabled={!latestApprovalPath} onClick={()=>onCopyApprovalPath?.()}><Copy size={13}/> Copy file path</button>
+            <button type="button" className="ghost" onClick={()=>onOpenApprovalFolder?.()}><FolderOpen size={13}/> Open approval folder</button>
+          </div>
+        </div>}
         <RetainedView active={reviewTab==='main'||!clips.length} id={`${id}-review-main-panel`} labelledBy={`${id}-review-main`}>
           {!hasApprovals&&finalPath?<div className="cw-final-preview" onContextMenu={event=>onContextMenu(event,'Published final',[{label:'Open file location',action:()=>{void invoke('open_file_location',{path:finalPath}).catch(error=>setError(String(error)));}}])}><header><span>Published final</span></header><SourceMediaPreview path={finalPath} name={finalPath.split(/[\\/]/).pop()}/>{error&&<div className="cf-error" role="alert">{error}</div>}</div>:children(approvalAction)}
         </RetainedView>
