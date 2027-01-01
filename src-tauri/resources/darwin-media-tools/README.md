@@ -6,6 +6,8 @@ bundle these files.
 
 These Mach-O binaries are resolved by `scripts/fetch-macos-media-tools.sh`
 and verified by checksum at runtime. They are not stored in Git.
+The same script also installs the bundled camera-sync helper under
+`resources/camera-sync` and places FFmpeg on the helper PATH.
 
 | File | SHA-256 |
 | --- | --- |

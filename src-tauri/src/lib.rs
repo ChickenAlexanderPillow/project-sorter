@@ -3869,6 +3869,7 @@ pub fn run() {
             use tauri_plugin_deep_link::DeepLinkExt;
             #[cfg(windows)]
             app.deep_link().register_all()?;
+            camera_sync::prepare_runtime();
             #[cfg(target_os = "macos")]
             macos_menu::install(app)?;
             let app_handle = app.handle().clone();

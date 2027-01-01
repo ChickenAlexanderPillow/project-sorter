@@ -36,6 +36,9 @@ dist-ssr
 /src-tauri/resources/approvals/
 /src-tauri/resources/darwin-media-tools/ffprobe-darwin-*
 /src-tauri/resources/darwin-media-tools/ffmpeg-darwin-*
+/src-tauri/resources/camera-sync/python/
+/src-tauri/resources/camera-sync/bin/ffmpeg
+/src-tauri/resources/camera-sync/bin/ffprobe
 /src-tauri/approval-manifest.json
 /tools/render-pool/bin/
 /tools/render-pool/obj/

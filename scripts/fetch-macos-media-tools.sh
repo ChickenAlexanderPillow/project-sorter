@@ -44,3 +44,29 @@ for name, digest in expected.items():
         raise SystemExit(f"{name} checksum mismatch: {actual}")
     print(f"{name} {actual}")
 PY
+
+# Install the bundled camera-sync helper and the FFmpeg names it expects.
+sync_root="$root/src-tauri/resources/camera-sync"
+sync_bin="$sync_root/bin"
+sync_python="$sync_root/python"
+mkdir -p "$sync_bin" "$sync_python"
+chmod 755 "$sync_bin/audio-offset-finder"
+
+if [ "$(uname -s)" = "Darwin" ]; then
+  arch="$(uname -m)"
+  if [ "$arch" = "arm64" ] || [ "$arch" = "aarch64" ]; then
+    install -m 755 "$dest/ffmpeg-darwin-arm64" "$sync_bin/ffmpeg"
+    install -m 755 "$dest/ffprobe-darwin-arm64" "$sync_bin/ffprobe"
+  else
+    install -m 755 "$dest/ffmpeg-darwin-x64" "$sync_bin/ffmpeg"
+    install -m 755 "$dest/ffprobe-darwin-x64" "$sync_bin/ffprobe"
+  fi
+elif command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+  install -m 755 "$(command -v ffmpeg)" "$sync_bin/ffmpeg"
+  install -m 755 "$(command -v ffprobe)" "$sync_bin/ffprobe"
+fi
+
+python3 -m pip install --disable-pip-version-check --no-input --quiet --upgrade \
+  --target "$sync_python" "audio-offset-finder==0.5.5"
+"$sync_bin/audio-offset-finder" --help >/dev/null
+echo "camera-sync helper ready"

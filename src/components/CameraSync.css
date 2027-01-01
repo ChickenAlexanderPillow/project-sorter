@@ -1,17 +1,16 @@
 .cs-header-button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 28px;
   height: 28px;
   min-height: 28px;
   margin-left: 4px;
-  padding: 0 9px;
+  padding: 0;
   background: #2c2c2c;
   color: #ddd;
   border: 1px solid transparent;
   border-radius: var(--pepper-radius-control);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
 }
 .cs-header-button:hover { background: #393939; color: #fff; }
 .cs-header-button:focus-visible { outline: 1px solid var(--pepper-focus); outline-offset: 2px; }
@@ -46,7 +45,8 @@
   background: transparent;
   color: #888;
 }
-.cs-icon:hover { background: #303030; color: #ddd; }
+.cs-icon:hover:not(:disabled) { background: #303030; color: #ddd; }
+.cs-icon:disabled { opacity: .5; }
 .cs-run {
   display: inline-flex;
   align-items: center;

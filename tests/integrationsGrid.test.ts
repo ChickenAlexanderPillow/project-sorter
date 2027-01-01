@@ -9,9 +9,13 @@ test("Integrations opens as a connection grid instead of every panel at once", (
   assert.match(source, /integrations-grid/);
   assert.match(source, /Choose an integration to connect/);
   assert.match(source, /All integrations/);
-  for (const id of ["media", "templates", "frameio", "restream", "gmail", "audio"]) {
+  for (const id of ["media", "templates", "frameio", "restream", "gmail"]) {
     assert.match(source, new RegExp(`id: "${id}"`));
   }
+  assert.doesNotMatch(source, /id: "audio"/);
+  assert.doesNotMatch(source, /id: "sync"/);
+  assert.doesNotMatch(source, /Audio cleanup/);
+  assert.doesNotMatch(source, /AudioSetup/);
   assert.match(app, /<IntegrationsSettings/);
   assert.doesNotMatch(app, /<AudioSetup integration \/>/);
 });

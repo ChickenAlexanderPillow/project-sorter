@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Relocatable launcher for the bundled camera-sync helper."""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "python"))
+os.environ["PATH"] = HERE + os.pathsep + os.environ.get("PATH", "")
+os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+os.environ.setdefault("MPLBACKEND", "Agg")
+
+from audio_offset_finder.cli import run
+
+run()

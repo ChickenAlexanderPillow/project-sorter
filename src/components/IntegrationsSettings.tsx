@@ -1,15 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, AudioLines, Copy, FolderOpen, HardDrive, Link2, Mail, Radio, RefreshCw, TriangleAlert } from "lucide-react";
-import { AudioSetup } from "./AudioTools";
-import { setup as setupAudio, useAudio } from "./audioQueue";
+import { ArrowLeft, Copy, FolderOpen, HardDrive, Link2, Mail, Radio, RefreshCw, TriangleAlert } from "lucide-react";
 import { GmailBrand, IntegrationBrand } from "./IntegrationBrand";
 import { StudioMailSettings } from "./StudioMailSettings";
 import type { FrameIoConfig } from "../frameIoConfig";
 import "./IntegrationsSettings.css";
 
-export type IntegrationId = "media" | "templates" | "frameio" | "restream" | "gmail" | "audio";
+export type IntegrationId = "media" | "templates" | "frameio" | "restream" | "gmail";
 
 type NasStorage = { network: boolean; total_bytes: number; used_bytes: number; available_bytes: number };
 type FrameIoOption = { id: string; name: string; workspace_name: string | null };
@@ -183,7 +181,6 @@ export function IntegrationsSettings({
   const [templatesStatus, setTemplatesStatus] = useState<PremiereTemplatesStatus | null>(null);
   const [templatesFailed, setTemplatesFailed] = useState(false);
   const [mailStatus, setMailStatus] = useState<MailStatus | null>(null);
-  const { info: audioInfo, busy: audioBusy, setupError: audioError } = useAudio();
 
   useEffect(() => {
     if (!focus) return;
@@ -192,7 +189,6 @@ export function IntegrationsSettings({
   }, [focus, onFocusConsumed]);
 
   useEffect(() => {
-    void setupAudio();
     void invoke<PremiereTemplatesStatus>("get_premiere_templates_location").then((status) => {
       setTemplatesStatus(status);
       setTemplatesFailed(!status);
@@ -203,7 +199,6 @@ export function IntegrationsSettings({
 
   const mediaConnected = Boolean(nasStorage && nasStoragePath === workspaceRoot);
   const templatesConnected = Boolean(templatesStatus?.folderExists && templatesStatus.standardExists);
-  const audioConnected = Boolean(audioInfo?.installed && !audioInfo.disabled);
 
   const cards: {
     id: IntegrationId;
@@ -268,20 +263,6 @@ export function IntegrationsSettings({
         : mailStatus.configured ? { label: "Connected", tone: "ready" } : { label: "Not connected", tone: "idle" },
       action: mailStatus?.configured ? "Manage" : "Connect",
     },
-    {
-      id: "audio",
-      title: "Audio cleanup & sync",
-      description: "Install cleanup and sync tools on this computer.",
-      icon: <AudioLines size={18} aria-hidden="true" />,
-      status: audioBusy
-        ? { label: "Working", tone: "busy" }
-        : audioError ? { label: "Issue", tone: "issue" }
-        : audioInfo?.disabled ? { label: "Disabled", tone: "idle" }
-        : audioInfo?.updateAvailable ? { label: "Update required", tone: "issue" }
-        : audioConnected ? { label: "Installed", tone: "ready" }
-        : { label: "Not installed", tone: "idle" },
-      action: audioConnected ? "Manage" : "Connect",
-    },
   ];
 
   const current = cards.find((card) => card.id === selected);
@@ -290,7 +271,7 @@ export function IntegrationsSettings({
     return <div className="settings-integrations">
       <button type="button" className="integration-back" onClick={() => setSelected(null)}><ArrowLeft size={14} aria-hidden="true" /> All integrations</button>
       <section className="integration-provider" aria-labelledby={`integration-${selected}-title`}>
-        {selected !== "audio" && <header className="integration-heading">
+        <header className="integration-heading">
           {selected === "media" && <h4 className="integration-brand integration-brand-nas"><HardDrive size={18} aria-hidden="true" /><span id="integration-media-title">{mediaLocationTitle}</span></h4>}
           {selected === "templates" && <h4 id="integration-templates-title" className="integration-brand"><FolderOpen size={18} aria-hidden="true" /><span>Templates</span></h4>}
           {selected === "frameio" && <IntegrationBrand provider="frameio" />}
@@ -300,7 +281,7 @@ export function IntegrationsSettings({
             {current.status.tone === "issue" && <TriangleAlert size={12} aria-hidden="true" />}
             {current.status.label}
           </span>
-        </header>}
+        </header>
 
         {selected === "media" && <>
           <div className="integration-storage" aria-live="polite">
@@ -376,8 +357,6 @@ export function IntegrationsSettings({
         </>}
 
         {selected === "gmail" && <StudioMailSettings detail />}
-
-        {selected === "audio" && <AudioSetup integration />}
       </section>
     </div>;
   }

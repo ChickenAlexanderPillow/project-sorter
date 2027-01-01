@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { CircleAlert, FolderOpen, LoaderCircle, RefreshCw, X } from 'lucide-react';
 import './CameraSync.css';
@@ -29,6 +29,12 @@ type Report = {
 };
 
 const nameOf = (path: string) => path.split(/[\\/]/).pop() || path;
+const GENERIC_SYNC_FAILURE = 'Camera sync could not finish.';
+
+function publicSyncError(reason: unknown) {
+  const text = String(reason);
+  return /bbc|audio[- ]offset[- ]finder/i.test(text) ? GENERIC_SYNC_FAILURE : text;
+}
 
 export function CameraSyncPanel({
   projectRoot,
@@ -44,8 +50,8 @@ export function CameraSyncPanel({
   const headingId = useId();
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(true);
+  const started = useRef(false);
 
   async function run() {
     setBusy(true);
@@ -56,17 +62,23 @@ export function CameraSyncPanel({
       onSynced();
     } catch (reason) {
       setReport(null);
-      setError(String(reason));
+      setError(publicSyncError(reason));
     } finally {
       setBusy(false);
     }
   }
 
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void run();
+  }, [projectRoot, clientPath]);
+
   async function reveal(path: string) {
     try {
       await invoke('open_file_location', { path });
     } catch (reason) {
-      setError(String(reason));
+      setError(publicSyncError(reason));
     }
   }
 
@@ -75,20 +87,18 @@ export function CameraSyncPanel({
       <header className="cs-header">
         <h3 id={headingId}>Camera sync</h3>
         <div className="cs-header-actions">
-          <button type="button" className="cs-icon" aria-label="Close camera sync" onClick={onClose}>
-            <X size={14} />
-          </button>
           <button
             type="button"
-            className="cs-run"
+            className="cs-icon"
+            aria-label="Sync cameras again"
+            title="Sync cameras again"
             disabled={busy}
-            onClick={() => {
-              setAttempt(value => value + 1);
-              void run();
-            }}
+            onClick={() => void run()}
           >
             {busy ? <LoaderCircle size={14} className="cf-spin" /> : <RefreshCw size={14} />}
-            {report || error || attempt ? 'Sync again' : 'Sync cameras'}
+          </button>
+          <button type="button" className="cs-icon" aria-label="Close camera sync" onClick={onClose}>
+            <X size={14} />
           </button>
         </div>
       </header>
@@ -103,14 +113,7 @@ export function CameraSyncPanel({
             <CircleAlert size={15} />
             {error}
           </p>
-        ) : !report ? (
-          <div className="cs-empty">
-            <p>Timestamp overlap suggests camera and recorder pairs. Waveform matching then confirms or rejects each pair, trims to the recorder onset, and writes an OTIO cut into the edit folder.</p>
-            <button type="button" className="cs-run" onClick={() => void run()}>
-              Sync cameras
-            </button>
-          </div>
-        ) : (
+        ) : !report ? null : (
           <>
             <div className={`cs-result ${report.warnings.length || report.rejected.length ? 'attention' : 'healthy'}`}>
               <strong>
@@ -161,7 +164,7 @@ export function CameraSyncPanel({
               <div className="cs-reject" key={item.camera + item.recorder}>
                 Rejected {nameOf(item.camera)} against {nameOf(item.recorder)}
                 {item.standard_score != null ? ` · score ${item.standard_score.toFixed(2)}` : ''}
-                <small>{item.reason}</small>
+                <small>{publicSyncError(item.reason)}</small>
               </div>
             ))}
             {!!report.unpaired_cameras.length && (
@@ -176,8 +179,8 @@ export function CameraSyncPanel({
 
 export function CameraSyncButton({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" className="cs-header-button" title="Sync cameras to recorder" aria-label="Sync cameras to recorder" onClick={onClick}>
-      Sync cameras
+    <button type="button" className="cs-header-button" title="Sync cameras" aria-label="Sync cameras" onClick={onClick}>
+      <RefreshCw size={14} />
     </button>
   );
 }

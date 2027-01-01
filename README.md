@@ -110,13 +110,13 @@ Existing MSI installations need a one-time migration: close Pepper, run the new 
 
 Development mode shows a simulated update dialog on startup. **Check for updates** reopens it; the preview runs through download, verification, and completion without installing or restarting the app.
 
-The Windows build outputs an NSIS installer. A macOS build uses `src-tauri/tauri.macos.conf.json` and produces an `.app` and `.dmg`. Before a Mac package or `tauri dev` on macOS, fetch the bundled FFmpeg tools:
+The Windows build outputs an NSIS installer. A macOS build uses `src-tauri/tauri.macos.conf.json` and produces an `.app` and `.dmg`. Before a Mac package or `tauri dev` on macOS, fetch the bundled media tools. The same script silently installs the camera-sync helper Pepper uses:
 
 ```bash
 scripts/fetch-macos-media-tools.sh
 ```
 
-macOS microphone sync uses the bundled Python worker and does not need the Windows CUDA `PepperAudio.exe` package. Cleanup on a Mac needs Resemble Enhance on CPU or Metal. Distribution still needs an Apple Developer ID, code signing, and notarization; this repository does not contain those credentials.
+macOS microphone sync uses the bundled Python worker and does not need the Windows CUDA `PepperAudio.exe` package. Camera sync uses the helper installed by that script. Cleanup on a Mac needs Resemble Enhance on CPU or Metal. Distribution still needs an Apple Developer ID, code signing, and notarization; this repository does not contain those credentials.
 
 The build outputs native installers/bundles for Windows/macOS (no external runtime required).
 

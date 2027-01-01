@@ -1,5 +1,5 @@
 //! Camera-to-recorder sync for the Editing stage.
-//! Timestamp overlap only suggests pairs. BBC audio-offset-finder confirms them.
+//! Timestamp overlap only suggests pairs. Waveform matching confirms them.
 //! The microphone worker in `audio.rs` is unchanged and still owns mic-to-mic sync.
 
 use serde::Serialize;
@@ -115,20 +115,21 @@ impl OffsetFinder for CliFinder {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         hide_window(&mut command);
+        prepare_runtime();
+        command.env("PYTHONDONTWRITEBYTECODE", "1");
+        command.env("MPLBACKEND", "Agg");
         let output = run_command(command, FINDER_TIMEOUT).map_err(|error| {
             format!(
-                "audio-offset-finder failed for {} against {}: {error}",
-                camera.display(),
-                recorder.display()
+                "Could not compare {} with {}: {error}",
+                file_name(camera),
+                file_name(recorder)
             )
         })?;
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
-                "audio-offset-finder could not compare {} with {}: {}",
+                "Could not compare {} with {}.",
                 file_name(camera),
-                file_name(recorder),
-                stderr.trim()
+                file_name(recorder)
             ));
         }
         parse_finder_json(&String::from_utf8_lossy(&output.stdout))
@@ -141,6 +142,7 @@ pub async fn sync_camera_recordings(
     client_path: String,
 ) -> Result<CameraSyncReport, String> {
     crate::background::run(move || {
+        prepare_runtime();
         sync_client(
             &native_path(&project_root),
             &native_path(&client_path),
@@ -148,6 +150,7 @@ pub async fn sync_camera_recordings(
                 program: locate_finder()?,
             },
         )
+        .map_err(public_sync_failure)
     })
     .await?
 }
@@ -234,7 +237,7 @@ fn sync_client(
                 camera: path_string(&camera.path),
                 recorder: path_string(&recorder.path),
                 standard_score: None,
-                reason: error,
+                reason: public_sync_failure(error),
             }),
         }
     }
@@ -975,15 +978,15 @@ fn parse_finder_json(stdout: &str) -> Result<OffsetMatch, String> {
         .unwrap_or(stdout)
         .trim();
     let value: Value = serde_json::from_str(json_text)
-        .map_err(|_| format!("audio-offset-finder returned unreadable JSON: {stdout}"))?;
+        .map_err(|_| "Camera sync could not finish.".to_string())?;
     let time_offset = value["time_offset"]
         .as_f64()
-        .ok_or("audio-offset-finder JSON is missing time_offset.")?;
+        .ok_or("Camera sync could not finish.")?;
     let standard_score = value["standard_score"]
         .as_f64()
-        .ok_or("audio-offset-finder JSON is missing standard_score.")?;
+        .ok_or("Camera sync could not finish.")?;
     if !time_offset.is_finite() || !standard_score.is_finite() {
-        return Err("audio-offset-finder returned a non-finite offset or score.".into());
+        return Err("Camera sync could not finish.".into());
     }
     Ok(OffsetMatch {
         time_offset,
@@ -991,10 +994,27 @@ fn parse_finder_json(stdout: &str) -> Result<OffsetMatch, String> {
     })
 }
 
+const GENERIC_SYNC_FAILURE: &str = "Camera sync could not finish.";
+
+pub(crate) fn prepare_runtime() {
+    prepend_path(&bundled_bin_dirs());
+}
+
 fn locate_finder() -> Result<PathBuf, String> {
-    locate_tool("audio-offset-finder").map_err(|_| {
-        "BBC audio-offset-finder is not installed. Install it and ensure `audio-offset-finder` is on PATH. Pepper will not invent a camera offset.".into()
-    })
+    locate_tool("audio-offset-finder").map_err(|_| GENERIC_SYNC_FAILURE.into())
+}
+
+fn public_sync_failure(error: String) -> String {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("bbc")
+        || lower.contains("audio-offset-finder")
+        || lower.contains("audio offset finder")
+        || lower.contains("audio-offset finder")
+    {
+        GENERIC_SYNC_FAILURE.into()
+    } else {
+        error
+    }
 }
 
 fn locate_tool(name: &str) -> Result<PathBuf, String> {
@@ -1005,9 +1025,30 @@ fn locate_tool(name: &str) -> Result<PathBuf, String> {
             return Ok(path);
         }
     }
+    if cfg!(target_os = "macos") {
+        if name == "ffmpeg" {
+            if let Ok(path) = crate::media_tools::bundled_ffmpeg() {
+                return Ok(path);
+            }
+        }
+        if name == "ffprobe" {
+            if let Ok(path) = crate::media_tools::bundled_ffprobe() {
+                return Ok(path);
+            }
+        }
+    }
     let mut names = vec![name.to_string()];
     if cfg!(windows) {
         names.push(format!("{name}.exe"));
+        names.push(format!("{name}.cmd"));
+    }
+    for folder in bundled_bin_dirs() {
+        for candidate in &names {
+            let path = folder.join(candidate);
+            if path.is_file() {
+                return Ok(path);
+            }
+        }
     }
     if let Some(path) = search_path(&names) {
         return Ok(path);
@@ -1021,6 +1062,34 @@ fn locate_tool(name: &str) -> Result<PathBuf, String> {
         }
     }
     Err(format!("{name} was not found."))
+}
+
+fn bundled_bin_dirs() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
+    let mut dirs = Vec::new();
+    if let Ok(exe) = env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs.push(parent.join("resources/camera-sync/bin"));
+            dirs.push(parent.join("../Resources/resources/camera-sync/bin"));
+        }
+    }
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/camera-sync/bin"));
+    dirs
+}
+
+fn prepend_path(dirs: &[PathBuf]) {
+    let mut paths: Vec<PathBuf> = dirs.iter().filter(|dir| dir.is_dir()).cloned().collect();
+    if paths.is_empty() {
+        return;
+    }
+    if let Some(current) = env::var_os("PATH") {
+        paths.extend(env::split_paths(&current));
+    }
+    if let Ok(joined) = env::join_paths(paths) {
+        env::set_var("PATH", joined);
+    }
 }
 
 fn search_path(names: &[String]) -> Option<PathBuf> {
@@ -1180,7 +1249,7 @@ mod tests {
     impl OffsetFinder for FakeFinder {
         fn find_offset(&self, camera: &Path, recorder: &Path) -> Result<OffsetMatch, String> {
             if self.missing {
-                return Err("BBC audio-offset-finder is not installed.".into());
+                return Err("Camera sync could not finish.".into());
             }
             self.scores
                 .get(&(file_name(camera), file_name(recorder)))
@@ -1298,10 +1367,32 @@ mod tests {
             scores: HashMap::new(),
             missing: true,
         };
-        assert!(finder
+        let message = finder
             .find_offset(Path::new("cam.mp4"), Path::new("rec.wav"))
-            .unwrap_err()
-            .contains("not installed"));
+            .unwrap_err();
+        assert_eq!(message, "Camera sync could not finish.");
+        assert!(!message.to_ascii_lowercase().contains("bbc"));
+        assert_eq!(
+            public_sync_failure(
+                "BBC audio-offset-finder is not installed. Install it and ensure `audio-offset-finder` is on PATH.".into()
+            ),
+            "Camera sync could not finish."
+        );
+    }
+
+    #[test]
+    fn setup_helper_is_detected_when_bundled() {
+        prepare_runtime();
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/camera-sync/bin/audio-offset-finder");
+        if !bundled.is_file() {
+            return;
+        }
+        let python_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/camera-sync/python/audio_offset_finder");
+        if !python_root.is_dir() {
+            return;
+        }
+        let found = locate_finder().expect("bundled camera-sync helper");
+        assert!(found.is_file(), "{}", found.display());
     }
 
     #[test]
