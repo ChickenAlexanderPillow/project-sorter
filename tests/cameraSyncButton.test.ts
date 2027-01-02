@@ -46,8 +46,9 @@ test("Finished sync reuses the gang preview with audio waveforms", () => {
   assert.match(clientFiles, /<GangVideoPreview /);
   assert.match(clientFiles, /audioFiles=\{syncPreview\.audio\}/);
   assert.match(gang, /audioFiles/);
-  assert.match(gang, /command: 'waveform'/);
+  assert.match(gang, /loadWaveformPeaks/);
   assert.match(gang, /gang-audio/);
+  assert.match(gang, /waveTracks/);
 });
 
 test("Integrations still omits audio cleanup and camera sync cards", () => {

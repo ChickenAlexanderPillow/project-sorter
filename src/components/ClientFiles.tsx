@@ -20,6 +20,8 @@ import { RetainedView } from './RetainedView';
 import { PremiereProjectHealth } from './PremiereProjectHealth';
 import { CameraSyncBanner, CameraSyncButton } from './CameraSync';
 import { SyncMediaDigest } from './SyncMediaDigest.tsx';
+import { ClipWaveform } from './ClipWaveform';
+import { matchedLocalRange, rangeFractions, type SyncSpan } from './syncMatchRegions';
 import { contentLabel, durationNsFromMetadata } from './syncMediaDigest';
 import { jobForClient, startCameraSync, useCameraSyncJobs } from './cameraSyncQueue';
 import type { CameraSyncJob } from './cameraSyncTypes';
@@ -231,9 +233,9 @@ function EditingNotes({clientPath,identity,onIdentitySaved,onContextMenu}:Editin
   },[selectedMarker?.key]);
   const notePreviewPane=notePreview&&<aside ref={previewPane} className="cf-preview cf-note-preview" aria-label="Media preview">
     <header className="cf-preview-heading"><strong title={notePreview.path}>{notePreview.name}</strong><button type="button" aria-label="Close media preview" onClick={()=>setNotePreview(null)}><X size={13}/></button></header>
-    <div className="cf-preview-content">{['audio','image','video'].includes(notePreview.kind)?<SourceMediaPreview path={notePreview.path} name={notePreview.name} showHeading={false} markerFocusRequest={markerFocusRequest} expanded={previewExpanded} onToggleExpanded={()=>setPreviewExpanded(value=>!value)} seekTo={previewSeek} onPlaybackTimeChange={reportPreviewTime} onScrub={followScrub} timelineMarkers={previewTimelineMarkers} onAddTimestamp={(seconds,endSeconds,stroke,issue)=>{if(notePreview.markers.find(m=>m.taskId===notePreview.taskId)?.readOnly??notePreview.readOnly)return;const value=timestamp(seconds),end=endSeconds===undefined?'':timestamp(endSeconds);setContextKey(null);const existing=notePreview.markers.find(marker=>marker.taskId===notePreview.taskId&&(!issue||(marker.issue||marker.parent||'note')===issue)&&timestamp(timestampSeconds(marker.timecode)??0)===value&&(marker.end_timecode?timestamp(timestampSeconds(marker.end_timecode)??0):'')===end);const marker=existing??notePreview.addTimestamp(value,end,notePreview.taskId,issue);
+    <div className="cf-preview-content">{['audio','image','video'].includes(notePreview.kind)?<div className={notePreview.kind==='video'?'cf-video-with-wave':undefined}><SourceMediaPreview path={notePreview.path} name={notePreview.name} showHeading={false} markerFocusRequest={markerFocusRequest} expanded={previewExpanded} onToggleExpanded={()=>setPreviewExpanded(value=>!value)} seekTo={previewSeek} onPlaybackTimeChange={reportPreviewTime} onScrub={followScrub} timelineMarkers={previewTimelineMarkers} onAddTimestamp={(seconds,endSeconds,stroke,issue)=>{if(notePreview.markers.find(m=>m.taskId===notePreview.taskId)?.readOnly??notePreview.readOnly)return;const value=timestamp(seconds),end=endSeconds===undefined?'':timestamp(endSeconds);setContextKey(null);const existing=notePreview.markers.find(marker=>marker.taskId===notePreview.taskId&&(!issue||(marker.issue||marker.parent||'note')===issue)&&timestamp(timestampSeconds(marker.timecode)??0)===value&&(marker.end_timecode?timestamp(timestampSeconds(marker.end_timecode)??0):'')===end);const marker=existing??notePreview.addTimestamp(value,end,notePreview.taskId,issue);
       if(stroke)notePreview.patch(marker.taskId,marker.referenceId,{drawings:[...marker.drawings,stroke]});
-      autoSeekKey.current=`${marker.taskId}:${marker.referenceId}:${notePreview.path}`;setNotePreview(current=>current?{...current,taskId:marker.taskId,referenceId:marker.referenceId,timecode:value,markers:existing?current.markers:[...current.markers,marker]}:null);return `${marker.taskId}:${marker.referenceId}`;}}/>:<div className="cf-empty"><FileVideo size={24}/><span>Preview unavailable for this file type</span></div>}</div>
+      autoSeekKey.current=`${marker.taskId}:${marker.referenceId}:${notePreview.path}`;setNotePreview(current=>current?{...current,taskId:marker.taskId,referenceId:marker.referenceId,timecode:value,markers:existing?current.markers:[...current.markers,marker]}:null);return `${marker.taskId}:${marker.referenceId}`;}}/>{notePreview.kind==='video'&&<ClipWaveform clientPath={clientPath} path={notePreview.path} fraction={playback.duration?playback.currentTime/playback.duration:0}/>}</div>:<div className="cf-empty"><FileVideo size={24}/><span>Preview unavailable for this file type</span></div>}</div>
 
   </aside>;
   return <div className="client-files cf-edit">
@@ -267,6 +269,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
   const [selectedPath,setSelectedPath]=useState<string|null>(listing?.files[0]?.path ?? null),[query,setQuery]=useState(''),[searchOpen,setSearchOpen]=useState(false);
   const [revision,setRevision]=useState(0),[opening,setOpening]=useState(false);
   const [hoveredPath,setHoveredPath]=useState<string|null>(null);
+  const [previewClock,setPreviewClock]=useState({time:0,duration:0});
   const fileList=useRef<HTMLDivElement>(null);
   const request=useRef(0);
   const selection=useRef(new Map<Section,string>());
@@ -356,6 +359,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
   const category=SECTIONS.find(item=>item.id===displaySection)!;
   const visible=clientRecordingFiles(listing?.files||[],intervals?.key===intervalKey?intervals.data:{}).filter(file=>`${file.name} ${file.relative_path} ${file.variant} ${file.kind==='project'?projectApp(file.name):''}`.toLowerCase().includes(query.toLowerCase()));
   const selected=visible.find(file=>file.path===selectedPath)||visible[0]||null;
+  useEffect(()=>{setPreviewClock({time:0,duration:0});},[selected?.path]);
   const gangFiles=gangPreviewEnabled&&displaySection==='video'&&gangMetadata?.key===intervalKey
     ?gangPreviewFiles(listing?.files||[],selected?.path||null,gangMetadata.data):[];
   const gangLoading=gangPreviewEnabled&&gangPreview&&displaySection==='video'&&selected?.kind==='video'&&selected.variant==='Raw'&&gangMetadata?.key!==intervalKey&&(listing?.files.filter(file=>file.kind==='video'&&file.variant==='Raw').length??0)>1;
@@ -387,6 +391,15 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
     });
   }
   const syncPreview=syncJob?.state==='complete'&&syncJob.report?syncedPreviewMedia(syncJob.report, listing?.files||[]):null;
+  const clipMatch=(path:string)=>{
+    if(!syncPreview)return null;
+    const spans:SyncSpan[]=[...syncPreview.videos,...syncPreview.audio].map(file=>{
+      const ns=durationNsFromMetadata(visible.find(item=>item.path===file.path)?.recording_metadata);
+      return {path:file.path,offset:syncPreview.offsets[file.path]??0,duration:ns?Number(ns)/1e9:0};
+    });
+    const duration=spans.find(span=>span.path===path)?.duration||0;
+    return rangeFractions(matchedLocalRange(path, spans), duration);
+  };
   const choose=(file:Asset,extend=false,toggle=false)=>{
     if((syncSelecting||syncJob?.state==='complete'||syncJob?.state==='failed')&&(file.kind==='video'||file.kind==='audio')){
       onPickSyncFile?.(file);
@@ -432,10 +445,11 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
               if(dragged.current){dragged.current=false;return;}
               if(event.detail===0||(!event.shiftKey&&!event.ctrlKey&&!event.metaKey))choose(file,event.shiftKey,event.ctrlKey||event.metaKey);
             }} onDoubleClick={()=>{if(!dragged.current&&file.kind==='project')void openProject(file);}}>{digest?<SyncMediaDigest file={file} clientPath={clientPath} size="row"/>:<Icon size={15}/>}<span>{file.name}</span>{duration&&<small>{duration}</small>}{placement?<RecordingPill {...placement}/>:detail&&<small>{detail}</small>}</button>;
+    const clip=file.kind==='video'?<div className="cf-clip" key={file.path}>{fileButton}<ClipWaveform clientPath={clientPath} path={file.path} match={clipMatch(file.path)}/></div>:fileButton;
     if(audioView&&microphone(file))return audio.row(file,fileButton,onContextMenu);
     const pair=pairs.get(file.path);
-    if(pair&&visibleSelection.includes(pair)&&!visibleSelection.includes(file.path))return <div className="au-row related">{fileButton}</div>;
-    return fileButton;
+    if(pair&&visibleSelection.includes(pair)&&!visibleSelection.includes(file.path))return <div className="au-row related">{clip}</div>;
+    return clip;
   };
   return <><section className="client-files" aria-label="Client media">
     <header className="cf-toolbar">
@@ -479,7 +493,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
       </aside>}
       {(syncPreview||syncJob?.state==='running'||(selected&&selected.kind!=='project'))&&<aside className="cf-preview" ref={audioPane}>
         <header className="cf-preview-heading">{(syncVisual&&selected&&(selected.kind==='video'||selected.kind==='audio'))&&<SyncMediaDigest file={selected} clientPath={clientPath} size="row"/>}<strong title={selected?.relative_path||syncJob?.anchorPath}>{syncPreview?`Synced · ${contentLabel((listing?.files.find(file=>file.path===(syncPreview.anchorPath||syncJob?.anchorPath))?.kind)||selected?.kind||'video', durationNsFromMetadata((visible.find(file=>file.path===(syncPreview.anchorPath||syncJob?.anchorPath))||selected)?.recording_metadata))}`:syncVisual&&selected&&(selected.kind==='video'||selected.kind==='audio')?contentLabel(selected.kind,durationNsFromMetadata(selected.recording_metadata)):gangFiles.length>1&&gangPreview?`${gangFiles.length} videos · Together`:selected?.name||'Sync'}</strong>{syncPreview&&<span className="cs-preview-hint">Tap another file to rematch</span>}{!syncPreview&&match&&<button className="au-jump" onClick={()=>jumpAudio(match)}>Jump to {(listing?.files.find(file=>file.path===match)?.variant||'pair').toLowerCase()} <ArrowUpRight size={13}/></button>}{!syncPreview&&audioView&&selected&&<Reveal path={selected.path}/>}{!syncPreview&&gangLoading&&<LoaderCircle size={13} className="cf-spin" aria-label="Checking matching video durations"/>}{!syncPreview&&gangFiles.length>1&&<button type="button" className="cf-gang-toggle" aria-pressed={gangPreview} aria-label={gangPreview?'Preview separately':'Preview together'} title={gangPreview?'Preview separately':'Preview together'} onClick={()=>setGangPreview(value=>!value)}><PanelsTopLeft size={14}/></button>}</header>
-        <div className="cf-preview-content">{syncJob?.state==='running'?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Matching media…</div>:syncPreview&&(syncPreview.videos.length||syncPreview.audio.length)?<GangVideoPreview key={`${syncJob?.id}:${syncPreview.videos.map(file=>file.path).join('\0')}:${syncPreview.audio.map(file=>file.path).join('\0')}`} files={syncPreview.videos} audioFiles={syncPreview.audio} offsets={syncPreview.offsets} clientPath={clientPath}/>:!selected?null:gangLoading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>:gangFiles.length>1&&gangPreview?<GangVideoPreview key={`${revision}:${gangFiles.map(file=>file.path).join('\0')}`} files={gangFiles}/>:selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:(displaySection==='audio'||displaySection==='all')&&selected.kind==='audio'&&selected.variant!=='Music'?<AudioCompare key={selected.path+selected.modified_ms} file={selected} resume={resume.current?.path===selected.path?resume.current:null} revision={audioRevision} clientPath={clientPath}/>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
+        <div className="cf-preview-content">{syncJob?.state==='running'?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Matching media…</div>:syncPreview&&(syncPreview.videos.length||syncPreview.audio.length)?<GangVideoPreview key={`${syncJob?.id}:${syncPreview.videos.map(file=>file.path).join('\0')}:${syncPreview.audio.map(file=>file.path).join('\0')}`} files={syncPreview.videos} audioFiles={syncPreview.audio} offsets={syncPreview.offsets} clientPath={clientPath}/>:!selected?null:gangLoading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>:gangFiles.length>1&&gangPreview?<GangVideoPreview key={`${revision}:${gangFiles.map(file=>file.path).join('\0')}`} files={gangFiles} clientPath={clientPath}/>:selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:(displaySection==='audio'||displaySection==='all')&&selected.kind==='audio'&&selected.variant!=='Music'?<AudioCompare key={selected.path+selected.modified_ms} file={selected} resume={resume.current?.path===selected.path?resume.current:null} revision={audioRevision} clientPath={clientPath}/>:selected.kind==='video'?<div className="cf-video-with-wave"><SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading onPlaybackTimeChange={(time,duration)=>setPreviewClock({time,duration})}/><ClipWaveform clientPath={clientPath} path={selected.path} fraction={previewClock.duration?previewClock.time/previewClock.duration:0} match={clipMatch(selected.path)}/></div>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
         <footer className="cf-file-meta"><span>{syncPreview?`${syncPreview.videos.length} video · ${syncPreview.audio.length} audio`:bytes(gangFiles.length>1&&gangPreview?gangFiles.reduce((total,file)=>total+file.size,0):selected?.size||0)}</span>{!syncPreview&&!(gangFiles.length>1&&gangPreview)&&selected?.modified_ms!=null&&<time dateTime={new Date(selected.modified_ms).toISOString()} title={new Date(selected.modified_ms).toLocaleString()}>{new Date(selected.modified_ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</time>}</footer>
       </aside>}
     </div>}

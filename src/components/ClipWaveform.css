@@ -1,0 +1,52 @@
+.clip-wave {
+  height: 22px;
+  margin: 0 9px 5px;
+  border-radius: 3px;
+  background: #121212;
+  overflow: hidden;
+}
+.clip-wave svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.clip-wave-empty {
+  background: linear-gradient(90deg, #1a1a1a, #222, #1a1a1a);
+}
+.cf-clip {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cf-clip > .cf-file {
+  margin-bottom: 0;
+}
+.cf-video-with-wave {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+.cf-video-with-wave > .ig-preview-media,
+.cf-video-with-wave > .pepper-media-transition {
+  flex: 1;
+  min-height: 0;
+}
+.cf-video-with-wave > .clip-wave {
+  flex: none;
+  height: 36px;
+  margin: 6px 8px 4px;
+}
+.clip-review-wave {
+  margin: 4px 0 0;
+  height: 18px;
+}
+.clip-review-stage-wave {
+  margin: 6px 0 0;
+  height: 36px;
+}
+.export-preview > .clip-wave {
+  height: 36px;
+  margin: 6px 0 0;
+}

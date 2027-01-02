@@ -8,6 +8,20 @@ pub fn waveform(path: &Path) -> Vec<u8> {
         .unwrap_or_default()
 }
 
+pub fn peaks_from_samples(samples: &[f32]) -> Vec<u8> {
+    if samples.is_empty() {
+        return vec![];
+    }
+    let mut bins = vec![0u8; 512];
+    let last = (samples.len() - 1).max(1);
+    for (index, sample) in samples.iter().enumerate() {
+        let bin = index * 511 / last;
+        let value = (sample.abs() * 255.0).round().clamp(0.0, 255.0) as u8;
+        bins[bin] = bins[bin].max(value);
+    }
+    bins
+}
+
 fn peaks(mut file: impl Read + Seek) -> io::Result<Vec<u8>> {
     let length = file.seek(SeekFrom::End(0))?;
     file.rewind()?;
@@ -73,5 +87,17 @@ mod tests {
         assert_eq!((bins[0], bins[256]), (254, 127));
         wav.pop();
         assert!(peaks(io::Cursor::new(wav)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn decoded_samples_keep_the_loudest_peak_in_each_bin() {
+        let mut samples = vec![0.0f32; 1024];
+        samples[10] = 0.5;
+        samples[800] = -1.0;
+        let bins = peaks_from_samples(&samples);
+        assert_eq!(bins.len(), 512);
+        assert_eq!(bins[10 * 511 / 1023], 128);
+        assert_eq!(bins[800 * 511 / 1023], 255);
+        assert!(peaks_from_samples(&[]).is_empty());
     }
 }

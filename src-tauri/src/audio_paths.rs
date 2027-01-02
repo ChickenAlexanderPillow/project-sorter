@@ -249,6 +249,24 @@ impl Routes {
         }
         Ok(kind)
     }
+    pub fn waveform_media(&self, p: &Path) -> Result<()> {
+        let client = safe(&self.client)?;
+        let full = safe(p)?;
+        if !full.starts_with(&client) {
+            return Err("Choose a recording in this client.".into());
+        }
+        if full
+            .strip_prefix(&client)
+            .unwrap()
+            .iter()
+            .any(|n| private(&n.to_string_lossy()))
+            || !full.is_file()
+            || fs::metadata(&full).map_err(err)?.len() == 0
+        {
+            return Err("Select a completed recording outside staging and archives.".into());
+        }
+        Ok(())
+    }
     pub fn completed(&self, path: &Path, kind: &str) -> Result<()> {
         // Read only. Never recover or mutate the import journal here.
         let manifest = self.paths.shared.join("_INGEST/state/manifest.json");

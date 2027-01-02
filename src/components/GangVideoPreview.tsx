@@ -1,10 +1,12 @@
-import { invoke } from '@tauri-apps/api/core';
 import { usePlayerSpace } from "./usePlayerSpace";
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import type { ClientAsset } from './clientFileGroups';
 import { previewPreparation } from './previewPreparation';
 import { mediaLocalTime } from './syncedPreview';
+import { loadWaveformPeaks } from './waveformPeaks';
+import { WaveformBars } from './WaveformBars';
+import { matchedLocalRange, rangeFractions, type SyncSpan } from './syncMatchRegions';
 import './GangVideoPreview.css';
 
 const time=(seconds:number)=>`${Math.floor(seconds/60)}:${Math.floor(seconds%60).toString().padStart(2,'0')}`;
@@ -28,6 +30,7 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
   const clockRef=useRef(0);
   const [mutedPaths,setMutedPaths]=useState<Set<string>>(()=>new Set()),[rate,setRate]=useState(1);
   const [peaks,setPeaks]=useState<Record<string, number[]>>({});
+  const [lengths,setLengths]=useState<Record<string, number>>({});
   const aligned=Boolean(offsets);
   const key=[...files, ...audioFiles].map(file=>file.path).join('\0');
   const offsetOf=(path:string)=>offsets?.[path] ?? 0;
@@ -94,6 +97,10 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     const complete=videosReady&&audioReady&&(files.length+audioFiles.length)>0;
     setReady(complete);
     if(complete){
+      const nextLengths:Record<string,number>={};
+      files.forEach((file,index)=>{nextLengths[file.path]=videoNodes[index]?.duration||0;});
+      audioFiles.forEach((file,index)=>{nextLengths[file.path]=audioNodes[index]?.duration||0;});
+      setLengths(nextLengths);
       if(aligned){
         const ends=[
           ...files.map((file,index)=>(videoNodes[index]?.duration||0)+offsetOf(file.path)),
@@ -123,12 +130,12 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     return()=>{active=false;wanted.current=false;generation.current++;mediaElements().forEach(media=>media.pause());};
   },[key]);
   useEffect(()=>{
-    if(!clientPath||!audioFiles.length)return;
+    if(!clientPath)return;
     let ignore=false;
-    audioFiles.forEach(file=>{
-      void invoke<number[]>('audio_command', { input: { command: 'waveform', clientPath, path: file.path } })
-        .then(data=>{if(!ignore&&Array.isArray(data)&&data.length)setPeaks(current=>({...current,[file.path]:data}));})
-        .catch(()=>{});
+    [...files, ...audioFiles].forEach(file=>{
+      void loadWaveformPeaks(clientPath, file.path).then(data=>{
+        if(!ignore&&data.length)setPeaks(current=>({...current,[file.path]:data}));
+      });
     });
     return()=>{ignore=true;};
   },[clientPath, key]);
@@ -181,7 +188,14 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     if(next.has(path))next.delete(path);else next.add(path);
     return next;
   });
-  return <div ref={root} className={`gang-preview${audioFiles.length?' has-audio':''}`} aria-label="Synchronized raw video preview">
+  const spans:SyncSpan[]=[...files, ...audioFiles].map(file=>({
+    path:file.path,
+    offset:aligned?offsetOf(file.path):0,
+    duration:lengths[file.path]||0,
+  }));
+  const waveTracks=[...files, ...audioFiles];
+  const showWaves=waveTracks.length>0;
+  return <div ref={root} className={`gang-preview${showWaves?' has-audio':''}`} aria-label="Synchronized raw video preview">
     {!prepared&&!error&&<div className="gang-status" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening media…</div>}
     {prepared&&files.length>0&&<div className="gang-grid">{files.map((file,index)=><figure key={file.path}>
       <video ref={element=>{videos.current[index]=element;}} src={previewPreparation.playbackSrc(file.path)} playsInline preload="auto" muted={mutedPaths.has(file.path)}
@@ -191,28 +205,23 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
         onError={()=>fail(`Could not preview ${file.name}. Preview separately to check this file.`)}/>
       <figcaption><span title={file.path}>{file.name}</span><button type="button" aria-label={`${mutedPaths.has(file.path)?'Unmute':'Mute'} ${file.name}`} aria-pressed={!mutedPaths.has(file.path)} title={mutedPaths.has(file.path)?'Unmute audio':'Mute audio'} onClick={()=>mute(file.path)}>{mutedPaths.has(file.path)?<VolumeX size={14}/>:<Volume2 size={14}/>}</button></figcaption>
     </figure>)}</div>}
-    {prepared&&audioFiles.length>0&&<div className="gang-audio" aria-label="Synced audio">
-      {audioFiles.map((file,index)=>{
-        const wave=peaks[file.path]||[];
-        const local=Math.max(0, mediaLocalTime(clock, offsetOf(file.path)));
-        const length=audios.current[index]?.duration||0;
-        const fraction=length>0?Math.min(1, local/length):0;
-        return <div className="gang-audio-row" key={file.path}>
-          <audio ref={element=>{audios.current[index]=element;}} src={previewPreparation.playbackSrc(file.path)} preload="auto" muted={mutedPaths.has(file.path)}
+    {prepared&&showWaves&&<div className="gang-audio" aria-label="Synced audio">
+      {audioFiles.map((file,index)=><audio key={file.path} ref={element=>{audios.current[index]=element;}} src={previewPreparation.playbackSrc(file.path)} preload="auto" muted={mutedPaths.has(file.path)}
             onLoadedMetadata={loaded} onCanPlay={loaded} onSeeked={()=>void resume()}
-            onError={()=>fail(`Could not preview ${file.name}.`)}/>
+            onError={()=>fail(`Could not preview ${file.name}.`)}/>)}
+      {waveTracks.map(file=>{
+        const wave=peaks[file.path]||[];
+        const local=Math.max(0, aligned?mediaLocalTime(clock, offsetOf(file.path)):clock);
+        const length=lengths[file.path]||0;
+        const fraction=length>0?Math.min(1, local/length):0;
+        const match=rangeFractions(matchedLocalRange(file.path, spans), length);
+        return <div className="gang-audio-row" key={file.path}>
           <div className="gang-audio-meta">
             <span title={file.path}>{file.name}</span>
             <button type="button" aria-label={`${mutedPaths.has(file.path)?'Unmute':'Mute'} ${file.name}`} aria-pressed={!mutedPaths.has(file.path)} onClick={()=>mute(file.path)}>{mutedPaths.has(file.path)?<VolumeX size={14}/>:<Volume2 size={14}/>}</button>
           </div>
           {wave.length>0?<div className="gang-wave">
-            <svg viewBox="0 0 512 48" preserveAspectRatio="none" aria-hidden="true">
-              {wave.map((value, peak)=>{
-                const height=Math.max(0.8, 20 * Math.sqrt(value / 255));
-                return <path key={peak} d={`M${peak + 0.5} ${24 - height}v${height * 2}`} stroke={peak < 512 * fraction ? '#eee' : '#777'} strokeWidth=".8"/>;
-              })}
-              <path d={`M${fraction * 512} 0v48`} stroke="#fff"/>
-            </svg>
+            <WaveformBars peaks={wave} bars={512} height={48} amplitude={20} fraction={fraction} match={match}/>
           </div>:<div className="gang-wave gang-wave-empty" aria-hidden="true"/>}
         </div>;
       })}

@@ -1,46 +1,20 @@
-import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { FileVideo, Headphones } from 'lucide-react';
 import type { ClientAsset } from './clientFileGroups';
-import { downsamplePeaks } from './syncMediaDigest';
+import { cachedPeaks, loadWaveformPeaks } from './waveformPeaks';
+import { WaveformBars } from './WaveformBars';
 import { videoPosters } from './videoPosters';
 
-const peaksCache = new Map<string, number[]>();
-const peaksWait = new Map<string, Promise<number[]>>();
-
-async function loadPeaks(clientPath: string, path: string): Promise<number[]> {
-  const cached = peaksCache.get(path);
-  if (cached) return cached;
-  const pending = peaksWait.get(path);
-  if (pending) return pending;
-  const request = invoke<number[]>('audio_command', {
-    input: { command: 'waveform', clientPath, path },
-  })
-    .then((data) => {
-      const peaks = Array.isArray(data) ? data : [];
-      peaksCache.set(path, peaks);
-      peaksWait.delete(path);
-      return peaks;
-    })
-    .catch(() => {
-      peaksWait.delete(path);
-      return [] as number[];
-    });
-  peaksWait.set(path, request);
-  return request;
-}
-
 function WaveThumb({ peaks, tall }: { peaks: number[]; tall: boolean }) {
-  const bars = downsamplePeaks(peaks, tall ? 56 : 36);
-  const height = tall ? 44 : 24;
-  const mid = height / 2;
   return (
-    <svg className="cs-digest-wave" viewBox={`0 0 ${bars.length || 1} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-      {bars.map((value, index) => {
-        const amp = Math.max(0.8, (tall ? 18 : 9) * Math.sqrt(value / 255));
-        return <path key={index} d={`M${index + 0.5} ${mid - amp}v${amp * 2}`} stroke="#c8c8c8" strokeWidth=".8" />;
-      })}
-    </svg>
+    <WaveformBars
+      peaks={peaks}
+      bars={tall ? 56 : 36}
+      height={tall ? 44 : 24}
+      amplitude={tall ? 18 : 9}
+      rest="#c8c8c8"
+      played="#c8c8c8"
+    />
   );
 }
 
@@ -55,7 +29,7 @@ export function SyncMediaDigest({
 }) {
   const tall = size === 'banner';
   const [poster, setPoster] = useState(() => (file.kind === 'video' ? videoPosters.get(file.path) : undefined));
-  const [peaks, setPeaks] = useState(() => peaksCache.get(file.path) ?? []);
+  const [peaks, setPeaks] = useState(() => cachedPeaks(file.path) ?? []);
 
   useEffect(() => {
     if (file.kind !== 'video') return;
@@ -73,7 +47,7 @@ export function SyncMediaDigest({
   useEffect(() => {
     if (file.kind !== 'audio') return;
     let active = true;
-    void loadPeaks(clientPath, file.path).then((data) => {
+    void loadWaveformPeaks(clientPath, file.path).then((data) => {
       if (active) setPeaks(data);
     });
     return () => {
@@ -91,7 +65,9 @@ export function SyncMediaDigest({
           <FileVideo size={tall ? 16 : 12} aria-hidden="true" />
         )
       ) : peaks.length ? (
-        <WaveThumb peaks={peaks} tall={tall} />
+        <span className="cs-digest-wave">
+          <WaveThumb peaks={peaks} tall={tall} />
+        </span>
       ) : (
         <Headphones size={tall ? 16 : 12} aria-hidden="true" />
       )}

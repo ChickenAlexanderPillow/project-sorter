@@ -2,9 +2,12 @@
 use crate::{audio_paths::Routes, audio_runtime as runtime};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Mutex, OnceLock},
+    time::SystemTime,
 };
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl ToString) -> String {
@@ -51,8 +54,12 @@ pub fn inspect(app: &tauri::AppHandle, routes: &Routes, input: &Value) -> Result
             .replace('/', std::path::MAIN_SEPARATOR_STR),
     );
     let path = routes.shared_path(&path)?;
-    let kind = routes.source(&path)?;
     let waveform = input["command"] == "waveform";
+    if waveform && input["index"].as_u64().is_none() {
+        routes.waveform_media(&path)?;
+        return Ok(json!(clip_waveform(app, &path)));
+    }
+    let kind = routes.source(&path)?;
     if waveform
         && !path
             .extension()
@@ -155,4 +162,77 @@ pub fn inspect(app: &tauri::AppHandle, routes: &Routes, input: &Value) -> Result
         choices.push(json!({"label":format!("{} · {label}",i+1),"delay":delay,"original":original,"kind":t["kind"]}));
     }
     Ok(json!({"choices":choices,"warnings":m["warnings"]}))
+}
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct PeakKey {
+    path: PathBuf,
+    modified_ms: u128,
+    len: u64,
+}
+
+static PEAKS: OnceLock<Mutex<HashMap<PeakKey, Vec<u8>>>> = OnceLock::new();
+
+fn clip_waveform(app: &tauri::AppHandle, path: &Path) -> Vec<u8> {
+    let wav = audio_peaks::waveform(path);
+    if !wav.is_empty() {
+        return wav;
+    }
+    let key = peak_key(path);
+    if let Some(key) = key.as_ref() {
+        if let Ok(guard) = PEAKS.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+            if let Some(found) = guard.get(key) {
+                return found.clone();
+            }
+        }
+    }
+    let peaks = decode_peaks(app, path).unwrap_or_default();
+    if let (Some(key), false) = (key, peaks.is_empty()) {
+        if let Ok(mut guard) = PEAKS.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+            guard.insert(key, peaks.clone());
+        }
+    }
+    peaks
+}
+
+fn peak_key(path: &Path) -> Option<PeakKey> {
+    let meta = fs::metadata(path).ok()?;
+    let modified_ms = meta
+        .modified()
+        .ok()?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    Some(PeakKey {
+        path: path.to_path_buf(),
+        modified_ms,
+        len: meta.len(),
+    })
+}
+
+fn decode_peaks(app: &tauri::AppHandle, path: &Path) -> Result<Vec<u8>> {
+    let mut command = Command::new(runtime::ffmpeg(app)?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let output = command
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(err)?;
+    if !output.status.success() || output.stdout.len() % 4 != 0 {
+        return Ok(vec![]);
+    }
+    let samples: Vec<f32> = output
+        .stdout
+        .chunks_exact(4)
+        .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap()))
+        .collect();
+    Ok(audio_peaks::peaks_from_samples(&samples))
 }

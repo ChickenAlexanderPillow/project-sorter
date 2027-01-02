@@ -24,7 +24,7 @@ test('waveform thumbnails keep the loudest peak in each bucket', () => {
 
 test('Sync selection identifies recordings by poster or waveform', () => {
   assert.match(digest, /videoPosters/);
-  assert.match(digest, /command: 'waveform'/);
+  assert.match(digest, /loadWaveformPeaks/);
   assert.match(digest, /Audio waveform/);
   assert.match(digest, /Video frame/);
   assert.match(clientFiles, /<SyncMediaDigest /);

@@ -171,7 +171,7 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
           {!hasApprovals&&finalPath?<div className="cw-final-preview" onContextMenu={event=>onContextMenu(event,'Published final',[{label:'Open file location',action:()=>{void invoke('open_file_location',{path:finalPath}).catch(error=>setError(String(error)));}}])}><header><span>Published final</span></header><SourceMediaPreview path={finalPath} name={finalPath.split(/[\\/]/).pop()}/>{error&&<div className="cf-error" role="alert">{error}</div>}</div>:children(approvalAction)}
         </RetainedView>
         {clips.length>0&&<RetainedView active={reviewTab==='clips'} id={`${id}-review-clips-panel`} labelledBy={`${id}-review-clips`}>
-          <ClientClips approved={deliveryApproved} clips={clips} mainPublished={mainPublished} disabled={publishDisabled} publishStates={clipPublishStates} onPublish={onPublishClip}/>
+          <ClientClips clientPath={clientPath} approved={deliveryApproved} clips={clips} mainPublished={mainPublished} disabled={publishDisabled} publishStates={clipPublishStates} onPublish={onPublishClip}/>
         </RetainedView>}
       </RetainedView>}
       {showStudio&&<RetainedView active={tab==='studio'} id={`${id}-studio-panel`} labelledBy={`${id}-studio`}><StudioPanel refreshKey={studioRequest} clientPath={clientPath} clientName={parseClientLabel(clientPath.split(/[\\/]/).pop()||'Studio session').name} onSettings={()=>window.dispatchEvent(new CustomEvent('pepper-open-restream-settings'))}/></RetainedView>}
