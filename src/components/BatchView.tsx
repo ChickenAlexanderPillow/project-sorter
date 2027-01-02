@@ -15,7 +15,7 @@ import {
   type BatchAction,
   type ClientMediaSummary,
 } from './batchSelection';
-import { loadClientMedia, runBatchSelection } from './batchQueue';
+import { loadClientMedia, runBatchSelection, scoreClientAnchorSuggestion } from './batchQueue';
 import './BatchView.css';
 
 type CardState = {
@@ -30,6 +30,8 @@ type ConfirmCard = {
   summary: ClientMediaSummary;
   included: boolean;
   anchorPath: string | null;
+  anchorLocked: boolean;
+  scoring: boolean;
 };
 
 const ACTIONS: { id: BatchAction; label: string }[] = [
@@ -126,6 +128,8 @@ export function BatchView({
         summary: card.summary,
         included: true,
         anchorPath: actionNeedsAnchor(action) ? card.summary.suggestedAnchor?.path ?? null : null,
+        anchorLocked: false,
+        scoring: actionNeedsAnchor(action),
       });
     }
     if (!next.length) {
@@ -134,10 +138,54 @@ export function BatchView({
     }
     setMessage('');
     setConfirm({ action, cards: next });
+    if (actionNeedsAnchor(action)) void scoreConfirmCards(next);
+  }
+
+  async function scoreConfirmCards(cardsToScore: ConfirmCard[]) {
+    await Promise.all(
+      cardsToScore.map(async (card) => {
+        try {
+          const summary = await scoreClientAnchorSuggestion(projectRoot, card.client.path, card.summary);
+          setConfirm((current) => {
+            if (!current) return current;
+            return {
+              ...current,
+              cards: current.cards.map((item) => {
+                if (item.client.path !== card.client.path) return item;
+                const suggested = summary.suggestedAnchor?.path ?? null;
+                return {
+                  ...item,
+                  summary,
+                  scoring: false,
+                  anchorPath: item.anchorLocked ? item.anchorPath : suggested,
+                };
+              }),
+            };
+          });
+          setCards((current) => {
+            const existing = current[card.client.path];
+            if (!existing) return current;
+            return { ...current, [card.client.path]: { ...existing, summary } };
+          });
+        } catch {
+          setConfirm((current) =>
+            current
+              ? {
+                  ...current,
+                  cards: current.cards.map((item) =>
+                    item.client.path === card.client.path ? { ...item, scoring: false } : item,
+                  ),
+                }
+              : current,
+          );
+        }
+      }),
+    );
   }
 
   async function fire() {
     if (!confirm || busy) return;
+    if (confirm.cards.some((card) => card.included && card.scoring)) return;
     if (!confirmReady(confirm.action, confirm.cards)) return;
     setBusy(true);
     setMessage('');
@@ -298,6 +346,11 @@ export function BatchView({
                       <strong>{clientTitle(card.client)}</strong>
                     </label>
                     <small>{countLabel(card.summary)}</small>
+                    {actionNeedsAnchor(confirm.action) && card.scoring && (
+                      <span className="batch-card-status">
+                        <LoaderCircle size={13} className="cf-spin" /> Scoring anchors
+                      </span>
+                    )}
                     {actionNeedsAnchor(confirm.action) && (
                       <div className="batch-anchor-list" role="listbox" aria-label={`Anchor for ${clientTitle(card.client)}`}>
                         {card.summary.syncMedia.map((file) => {
@@ -320,6 +373,7 @@ export function BatchView({
                                             ? {
                                                 ...item,
                                                 included: true,
+                                                anchorLocked: true,
                                                 anchorPath: item.anchorPath === file.path ? null : file.path,
                                               }
                                             : item,
@@ -361,7 +415,7 @@ export function BatchView({
               <button
                 type="button"
                 className="batch-confirm-go"
-                disabled={busy || !confirmReady(confirm.action, confirm.cards)}
+                disabled={busy || confirm.cards.some((card) => card.included && card.scoring) || !confirmReady(confirm.action, confirm.cards)}
                 onClick={() => void fire()}
               >
                 {busy ? 'Starting…' : 'Confirm all'}

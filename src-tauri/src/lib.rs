@@ -4055,6 +4055,8 @@ pub fn run() {
             premiere_templates::set_premiere_templates_location,
             premiere_templates::upload_premiere_template,
             camera_sync::sync_camera_recordings,
+            camera_sync::cache_camera_sync_waveforms,
+            camera_sync::score_camera_sync_anchors,
             set_client_identity,
             override_company_name,
             add_client_person,

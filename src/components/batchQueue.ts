@@ -14,9 +14,18 @@ import {
   type BatchMedia,
   type ClientMediaSummary,
 } from './batchSelection';
+import { pickScoredAnchor, type AnchorPairMatch } from './batchAnchorScore';
 
 type Listing = { files: ClientAsset[] };
-type RecordingRow = { path: string; recording_metadata: { duration_ns?: string | null } | null };
+type RecordingRow = {
+  path: string;
+  recording_metadata: { duration_ns?: string | null; start_ns?: string | null } | null;
+};
+type ScoreReport = {
+  client_path: string;
+  pairs: AnchorPairMatch[];
+  missing_waveforms: string[];
+};
 
 function durationSecs(row?: RecordingRow | null) {
   const ns = row?.recording_metadata?.duration_ns;
@@ -24,17 +33,67 @@ function durationSecs(row?: RecordingRow | null) {
   return Number(BigInt(ns) / 1_000_000n) / 1000;
 }
 
+function startNs(row?: RecordingRow | null) {
+  const ns = row?.recording_metadata?.start_ns;
+  return ns && /^-?\d{1,20}$/.test(ns) ? ns : null;
+}
+
 export async function loadClientMedia(projectRoot: string, clientPath: string): Promise<ClientMediaSummary> {
   const [listing, recordings] = await Promise.all([
     invoke<Listing>('client_files_list', { clientPath, category: 'all' }),
     invoke<RecordingRow[]>('client_files_recordings', { projectRoot, clientPath }).catch(() => [] as RecordingRow[]),
   ]);
-  const durations = new Map(recordings.map((row) => [row.path, durationSecs(row)]));
+  const byPath = new Map(recordings.map((row) => [row.path, row]));
   const files: BatchMedia[] = listing.files.map((file) => ({
     ...file,
-    duration_secs: durations.get(file.path) ?? null,
+    duration_secs: durationSecs(byPath.get(file.path)),
+    start_ns: startNs(byPath.get(file.path)),
   }));
-  return summarizeClientMedia(clientPath, files);
+  const summary = summarizeClientMedia(clientPath, files);
+  void cacheClientWaveforms(projectRoot, clientPath, summary.syncMedia.map((file) => file.path));
+  return summary;
+}
+
+export async function cacheClientWaveforms(projectRoot: string, clientPath: string, paths: string[]) {
+  if (!paths.length) return;
+  assertPerClientFiles(clientPath, paths.map((path) => ({ path })));
+  await invoke('cache_camera_sync_waveforms', { projectRoot, clientPath, paths }).catch(() => undefined);
+}
+
+export async function scoreClientAnchorSuggestion(
+  projectRoot: string,
+  clientPath: string,
+  summary: ClientMediaSummary,
+): Promise<ClientMediaSummary> {
+  assertPerClientFiles(clientPath, summary.syncMedia);
+  if (summary.syncMedia.length < 2) return summary;
+  const files = summary.syncMedia.map((file) => ({
+    path: file.path,
+    start_ns: file.start_ns ?? null,
+    duration_secs: file.duration_secs ?? null,
+  }));
+  let report = await invoke<ScoreReport>('score_camera_sync_anchors', {
+    projectRoot,
+    clientPath,
+    files,
+  }).catch(() => null);
+  if (report?.missing_waveforms.length) {
+    await cacheClientWaveforms(projectRoot, clientPath, report.missing_waveforms);
+    report = await invoke<ScoreReport>('score_camera_sync_anchors', {
+      projectRoot,
+      clientPath,
+      files,
+    }).catch(() => report);
+  }
+  if (!report) return summary;
+  if (report.pairs.some((pair) => pair.left && pair.right)) {
+    assertPerClientFiles(
+      clientPath,
+      report.pairs.flatMap((pair) => [{ path: pair.left }, { path: pair.right }]),
+    );
+  }
+  const picked = pickScoredAnchor(clientPath, summary.syncMedia, report.pairs);
+  return { ...summary, suggestedAnchor: picked.anchor };
 }
 
 async function cleanClientRawAudio(clientPath: string, summary: ClientMediaSummary) {

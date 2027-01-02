@@ -189,6 +189,48 @@ fn cached_waveform(path: &Path) -> Result<CachedWaveform, String> {
     Ok(CachedWaveform { samples })
 }
 
+fn cached_waveform_if_present(path: &Path) -> Result<Option<CachedWaveform>, String> {
+    let key = cache_key(path)?;
+    let cache = WAVEFORMS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(found) = guard.get(&key) {
+            return Ok(Some(CachedWaveform {
+                samples: Arc::clone(&found.samples),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn ensure_cached_waveform(path: &Path) -> Result<(), String> {
+    cached_waveform(path).map(|_| ())
+}
+
+pub(super) fn waveform_cached(path: &Path) -> Result<bool, String> {
+    Ok(cached_waveform_if_present(path)?.is_some())
+}
+
+/// Correlate two files from the 8 kHz cache only. Missing waveforms return
+/// `Ok(None)` and never decode.
+pub(super) fn match_cached_only(
+    left: &Path,
+    right: &Path,
+    window: MatchWindow,
+) -> Result<Option<OffsetMatch>, String> {
+    let Some(left_wave) = cached_waveform_if_present(left)? else {
+        return Ok(None);
+    };
+    let Some(right_wave) = cached_waveform_if_present(right)? else {
+        return Ok(None);
+    };
+    let slice = correlation_slice(&left_wave.samples, &right_wave.samples, window);
+    let coarse = correlate_samples(&slice.left, &slice.right)?;
+    Ok(Some(OffsetMatch {
+        time_offset: coarse.time_offset + slice.time_shift,
+        standard_score: coarse.standard_score,
+    }))
+}
+
 fn cache_key(path: &Path) -> Result<CacheKey, String> {
     let meta = fs::metadata(path).map_err(|error| {
         format!("Could not read {}: {error}", file_name(path))
@@ -512,5 +554,36 @@ mod tests {
             found.time_offset
         );
         assert!(found.standard_score > 5.0, "score {}", found.standard_score);
+    }
+
+    #[test]
+    fn cache_only_match_does_not_decode_again() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let left = temp.path().join("left.wav");
+        let right = temp.path().join("right.wav");
+        write_noise(&left, "3");
+        write_delayed(&left, &right, 1500);
+        assert!(match_cached_only(&left, &right, MatchWindow::default())
+            .unwrap()
+            .is_none());
+        ensure_cached_waveform(&left).unwrap();
+        ensure_cached_waveform(&right).unwrap();
+        let first = decode_count();
+        let found = match_cached_only(&left, &right, MatchWindow::default())
+            .unwrap()
+            .expect("cached pair");
+        assert!(
+            (found.time_offset - 1.5).abs() < 0.05,
+            "cached offset {}",
+            found.time_offset
+        );
+        assert!(found.standard_score > 5.0, "cached score {}", found.standard_score);
+        assert_eq!(decode_count(), first);
+        assert!(waveform_cached(&left).unwrap());
     }
 }

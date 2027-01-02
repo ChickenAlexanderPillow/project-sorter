@@ -9,7 +9,7 @@ import { mediaPathKey } from './filedAsset.ts';
 
 export type BatchAction = 'clean' | 'sync' | 'clean_sync';
 
-export type BatchMedia = ClientAsset & { duration_secs?: number | null };
+export type BatchMedia = ClientAsset & { duration_secs?: number | null; start_ns?: string | null };
 
 export type ClientMediaSummary = {
   clientPath: string;

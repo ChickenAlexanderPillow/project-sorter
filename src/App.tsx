@@ -43,7 +43,7 @@ import { UpdateDialog } from "./components/UpdateDialog";
 import { PlaybackVideoPlayer } from "./components/usePlaybackSrc";
 import { joinFsPath } from "./components/fsPath";
 import { Video as VideoIcon, type LucideIcon, Pencil, BadgeCheck, BadgeMinus, Undo2, Eye, EyeOff, CircleCheck, CircleMinus, RotateCw, HardDrive } from "lucide-react";
-import { ArrowUpDown, ArrowUpRight, Bell, Columns3, Copy, LayoutGrid, List, Clapperboard, CloudUpload, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowUpDown, ArrowUpRight, Bell, Columns3, Copy, ListChecks, List, Clapperboard, CloudUpload, Import, FolderOpen, Link2, LoaderCircle, Minus, Pin, Plus, RefreshCw, Search, Settings, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { useProjectSeasons } from "./components/MariyaSeasonSelect";
 import { IngestWorkspace } from "./components/IngestWorkspace";
 import { isNativeFileDragActive } from "./components/nativeFileDrag";
@@ -3757,7 +3757,7 @@ export default function App() {
                 <Columns3 size={15} strokeWidth={1.75}/>
               </button>
               <button aria-label="Batch" data-pepper-tooltip="Batch" aria-pressed={batchOpen} onClick={() => { setShowProjectMenu(false); setBoardTarget(null); setWorkspaceView("batch"); }}>
-                <LayoutGrid size={15} strokeWidth={1.75}/>
+                <ListChecks size={15} strokeWidth={1.75}/>
               </button>
             </div>
           </div>

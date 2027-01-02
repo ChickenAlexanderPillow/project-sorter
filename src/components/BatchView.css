@@ -105,6 +105,9 @@
 .batch-confirm-card small,
 .batch-card-anchor,
 .batch-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--pepper-muted);
   font-size: 11px;
   line-height: 1.45;

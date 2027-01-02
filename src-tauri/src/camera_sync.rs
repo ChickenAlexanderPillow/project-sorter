@@ -7,7 +7,7 @@
 #[path = "camera_sync_match.rs"]
 mod matcher;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -205,6 +205,148 @@ pub async fn sync_camera_recordings(
         .map_err(public_sync_failure)
     })
     .await?
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AnchorScoreFile {
+    pub path: String,
+    pub start_ns: Option<String>,
+    pub duration_secs: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CachedWaveformFill {
+    pub cached: usize,
+    pub failed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AnchorPairScore {
+    pub left: String,
+    pub right: String,
+    pub standard_score: f64,
+    pub time_offset: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AnchorScoreReport {
+    pub client_path: String,
+    pub pairs: Vec<AnchorPairScore>,
+    pub missing_waveforms: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn cache_camera_sync_waveforms(
+    project_root: String,
+    client_path: String,
+    paths: Vec<String>,
+) -> Result<CachedWaveformFill, String> {
+    crate::background::run(move || {
+        prepare_runtime();
+        fill_client_waveforms(
+            &native_path(&project_root),
+            &native_path(&client_path),
+            &paths,
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn score_camera_sync_anchors(
+    project_root: String,
+    client_path: String,
+    files: Vec<AnchorScoreFile>,
+) -> Result<AnchorScoreReport, String> {
+    crate::background::run(move || {
+        score_client_anchors(
+            &native_path(&project_root),
+            &native_path(&client_path),
+            &files,
+        )
+    })
+    .await?
+}
+
+fn fill_client_waveforms(
+    project: &Path,
+    client: &Path,
+    paths: &[String],
+) -> Result<CachedWaveformFill, String> {
+    let (_root, real) = validate_client(project, client)?;
+    let mut cached = 0usize;
+    let mut failed = Vec::new();
+    for path in paths {
+        let media = native_path(path);
+        if !path_inside_client(&real, &media) {
+            return Err("Batch work stays inside one client.".into());
+        }
+        match matcher::ensure_cached_waveform(&media) {
+            Ok(()) => cached += 1,
+            Err(_) => failed.push(path.clone()),
+        }
+    }
+    Ok(CachedWaveformFill { cached, failed })
+}
+
+fn score_client_anchors(
+    project: &Path,
+    client: &Path,
+    files: &[AnchorScoreFile],
+) -> Result<AnchorScoreReport, String> {
+    let (_root, real) = validate_client(project, client)?;
+    let mut clips = Vec::new();
+    for file in files {
+        let media = native_path(&file.path);
+        if !path_inside_client(&real, &media) {
+            return Err("Batch work stays inside one client.".into());
+        }
+        clips.push(MediaClip {
+            path: media,
+            kind: ClipKind::Camera,
+            start_ns: parse_ns(file.start_ns.as_deref()),
+            duration_secs: file.duration_secs.unwrap_or(0.0),
+            sample_rate: 8_000,
+            frame_rate: DEFAULT_RATE,
+        });
+    }
+    let mut pairs = Vec::new();
+    let mut missing = Vec::new();
+    for clip in &clips {
+        if !matcher::waveform_cached(&clip.path).unwrap_or(false) {
+            missing.push(path_string(&clip.path));
+        }
+    }
+    for left in 0..clips.len() {
+        for right in (left + 1)..clips.len() {
+            match matcher::match_cached_only(
+                &clips[left].path,
+                &clips[right].path,
+                MatchWindow::from_clips(&clips[left], &clips[right]),
+            ) {
+                Ok(Some(found)) => pairs.push(AnchorPairScore {
+                    left: path_string(&clips[left].path),
+                    right: path_string(&clips[right].path),
+                    standard_score: found.standard_score,
+                    time_offset: found.time_offset,
+                }),
+                Ok(None) => {}
+                Err(_) => {}
+            }
+        }
+    }
+    Ok(AnchorScoreReport {
+        client_path: path_string(&real),
+        pairs,
+        missing_waveforms: missing,
+    })
+}
+
+fn path_inside_client(client: &Path, path: &Path) -> bool {
+    let Ok(real) = path.canonicalize() else {
+        return path.starts_with(client);
+    };
+    real.starts_with(client) && real != client
 }
 
 fn sync_client(
@@ -2454,5 +2596,99 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+    }
+
+    fn write_score_wav(path: &Path, seed: u32, delay_ms: u32) {
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let source = format!("anoisesrc=color=pink:duration=3:sample_rate=16000:seed={seed}");
+        let mut command = Command::new(ffmpeg);
+        command.args(["-y", "-f", "lavfi", "-i", &source, "-ac", "1"]);
+        if delay_ms > 0 {
+            command.args(["-af", &format!("adelay={delay_ms},apad=pad_dur=1")]);
+        }
+        let status = command
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn anchor_scoring_uses_cached_waveforms_and_stays_inside_one_client() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::matcher::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        super::matcher::clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("Show");
+        let north = project.join("North");
+        let south = project.join("South");
+        fs::create_dir_all(north.join("01_MEDIA/040_AUDIO_RAW")).unwrap();
+        fs::create_dir_all(south.join("01_MEDIA/040_AUDIO_RAW")).unwrap();
+        let host = north.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let guest = north.join("01_MEDIA/040_AUDIO_RAW/guest.wav");
+        let other = north.join("01_MEDIA/040_AUDIO_RAW/other.wav");
+        let foreign = south.join("01_MEDIA/040_AUDIO_RAW/south.wav");
+        write_score_wav(&host, 1, 0);
+        write_score_wav(&guest, 1, 800);
+        write_score_wav(&other, 99, 0);
+        write_score_wav(&foreign, 1, 0);
+        let paths = vec![
+            host.to_string_lossy().into_owned(),
+            guest.to_string_lossy().into_owned(),
+            other.to_string_lossy().into_owned(),
+        ];
+        let filled = fill_client_waveforms(&project, &north, &paths).unwrap();
+        assert_eq!(filled.cached, 3);
+        let before = super::matcher::decode_count();
+        let report = score_client_anchors(
+            &project,
+            &north,
+            &[
+                AnchorScoreFile {
+                    path: paths[0].clone(),
+                    start_ns: Some("0".into()),
+                    duration_secs: Some(3.0),
+                },
+                AnchorScoreFile {
+                    path: paths[1].clone(),
+                    start_ns: Some("800000000".into()),
+                    duration_secs: Some(4.0),
+                },
+                AnchorScoreFile {
+                    path: paths[2].clone(),
+                    start_ns: None,
+                    duration_secs: Some(3.0),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(super::matcher::decode_count(), before);
+        assert!(report.missing_waveforms.is_empty());
+        let matched = report.pairs.iter().find(|pair| {
+            (pair.left.ends_with("host.wav") && pair.right.ends_with("guest.wav"))
+                || (pair.left.ends_with("guest.wav") && pair.right.ends_with("host.wav"))
+        });
+        let matched = matched.expect("host and guest should correlate from cache");
+        assert!(
+            matched.standard_score > 5.0,
+            "aligned score {}",
+            matched.standard_score
+        );
+        let mixed = score_client_anchors(
+            &project,
+            &north,
+            &[AnchorScoreFile {
+                path: foreign.to_string_lossy().into_owned(),
+                start_ns: None,
+                duration_secs: Some(3.0),
+            }],
+        );
+        assert!(mixed.unwrap_err().contains("one client"));
     }
 }
