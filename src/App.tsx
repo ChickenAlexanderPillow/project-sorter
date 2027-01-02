@@ -24,6 +24,7 @@ import { mediaDropTarget } from "./components/clientMediaDropTarget";
 import { clientTypeLabel } from "./components/clientTypes";
 import { findProjectProfile, findWorkspaceProject, profileClientTypes } from "./components/projectProfileMatch";
 import { NewClientForm } from "./components/NewClientForm";
+import { AddExistingClient } from "./components/AddExistingClient";
 import { type HuddleTemplate } from "./components/InterviewTypeSelect";
 import { memo, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, MouseEvent, RefObject, Dispatch, SetStateAction } from "react";
@@ -1302,6 +1303,7 @@ export default function App() {
   };
   const [newClientSponsored, setNewClientSponsored] = useState<boolean | null>(null);
   const [showNewClientForm, setShowNewClientForm] = useState(false);
+  const [showAddExistingClient, setShowAddExistingClient] = useState(false);
   const [newClientType, setNewClientType] = useState<string>("exhibitor");
   const [creatingClient, setCreatingClient] = useState(false);
   const closeOperationActiveRef = useRef(false);
@@ -2296,6 +2298,7 @@ export default function App() {
   }, [visibleClients, publishedRows]);
   useEffect(() => {
     setShowNewClientForm(false);
+    setShowAddExistingClient(false);
     setNewIdentity(identityFromName(""));
     setNewClientSponsored(null);
     setNewClientType(defaultProjectClientType);
@@ -3616,7 +3619,7 @@ export default function App() {
               </section>
             )}
           </div>
-          <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showUndoConfirm ? "status" : showNewClientForm || showProjectMenu || showProjectCreate || identityClient ? "projects" : "overview"} />
+          <Help context={pendingPromotion ? "publish" : pendingFrameIoUpload || pendingFrameIoRemoval ? "frameio" : showAdvancedMenu ? "settings" : ingestOpen ? "import" : showUndoConfirm ? "status" : showNewClientForm || showAddExistingClient || showProjectMenu || showProjectCreate || identityClient ? "projects" : "overview"} />
           <button
             type="button"
             className="window-control"
@@ -3739,11 +3742,27 @@ export default function App() {
                   type="button"
                   className="ghost new-client-button"
                   disabled={!projectRoot || creatingClient}
+                  aria-expanded={showAddExistingClient}
+                  aria-label="Add an existing client"
+                  title="Add an existing client"
+                  onClick={() => {
+                    if (!showAddExistingClient) tableScrollRef.current?.scrollTo({ top: 0 });
+                    setShowNewClientForm(false);
+                    setShowAddExistingClient(current => !current);
+                  }}
+                >
+                  <FolderOpen size={18} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="ghost new-client-button"
+                  disabled={!projectRoot || creatingClient}
                   aria-expanded={showNewClientForm}
                   aria-label="New client"
                   title="New client"
                   onClick={() => {
                     if (!showNewClientForm) tableScrollRef.current?.scrollTo({ top: 0 });
+                    setShowAddExistingClient(false);
                     setShowNewClientForm(current => !current);
                   }}
                 >
@@ -3880,6 +3899,19 @@ export default function App() {
           >
             <PublishMotion published={publishedRows} enabled={clientListReady && !boardOpen && !batchOpen && !cachedClientNames.size}
               className={`table client-list client-compact ${advancedMode ? "client-list-advanced" : ""}`}>
+              {showAddExistingClient && projectRoot && <AddExistingClient
+                project={activeProject && projectTitle(activeProject.name)}
+                projectRoot={projectRoot}
+                types={projectClientTypes}
+                mode={newClientType}
+                onMode={setNewClientType}
+                disabled={!workspaceConfig || workspaceDiscovery?.status !== "valid" || !projectProfile}
+                onCancel={() => setShowAddExistingClient(false)}
+                onAdded={async () => {
+                  setShowAddExistingClient(false);
+                  await refreshClients(undefined, false);
+                }}
+              />}
               {showNewClientForm && <NewClientForm
                 project={activeProject && projectTitle(activeProject.name)}
                 identity={newIdentity} onIdentity={setNewIdentity}

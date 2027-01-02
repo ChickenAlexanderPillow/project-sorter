@@ -35,6 +35,7 @@ mod file_drag;
 mod file_locations;
 mod takehome;
 mod workspace;
+mod existing_client;
 mod premiere_templates;
 mod background;
 mod render_pool;
@@ -3069,6 +3070,28 @@ async fn create_client(app:tauri::AppHandle,project_root:String,client_name:Stri
 }
 
 #[tauri::command]
+async fn list_addable_project_clients(project_root: String) -> Result<Vec<existing_client::AddableProjectClient>, String> {
+    crate::background::run(move || existing_client::list_addable_project_clients(Path::new(&project_root))).await?
+}
+
+#[tauri::command]
+async fn add_existing_project_client(
+    project_root: String,
+    client_path: String,
+    client_type: Option<String>,
+    copy_if_outside: Option<bool>,
+) -> Result<existing_client::AddedExistingClient, String> {
+    crate::background::run(move || {
+        existing_client::add_existing_project_client(
+            Path::new(&project_root),
+            Path::new(&client_path),
+            client_type.as_deref(),
+            copy_if_outside.unwrap_or(false),
+        )
+    }).await?
+}
+
+#[tauri::command]
 async fn set_client_huddle_template(client_path:String,huddle_template:String)-> Result<(), String> {
     crate::background::run(move || set_client_huddle_template_sync(client_path, huddle_template)).await?
 }
@@ -4076,6 +4099,8 @@ pub fn run() {
             migrate_project_finals,
             set_watch_root,
             create_client,
+            list_addable_project_clients,
+            add_existing_project_client,
             edit_project::create_client_edit_project,
             premiere_templates::get_premiere_templates_location,
             premiere_templates::set_premiere_templates_location,

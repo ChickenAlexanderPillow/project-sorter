@@ -22,7 +22,7 @@ Use **Clients** to work in one project. Use **Board** to see work across the wor
 
 1. Open the **project name** to switch productions.
 2. Select the **magnifying glass** to search. Clear filters if a client seems to be missing.
-3. Use **+** for a new client. The buttons to its right switch between **Clients** and **Board**.
+3. Use **+** for a new client, or the folder button beside it to add an existing client folder. The buttons to the right switch between **Clients** and **Board**.
 4. Select a company to expand it. A count beside the name means there are several videos. Choose the guest or video number you need.
 5. Hover over **Status** to see the next action or version. Hover over a client to reveal its pin.
 
@@ -48,7 +48,7 @@ Choose **New project** at the bottom of the menu to set up a production.
 ## New client
 <!-- client -->
 
-Check the client list first. Choose **+** above the list or **New client** in Organise. Both forms use the video types available for the destination project.
+Check the client list first. Choose **+** above the list or **New client** in Organise. Both forms use the video types available for the destination project. To include a client folder that Pepper did not create, choose the folder button beside **+**. Folders already in the project are listed in place. A folder from elsewhere is copied only after you confirm, and the original folder stays on disk.
 
 ![New client with a guest, a video call and a sponsored booking](docs/screenshots/client.jpg "49,37 95,24 95,52 84,87")
 

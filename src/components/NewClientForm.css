@@ -140,6 +140,15 @@ form.nc-form > header strong {
 }
 .nc-form .interview-select label input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .nc-form .interview-select-choice:has(:checked) svg { color: var(--pepper-text); }
+.nc-existing-copy { margin: 0; color: var(--pepper-muted); font-size: 12px; line-height: 1.45; }
+.nc-existing-actions { display: flex; gap: 8px; }
+.nc-existing-list { display: grid; gap: 3px; max-height: 240px; overflow: auto; }
+.nc-existing-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; padding: 3px 8px; border-radius: var(--pepper-radius-control); font-size: 12px; }
+.nc-existing-row:hover { background: var(--pepper-bg); }
+.nc-existing-row button, .nc-existing-actions button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 10px;
+  border: 0; border-radius: var(--pepper-radius-control); background: var(--pepper-bg); color: var(--pepper-text);
+}
 .nc-form > footer { margin-top: 16px; justify-content: flex-end; flex-wrap: wrap; }
 .nc-form > footer > span { margin-right: auto; color: var(--pepper-muted); font-size: 11px; }
 .nc-form > footer > [role=alert] { color: #e4ba81; }
