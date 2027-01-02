@@ -8,6 +8,8 @@ const gangCss = readFileSync(new URL('../src/components/GangVideoPreview.css', i
 const clipWave = readFileSync(new URL('../src/components/ClipWaveform.tsx', import.meta.url), 'utf8');
 const clips = readFileSync(new URL('../src/components/ClientClips.tsx', import.meta.url), 'utf8');
 const preview = readFileSync(new URL('../src-tauri/src/audio_preview.rs', import.meta.url), 'utf8');
+const clipCss = readFileSync(new URL('../src/components/ClipWaveform.css', import.meta.url), 'utf8');
+const workspaceCss = readFileSync(new URL('../src/components/ClientWorkspace.css', import.meta.url), 'utf8');
 
 test('video clip rows show a coupled audio waveform below the clip', () => {
   assert.match(clientFiles, /file\.kind==='video'\?<div className="cf-clip"/);
@@ -35,4 +37,12 @@ test('waveform command can decode audio from a video clip', () => {
   assert.match(preview, /waveform_media/);
   assert.match(preview, /clip_waveform/);
   assert.match(preview, /peaks_from_samples/);
+});
+
+test('Sync overlap rows keep digest, name, and waveform on one clip', () => {
+  assert.match(workspaceCss, /\.cf-file\.cf-interval-file:has\(\.cs-digest\)/);
+  assert.match(workspaceCss, /grid-template-columns:48px minmax\(84px,1fr\) max-content minmax\(96px,1\.15fr\)/);
+  assert.match(workspaceCss, /\.cf-file\.cf-interval-file:has\(\.cs-digest\)>small\{max-width:none\}/);
+  assert.match(clipCss, /\.cf-clip:has\(\.cf-file\.selected\)/);
+  assert.match(clipCss, /\.cf-preview-content \.cf-video-with-wave > \.ig-preview-media/);
 });

@@ -1,8 +1,8 @@
 .clip-wave {
   height: 22px;
-  margin: 0 9px 5px;
+  margin: 0 9px 6px;
   border-radius: 3px;
-  background: #121212;
+  background: #151515;
   overflow: hidden;
 }
 .clip-wave svg {
@@ -17,9 +17,34 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  border-radius: var(--pepper-radius-control);
 }
 .cf-clip > .cf-file {
   margin-bottom: 0;
+}
+.cf-clip:hover {
+  background: var(--pepper-surface-raised);
+}
+.cf-clip:has(.cf-file.selected),
+.cf-clip:has(.cf-file.selected):hover {
+  background: var(--pepper-selection);
+}
+.cf-clip > .cf-file:hover:not(:disabled),
+.cf-clip > .cf-file.selected,
+.cf-clip > .cf-file.selected:hover:not(:disabled) {
+  background: transparent;
+}
+.cf-clip:has(.cs-anchor) {
+  outline: 1px solid var(--pepper-focus);
+  outline-offset: -1px;
+}
+.cf-clip > .cf-file.cs-anchor,
+.cf-clip > .cf-file.cs-anchor:focus-visible {
+  outline: none !important;
+}
+.cf-clip:has(.cf-file:focus-visible) {
+  outline: 2px solid var(--pepper-focus);
+  outline-offset: -2px;
 }
 .cf-video-with-wave {
   display: flex;
@@ -33,10 +58,27 @@
   flex: 1;
   min-height: 0;
 }
+.cf-preview-content .cf-video-with-wave > .ig-preview-media {
+  height: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cf-preview-content .cf-video-with-wave > .ig-preview-media > .pepper-media-transition {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  aspect-ratio: auto;
+}
 .cf-video-with-wave > .clip-wave {
   flex: none;
   height: 36px;
   margin: 6px 8px 4px;
+}
+.cf-note-preview .cf-video-with-wave > .ig-preview-media {
+  display: block;
+  height: auto;
 }
 .clip-review-wave {
   margin: 4px 0 0;

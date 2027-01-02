@@ -321,8 +321,12 @@
 .cf-variant.cf-overlap-group+.cf-variant{margin-top:10px;padding-top:8px}
 .cf-overlap-group>h3{padding-bottom:9px}
 .cf-recording-timeline{--recording-label-width:158px;--recording-right:9px}
+.cf-recording-timeline:has(.cs-digest){--recording-label-width:248px}
 .cf-file.cf-interval-file{display:grid;grid-template-columns:15px 116px minmax(130px,1fr);gap:9px;min-width:297px;min-height:30px;padding:6px 9px;font-size:10px}
+.cf-file.cf-interval-file:has(.cs-digest){grid-template-columns:48px minmax(84px,1fr) max-content minmax(96px,1.15fr);min-width:0;min-height:40px;align-items:center}
+.cf-file.cf-interval-file:has(.cs-digest)>small{max-width:none}
 .cf-interval-file>.recording-pill-track{overflow:visible}
+.cf-clip:has(.cf-interval-file) .clip-wave{margin-left:9px;margin-right:9px}
 .cf-preview-content>.cf-empty{min-height:140px}
 .client-files:not(.cf-edit) .cf-project-sidebar{min-height:0;max-height:100%;overflow:auto;scrollbar-width:thin}
 .cf-overlap-type{display:flex;align-items:center;gap:7px;min-height:24px;font-size:10px;font-weight:500;color:var(--pepper-muted);margin:4px 9px 2px;padding:2px 0;letter-spacing:var(--pepper-tracking)}
@@ -498,7 +502,8 @@
 .cf-note-preview .cf-preview-heading{height:29px;min-height:29px;padding:0 9px 0 12px;background:#252525}
 .cf-note-preview .cf-preview-heading>strong{font-size:10px;color:#aaa}
 .cf-note-preview .cf-preview-content{display:block;flex:none;overflow:visible;background:#1b1b1b}
-.cf-note-preview .cf-preview-content>.ig-preview-media{display:block;height:auto}
+.cf-note-preview .cf-preview-content>.ig-preview-media,
+.cf-note-preview .cf-video-with-wave>.ig-preview-media{display:block;height:auto}
 .cf-note-preview .ig-preview-media>.pepper-media-transition{height:auto;aspect-ratio:auto;grid-template-columns:minmax(0,1fr)}
 .cf-note-preview .pepper-media-layer{position:relative;inset:auto;grid-area:1 / 1;height:auto}
 .cf-note-preview .pepper-preview-player,.cf-note-preview .pepper-audio-preview{display:flex;flex-direction:column;height:auto!important;padding-bottom:0;box-sizing:border-box}

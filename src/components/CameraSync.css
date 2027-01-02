@@ -86,6 +86,10 @@
   outline: 2px solid var(--pepper-focus) !important;
   outline-offset: -2px !important;
 }
+.cf-clip:has(.cs-anchor) {
+  outline: 1px solid var(--pepper-focus);
+  outline-offset: -1px;
+}
 .cs-preview-hint {
   margin-left: auto;
   color: var(--pepper-muted);
