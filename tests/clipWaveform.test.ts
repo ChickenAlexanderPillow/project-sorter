@@ -15,6 +15,7 @@ test('video clip rows show a coupled audio waveform below the clip', () => {
   assert.match(clientFiles, /file\.kind==='video'\?<div className="cf-clip"/);
   assert.match(clientFiles, /<ClipWaveform /);
   assert.match(clipWave, /loadWaveformPeaks/);
+  assert.match(clipWave, /IntersectionObserver/);
   assert.match(clips, /<ClipWaveform /);
 });
 
@@ -31,6 +32,10 @@ test('gang preview keeps videos side by side and waveforms aligned below both', 
   assert.match(gangCss, /padding:var\(--gang-pad\)/);
   assert.match(gangCss, /padding:6px var\(--gang-pad\)/);
   assert.match(gang, /matchedLocalRange/);
+  assert.match(gang, /if\(media\.paused\)void media\.play\(\)/);
+  assert.match(gang, /AUDIO_SOFT=0\.02/);
+  assert.match(gang, /setPointerCapture/);
+  assert.match(gang, /beginScrub\(\)/);
 });
 
 test('waveform command can decode audio from a video clip', () => {

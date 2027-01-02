@@ -1,5 +1,5 @@
 import { usePlayerSpace } from "./usePlayerSpace";
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import type { ClientAsset } from './clientFileGroups';
 import { previewPreparation } from './previewPreparation';
@@ -10,6 +10,20 @@ import { matchedLocalRange, rangeFractions, type SyncSpan } from './syncMatchReg
 import './GangVideoPreview.css';
 
 const time=(seconds:number)=>`${Math.floor(seconds/60)}:${Math.floor(seconds%60).toString().padStart(2,'0')}`;
+const HARD_SEEK=0.16;
+const FORCE_SEEK=0.03;
+const AUDIO_SOFT=0.02;
+const RATE_NUDGE=0.035;
+const SCRUB_PREVIEW_MS=90;
+const PLAYHEAD_EPS=0.0004;
+
+type PaintedHead = {
+  node: SVGPathElement;
+  media: HTMLMediaElement | null;
+  offset: number;
+  width: number;
+  last: number;
+};
 
 type GangProps = {
   files: ClientAsset[];
@@ -18,65 +32,202 @@ type GangProps = {
   clientPath?: string;
 };
 
+const GangWaveTrack = memo(function GangWaveTrack({
+  file,
+  peaks,
+  fraction,
+  match,
+  muted,
+  onMute,
+}: {
+  file: ClientAsset;
+  peaks: number[];
+  fraction: number;
+  match: { start: number; end: number } | null;
+  muted: boolean;
+  onMute: (path: string) => void;
+}) {
+  return <div className="gang-audio-row">
+    <div className="gang-audio-meta">
+      <span title={file.path}>{file.name}</span>
+      <button type="button" aria-label={`${muted?'Unmute':'Mute'} ${file.name}`} aria-pressed={!muted} onClick={()=>onMute(file.path)}>{muted?<VolumeX size={14}/>:<Volume2 size={14}/>}</button>
+    </div>
+    {peaks.length>0?<div className="gang-wave">
+      <WaveformBars peaks={peaks} bars={512} height={48} amplitude={20} fraction={fraction} match={match} playheadId={file.path}/>
+    </div>:<div className="gang-wave gang-wave-empty" aria-hidden="true"/>}
+  </div>;
+});
+
 /** One clock and a readiness barrier across every angle, with independent audio. */
 export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: GangProps) {
   const videos=useRef<(HTMLVideoElement|null)[]>([]);
   const audios=useRef<(HTMLAudioElement|null)[]>([]);
   const root=useRef<HTMLDivElement>(null);
+  const timeLabel=useRef<HTMLSpanElement>(null);
+  const seekBar=useRef<HTMLInputElement>(null);
+  const heads=useRef<PaintedHead[]>([]);
+  const peakBuf=useRef<Record<string, number[]>>({});
+  const peakFlush=useRef(0);
   const wanted=useRef(false), starting=useRef(false), generation=useRef(0);
+  const scrubbing=useRef(false), scrubWasPlaying=useRef(false), scrubTarget=useRef(0), lastPreviewSeek=useRef(0), ignoreChange=useRef(false);
+  const finishScrubPointer=useRef(()=>{});
+  const onFinishScrub=useRef(()=>{finishScrubPointer.current();});
   const [prepared,setPrepared]=useState(false),[error,setError]=useState('');
   const [playing,setPlaying]=useState(false),[waiting,setWaiting]=useState(false);
-  const [clock,setClock]=useState(0),[duration,setDuration]=useState(0),[ready,setReady]=useState(false);
+  const [duration,setDuration]=useState(0),[ready,setReady]=useState(false);
   const clockRef=useRef(0);
+  const durationRef=useRef(0);
   const [mutedPaths,setMutedPaths]=useState<Set<string>>(()=>new Set()),[rate,setRate]=useState(1);
+  const rateRef=useRef(1);
   const [peaks,setPeaks]=useState<Record<string, number[]>>({});
   const [lengths,setLengths]=useState<Record<string, number>>({});
   const aligned=Boolean(offsets);
   const key=[...files, ...audioFiles].map(file=>file.path).join('\0');
   const offsetOf=(path:string)=>offsets?.[path] ?? 0;
+  durationRef.current=duration;
+  rateRef.current=rate;
 
   const mediaElements=()=>[
     ...videos.current.filter((video):video is HTMLVideoElement=>!!video),
     ...audios.current.filter((audio):audio is HTMLAudioElement=>!!audio),
   ];
-  const pause=()=>{
+  const cachePlayheads=()=>{
+    const nodes=new Map<string, SVGPathElement>();
+    root.current?.querySelectorAll<SVGPathElement>('[data-wave-playhead]').forEach(node=>{
+      const id=node.dataset.wavePlayhead;
+      if(id)nodes.set(id, node);
+    });
+    const next:PaintedHead[]=[];
+    files.forEach((file,index)=>{
+      const node=nodes.get(file.path);
+      if(!node)return;
+      next.push({
+        node,
+        media:videos.current[index]??null,
+        offset:offsetOf(file.path),
+        width:Number(node.ownerSVGElement?.viewBox.baseVal.width)||512,
+        last:-1,
+      });
+    });
+    audioFiles.forEach((file,index)=>{
+      const node=nodes.get(file.path);
+      if(!node)return;
+      next.push({
+        node,
+        media:audios.current[index]??null,
+        offset:offsetOf(file.path),
+        width:Number(node.ownerSVGElement?.viewBox.baseVal.width)||512,
+        last:-1,
+      });
+    });
+    heads.current=next;
+  };
+  const paintClock=(seconds:number, syncSlider=true)=>{
+    clockRef.current=seconds;
+    if(timeLabel.current)timeLabel.current.textContent=`${time(seconds)} / ${time(durationRef.current)}`;
+    if(syncSlider&&!scrubbing.current&&seekBar.current)seekBar.current.value=String(Math.min(seconds, durationRef.current||0));
+    const painted=heads.current;
+    for(let index=0;index<painted.length;index++){
+      const head=painted[index];
+      const media=head.media;
+      const span=media&&Number.isFinite(media.duration)&&media.duration>0?media.duration:0;
+      const local=Math.max(0, aligned?mediaLocalTime(seconds, head.offset):seconds);
+      const fraction=span>0?Math.min(1, local/span):0;
+      if(Math.abs(fraction-head.last)<PLAYHEAD_EPS)continue;
+      head.last=fraction;
+      head.node.setAttribute('d', `M${fraction * head.width} 0v48`);
+    }
+  };
+  const pauseMedia=()=>{
     generation.current++;
-    mediaElements().forEach(media=>media.pause());
+    mediaElements().forEach(media=>{
+      media.pause();
+      media.playbackRate=rateRef.current;
+    });
     setPlaying(false);
   };
-  const stop=()=>{wanted.current=false;pause();setWaiting(false);};
+  const stop=()=>{
+    wanted.current=false;
+    if(scrubbing.current){
+      window.removeEventListener('pointerup', onFinishScrub.current);
+      window.removeEventListener('pointercancel', onFinishScrub.current);
+      window.removeEventListener('mouseup', onFinishScrub.current);
+    }
+    scrubbing.current=false;
+    pauseMedia();
+    setWaiting(false);
+  };
   const fail=(message:string)=>{stop();setError(message);};
-  const applyClock=(seconds:number, play:boolean)=>{
+  const masterMedia=()=>{
+    for(let index=0;index<audioFiles.length;index++){
+      const audio=audios.current[index];
+      if(audio&&!audio.paused&&!audio.seeking&&!audio.ended)return audio;
+    }
+    for(let index=0;index<files.length;index++){
+      const video=videos.current[index];
+      if(video&&!video.paused&&!video.seeking&&!video.ended)return video;
+    }
+    return mediaElements()[0]??null;
+  };
+  const syncMedia=(media:HTMLMediaElement, local:number, play:boolean, forceSeek:boolean, master:boolean)=>{
+    if(!Number.isFinite(media.duration))return;
+    const rateNow=rateRef.current;
+    if(local<0){
+      if(!media.paused)media.pause();
+      if(!media.seeking&&media.currentTime>FORCE_SEEK)media.currentTime=0;
+      if(media.playbackRate!==rateNow)media.playbackRate=rateNow;
+      return;
+    }
+    const target=Math.min(local, media.duration);
+    const drift=media.currentTime-target;
+    const seekLimit=forceSeek?FORCE_SEEK:HARD_SEEK;
+    if(!media.seeking&&Math.abs(drift)>seekLimit)media.currentTime=target;
+    else if(play&&!master&&!media.seeking&&Math.abs(drift)>AUDIO_SOFT){
+      const nextRate=rateNow*(drift>0?1-RATE_NUDGE:1+RATE_NUDGE);
+      if(Math.abs(media.playbackRate-nextRate)>0.001)media.playbackRate=nextRate;
+    }else if(Math.abs(media.playbackRate-rateNow)>0.001)media.playbackRate=rateNow;
+    if(play&&local<media.duration-.02){
+      if(media.paused)void media.play().catch(()=>{});
+    }else if(!media.paused)media.pause();
+  };
+  const applyClock=(seconds:number, play:boolean, forceSeek=false)=>{
+    const master=play?masterMedia():null;
     files.forEach((file,index)=>{
       const video=videos.current[index];
-      if(!video||!Number.isFinite(video.duration))return;
+      if(!video)return;
       const local=aligned?mediaLocalTime(seconds, offsetOf(file.path)):seconds;
-      if(local<0){video.pause();if(video.currentTime!==0)video.currentTime=0;return;}
-      const target=Math.min(local, video.duration);
-      if(Math.abs(video.currentTime-target)>.08)video.currentTime=target;
-      if(play&&local<video.duration-.02)void video.play().catch(()=>{});
-      else video.pause();
+      syncMedia(video, local, play, forceSeek, video===master);
     });
     audioFiles.forEach((file,index)=>{
       const audio=audios.current[index];
-      if(!audio||!Number.isFinite(audio.duration))return;
-      const local=mediaLocalTime(seconds, offsetOf(file.path));
-      if(local<0){audio.pause();if(audio.currentTime!==0)audio.currentTime=0;return;}
-      const target=Math.min(local, audio.duration);
-      if(Math.abs(audio.currentTime-target)>.08)audio.currentTime=target;
-      if(play&&local<audio.duration-.02)void audio.play().catch(()=>{});
-      else audio.pause();
+      if(!audio)return;
+      syncMedia(audio, mediaLocalTime(seconds, offsetOf(file.path)), play, forceSeek, audio===master);
     });
   };
-  const resume=async()=>{
+  const mediaClock=()=>{
+    for(let index=0;index<audioFiles.length;index++){
+      const audio=audios.current[index];
+      const file=audioFiles[index];
+      if(!audio||!file||audio.paused||audio.seeking||audio.ended)continue;
+      return audio.currentTime+offsetOf(file.path);
+    }
+    for(let index=0;index<files.length;index++){
+      const video=videos.current[index];
+      const file=files[index];
+      if(!video||!file||video.paused||video.seeking||video.ended)continue;
+      return aligned?video.currentTime+offsetOf(file.path):video.currentTime;
+    }
+    return null;
+  };
+  const resume=async(forceSeek=false)=>{
     const media=mediaElements();
     const expected=files.length+audioFiles.length;
-    if(!wanted.current||starting.current||media.length!==expected||media.some(item=>item.readyState<3||item.seeking))return;
+    if(scrubbing.current||!wanted.current||starting.current||media.length!==expected||media.some(item=>item.readyState<3||item.seeking))return;
     const token=generation.current;
     starting.current=true;
     try{
       if(aligned){
-        applyClock(clockRef.current, true);
+        applyClock(clockRef.current, true, forceSeek);
       }else{
         await Promise.all(videos.current.filter((video):video is HTMLVideoElement=>!!video).map(video=>video.play()));
       }
@@ -113,14 +264,59 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     }
     void resume();
   };
-  const seek=(seconds:number)=>{
-    pause();
-    const target=Math.max(0,Math.min(seconds,duration));
-    if(aligned)applyClock(target, false);
+  const previewScrub=(seconds:number)=>{
+    const target=Math.max(0,Math.min(seconds,durationRef.current||seconds));
+    scrubTarget.current=target;
+    paintClock(target, false);
+    const now=performance.now();
+    if(now-lastPreviewSeek.current<SCRUB_PREVIEW_MS)return;
+    lastPreviewSeek.current=now;
+    if(aligned)applyClock(target, false, true);
+    else videos.current.forEach(video=>{if(video&&!video.seeking)video.currentTime=target;});
+  };
+  const beginScrub=()=>{
+    if(scrubbing.current)return;
+    scrubbing.current=true;
+    scrubWasPlaying.current=wanted.current;
+    scrubTarget.current=clockRef.current;
+    pauseMedia();
+    window.addEventListener('pointerup', onFinishScrub.current);
+    window.addEventListener('pointercancel', onFinishScrub.current);
+    window.addEventListener('mouseup', onFinishScrub.current);
+  };
+  const endScrub=(seconds:number)=>{
+    if(!scrubbing.current)return;
+    window.removeEventListener('pointerup', onFinishScrub.current);
+    window.removeEventListener('pointercancel', onFinishScrub.current);
+    window.removeEventListener('mouseup', onFinishScrub.current);
+    const target=Math.max(0,Math.min(seconds,durationRef.current||seconds));
+    scrubbing.current=false;
+    ignoreChange.current=true;
+    queueMicrotask(()=>{ignoreChange.current=false;});
+    if(aligned)applyClock(target, false, true);
     else videos.current.forEach(video=>{if(video)video.currentTime=target;});
-    clockRef.current=target;
-    setClock(target);
-    if(wanted.current){setWaiting(true);void resume();}
+    paintClock(target);
+    if(scrubWasPlaying.current){wanted.current=true;setWaiting(true);void resume(true);}
+  };
+  finishScrubPointer.current=()=>{
+    if(!scrubbing.current)return;
+    const value=seekBar.current?Number(seekBar.current.value):scrubTarget.current;
+    endScrub(value);
+  };
+  const seek=(seconds:number)=>{
+    pauseMedia();
+    const target=Math.max(0,Math.min(seconds,durationRef.current||duration));
+    if(aligned)applyClock(target, false, true);
+    else videos.current.forEach(video=>{if(video)video.currentTime=target;});
+    paintClock(target);
+    if(wanted.current){setWaiting(true);void resume(true);}
+  };
+  const onSeeked=()=>{
+    if(scrubbing.current){
+      previewScrub(scrubTarget.current);
+      return;
+    }
+    void resume(false);
   };
   useEffect(()=>{
     let active=true;
@@ -134,10 +330,23 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     let ignore=false;
     [...files, ...audioFiles].forEach(file=>{
       void loadWaveformPeaks(clientPath, file.path).then(data=>{
-        if(!ignore&&data.length)setPeaks(current=>({...current,[file.path]:data}));
+        if(ignore||!data.length)return;
+        peakBuf.current[file.path]=data;
+        if(peakFlush.current)return;
+        peakFlush.current=requestAnimationFrame(()=>{
+          peakFlush.current=0;
+          const batch=peakBuf.current;
+          peakBuf.current={};
+          setPeaks(current=>({...current, ...batch}));
+        });
       });
     });
-    return()=>{ignore=true;};
+    return()=>{
+      ignore=true;
+      if(peakFlush.current)cancelAnimationFrame(peakFlush.current);
+      peakFlush.current=0;
+      peakBuf.current={};
+    };
   },[clientPath, key]);
   useEffect(()=>{
     if(!prepared)return;
@@ -149,19 +358,21 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     let frame=0;
     let last=performance.now();
     const tick=(now:number)=>{
-      if(wanted.current){
+      if(scrubbing.current){
+        paintClock(scrubTarget.current, false);
+      }else if(wanted.current){
         if(aligned){
-          const delta=(now-last)/1000*rate;
-          const next=Math.min(duration||clockRef.current+delta, clockRef.current+delta);
-          clockRef.current=next;
-          applyClock(next, true);
-          setClock(next);
-          if(duration&&next>=duration){stop();clockRef.current=duration;setClock(duration);}
+          const followed=mediaClock();
+          const delta=(now-last)/1000*rateRef.current;
+          const next=followed??Math.min(durationRef.current||clockRef.current+delta, clockRef.current+delta);
+          paintClock(next);
+          applyClock(next, true, false);
+          if(durationRef.current&&next>=durationRef.current){stop();paintClock(durationRef.current);}
         }else{
           const leader=videos.current[0];
           if(leader&&!leader.paused){
-            setClock(leader.currentTime);
-            if(duration&&leader.currentTime>=duration){stop();setClock(duration);}
+            paintClock(leader.currentTime);
+            if(durationRef.current&&leader.currentTime>=durationRef.current){stop();paintClock(durationRef.current);}
             else for(const video of videos.current.slice(1)){
               if(video&&!video.seeking&&Math.abs(video.currentTime-leader.currentTime)>.12)video.currentTime=leader.currentTime;
             }
@@ -172,15 +383,27 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
       frame=requestAnimationFrame(tick);
     };
     frame=requestAnimationFrame(tick);
-    return()=>{observer.disconnect();document.removeEventListener('visibilitychange',visibility);cancelAnimationFrame(frame);mounted.forEach(media=>media?.pause());};
-  },[prepared,duration,aligned,rate,key]);
+    return()=>{
+      observer.disconnect();
+      document.removeEventListener('visibilitychange',visibility);
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointerup', onFinishScrub.current);
+      window.removeEventListener('pointercancel', onFinishScrub.current);
+      window.removeEventListener('mouseup', onFinishScrub.current);
+      mounted.forEach(media=>media?.pause());
+    };
+  },[prepared,aligned,key]);
+  useEffect(()=>{
+    cachePlayheads();
+    paintClock(clockRef.current);
+  });
 
   const toggleAll = () => {
     if(!ready)return;
-    if(wanted.current){stop();return;}
+    if(wanted.current){stop();paintClock(clockRef.current);return;}
     setError('');
-    if(clock>=duration-.05)seek(0);
-    wanted.current=true;setWaiting(true);void resume();
+    if(clockRef.current>=duration-.05)seek(0);
+    wanted.current=true;setWaiting(true);void resume(true);
   };
   usePlayerSpace(root,toggleAll);
   const mute=(path:string)=>setMutedPaths(current=>{
@@ -199,40 +422,39 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     {!prepared&&!error&&<div className="gang-status" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening media…</div>}
     {prepared&&files.length>0&&<div className="gang-grid">{files.map((file,index)=><figure key={file.path}>
       <video ref={element=>{videos.current[index]=element;}} src={previewPreparation.playbackSrc(file.path)} playsInline preload="auto" muted={mutedPaths.has(file.path)}
-        onLoadedMetadata={loaded} onCanPlay={loaded} onSeeked={()=>void resume()}
-        onWaiting={()=>{if(wanted.current){pause();setWaiting(true);}}}
-        onEnded={()=>{if(!aligned){stop();setClock(duration);}}}
+        onLoadedMetadata={loaded} onCanPlay={loaded} onSeeked={onSeeked}
+        onWaiting={()=>{if(wanted.current&&!scrubbing.current){pauseMedia();setWaiting(true);}}}
+        onEnded={()=>{if(!aligned){stop();paintClock(durationRef.current);}}}
         onError={()=>fail(`Could not preview ${file.name}. Preview separately to check this file.`)}/>
       <figcaption><span title={file.path}>{file.name}</span><button type="button" aria-label={`${mutedPaths.has(file.path)?'Unmute':'Mute'} ${file.name}`} aria-pressed={!mutedPaths.has(file.path)} title={mutedPaths.has(file.path)?'Unmute audio':'Mute audio'} onClick={()=>mute(file.path)}>{mutedPaths.has(file.path)?<VolumeX size={14}/>:<Volume2 size={14}/>}</button></figcaption>
     </figure>)}</div>}
     {prepared&&showWaves&&<div className="gang-audio" aria-label="Synced audio">
       {audioFiles.map((file,index)=><audio key={file.path} ref={element=>{audios.current[index]=element;}} src={previewPreparation.playbackSrc(file.path)} preload="auto" muted={mutedPaths.has(file.path)}
-            onLoadedMetadata={loaded} onCanPlay={loaded} onSeeked={()=>void resume()}
+            onLoadedMetadata={loaded} onCanPlay={loaded} onSeeked={onSeeked}
             onError={()=>fail(`Could not preview ${file.name}.`)}/>)}
       {waveTracks.map(file=>{
         const wave=peaks[file.path]||[];
-        const local=Math.max(0, aligned?mediaLocalTime(clock, offsetOf(file.path)):clock);
+        const local=Math.max(0, aligned?mediaLocalTime(clockRef.current, offsetOf(file.path)):clockRef.current);
         const length=lengths[file.path]||0;
         const fraction=length>0?Math.min(1, local/length):0;
         const match=rangeFractions(matchedLocalRange(file.path, spans), length);
-        return <div className="gang-audio-row" key={file.path}>
-          <div className="gang-audio-meta">
-            <span title={file.path}>{file.name}</span>
-            <button type="button" aria-label={`${mutedPaths.has(file.path)?'Unmute':'Mute'} ${file.name}`} aria-pressed={!mutedPaths.has(file.path)} onClick={()=>mute(file.path)}>{mutedPaths.has(file.path)?<VolumeX size={14}/>:<Volume2 size={14}/>}</button>
-          </div>
-          {wave.length>0?<div className="gang-wave">
-            <WaveformBars peaks={wave} bars={512} height={48} amplitude={20} fraction={fraction} match={match}/>
-          </div>:<div className="gang-wave gang-wave-empty" aria-hidden="true"/>}
-        </div>;
+        return <GangWaveTrack key={file.path} file={file} peaks={wave} fraction={fraction} match={match} muted={mutedPaths.has(file.path)} onMute={mute}/>;
       })}
     </div>}
     {error&&<div className="gang-error" role="alert">{error}</div>}
     {prepared&&<div className="gang-controls" role="group" aria-label="Shared video controls">
       <button type="button" aria-label={playing||waiting?'Pause all videos':'Play all videos'} disabled={!ready} onClick={toggleAll}>{waiting?<LoaderCircle size={17} className="cf-spin"/>:playing?<Pause size={17}/>:<Play size={17}/>}</button>
-      <input type="range" aria-label="Seek all videos" min={0} max={duration||1} step={.01} value={Math.min(clock,duration)} disabled={!ready} onChange={event=>seek(Number(event.target.value))}/>
-      <span className="gang-time">{time(clock)} / {time(duration)}</span>
+      <input ref={seekBar} type="range" aria-label="Seek all videos" min={0} max={duration||1} step={.01} defaultValue={0} disabled={!ready}
+        onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);beginScrub();}}
+        onInput={event=>previewScrub(Number(event.currentTarget.value))}
+        onPointerUp={event=>endScrub(Number(event.currentTarget.value))}
+        onPointerCancel={event=>endScrub(Number(event.currentTarget.value))}
+        onLostPointerCapture={event=>endScrub(Number(event.currentTarget.value))}
+        onMouseUp={event=>endScrub(Number(event.currentTarget.value))}
+        onChange={event=>{if(!scrubbing.current&&!ignoreChange.current)seek(Number(event.target.value));}}/>
+      <span ref={timeLabel} className="gang-time">{time(clockRef.current)} / {time(duration)}</span>
       <button type="button" aria-label={`Playback speed ${rate}x`} title="Change playback speed" onClick={()=>{
-        const next=rate===1?2:rate===2?4:1;setRate(next);videos.current.forEach(video=>{if(video)video.playbackRate=next;});audios.current.forEach(audio=>{if(audio)audio.playbackRate=next;});
+        const next=rate===1?2:rate===2?4:1;setRate(next);rateRef.current=next;videos.current.forEach(video=>{if(video)video.playbackRate=next;});audios.current.forEach(audio=>{if(audio)audio.playbackRate=next;});
       }}>{rate}x</button>
     </div>}
   </div>;
