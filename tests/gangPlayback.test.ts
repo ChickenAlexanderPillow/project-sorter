@@ -8,7 +8,7 @@ const bars = readFileSync(new URL('../src/components/WaveformBars.tsx', import.m
 const clipWave = readFileSync(new URL('../src/components/ClipWaveform.tsx', import.meta.url), 'utf8');
 
 test('gang playback follows media time and does not restart play on every frame', () => {
-  assert.match(gang, /if\(media\.paused\)void media\.play\(\)/);
+  assert.match(gang, /if\(media\.paused\)\{markSpin\(media\);void media\.play\(\)/);
   assert.match(gang, /HARD_SEEK=0\.16/);
   assert.match(gang, /FORCE_SEEK=0\.03/);
   assert.match(gang, /void resume\(false\)/);
@@ -41,7 +41,7 @@ test('gang scrub paints immediately and coalesces decoder seeks', () => {
   assert.match(gang, /keyboardSeek/);
   assert.match(gang, /releasePointerCapture/);
   assert.match(gang, /if\(video&&!video\.seeking\)video\.currentTime=target/);
-  assert.match(gang, /if\(!media\.seeking&&Math\.abs\(drift\)>seekLimit\)media\.currentTime=target/);
+  assert.match(gang, /if\(!media\.seeking&&Math\.abs\(drift\)>seekLimit&&!holdSeek\)media\.currentTime=target/);
   assert.doesNotMatch(gang, /mediaElements\(\)\.some\(media=>media\.seeking\)/);
   assert.match(gang, /paintClock\(target, false\)/);
   assert.match(gang, /ignoreChange/);
@@ -57,8 +57,13 @@ test('gang clock stays on the earliest playing angle instead of the first listed
   assert.match(gang, /requestVideoFrameCallback/);
   assert.match(gang, /STALL_MS=160/);
   assert.match(gang, /CLOCK_STALL_MS=180/);
+  assert.match(gang, /CLOCK_ADVANCE=0\.02/);
+  assert.match(gang, /SPIN_MS=450/);
+  assert.match(gang, /FRAME_SEEK=1\/30/);
   assert.match(gang, /followClock\(mediaSeconds\)/);
   assert.match(gang, /warmMedia\(video\)/);
+  assert.match(gang, /holdSeek/);
+  assert.doesNotMatch(gang, /\+0\.001/);
 });
 
 test('gang playback holds the clock when a track waits instead of pausing every angle', () => {

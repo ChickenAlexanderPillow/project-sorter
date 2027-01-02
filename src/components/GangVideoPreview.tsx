@@ -19,6 +19,9 @@ const PLAYHEAD_EPS=0.0004;
 const SYNC_MS=80;
 const STALL_MS=160;
 const CLOCK_STALL_MS=180;
+const CLOCK_ADVANCE=0.02;
+const SPIN_MS=450;
+const FRAME_SEEK=1/30;
 
 type PaintedHead = {
   node: SVGPathElement;
@@ -91,6 +94,7 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
   const lastMediaClock=useRef(0);
   const lastMediaClockAt=useRef(0);
   const warmed=useRef(new WeakSet<HTMLMediaElement>());
+  const spinning=useRef(new WeakMap<HTMLMediaElement, number>());
   const aligned=Boolean(offsets);
   const key=[...files, ...audioFiles].map(file=>file.path).join('\0');
   const offsetOf=(path:string)=>offsets?.[path] ?? 0;
@@ -181,6 +185,9 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     files.forEach((file,index)=>consider(videos.current[index], aligned?offsetOf(file.path):0));
     return best??mediaElements()[0]??null;
   };
+  const markSpin=(media:HTMLMediaElement)=>{spinning.current.set(media, performance.now()+SPIN_MS);};
+  const isSpinning=(media:HTMLMediaElement)=>(spinning.current.get(media)||0)>performance.now();
+  const anySpinning=()=>mediaElements().some(isSpinning);
   const syncMedia=(media:HTMLMediaElement, local:number, play:boolean, forceSeek:boolean, master:boolean)=>{
     if(!Number.isFinite(media.duration))return;
     const rateNow=rateRef.current;
@@ -193,13 +200,14 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     const target=Math.min(local, media.duration);
     const drift=media.currentTime-target;
     const seekLimit=forceSeek?FORCE_SEEK:HARD_SEEK;
-    if(!media.seeking&&Math.abs(drift)>seekLimit)media.currentTime=target;
+    const holdSeek=play&&!forceSeek&&(isSpinning(media)||(master&&anySpinning()))&&Math.abs(drift)<0.45;
+    if(!media.seeking&&Math.abs(drift)>seekLimit&&!holdSeek)media.currentTime=target;
     else if(play&&!master&&!media.seeking&&Math.abs(drift)>AUDIO_SOFT){
       const nextRate=rateNow*(drift>0?1-RATE_NUDGE:1+RATE_NUDGE);
       if(Math.abs(media.playbackRate-nextRate)>0.001)media.playbackRate=nextRate;
     }else if(Math.abs(media.playbackRate-rateNow)>0.001)media.playbackRate=rateNow;
     if(play&&local<media.duration-.02){
-      if(media.paused)void media.play().catch(()=>{});
+      if(media.paused){markSpin(media);void media.play().catch(()=>{});}
     }else if(!media.paused)media.pause();
   };
   const applyClock=(seconds:number, play:boolean, forceSeek=false)=>{
@@ -236,7 +244,8 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
       const local=aligned?mediaLocalTime(seconds, offsetOf(file.path)):seconds;
       if(local>=0&&local<video.duration-.02&&video.paused){
         const target=Math.min(local, video.duration);
-        if(!video.seeking&&Math.abs(video.currentTime-target)>FORCE_SEEK)video.currentTime=target;
+        if(!video.seeking&&Math.abs(video.currentTime-target)>HARD_SEEK)video.currentTime=target;
+        markSpin(video);
         void video.play().catch(()=>{});
       }
     });
@@ -246,7 +255,8 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
       const local=mediaLocalTime(seconds, offsetOf(file.path));
       if(local>=0&&local<audio.duration-.02&&audio.paused){
         const target=Math.min(local, audio.duration);
-        if(!audio.seeking&&Math.abs(audio.currentTime-target)>FORCE_SEEK)audio.currentTime=target;
+        if(!audio.seeking&&Math.abs(audio.currentTime-target)>HARD_SEEK)audio.currentTime=target;
+        markSpin(audio);
         void audio.play().catch(()=>{});
       }
     });
@@ -261,8 +271,10 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
       const lastMark=Number(video.dataset.gangMark||'');
       video.dataset.gangMark=String(mark);
       if(Number.isFinite(lastMark)&&Math.abs(mark-lastMark)<0.01&&Number.isFinite(mark)&&!video.seeking){
-        const next=Math.min(Math.max(mark,0)+0.001, Math.max((video.duration||mark)-0.001, 0));
-        if(Math.abs(next-mark)>0.0004)video.currentTime=next;
+        video.pause();
+        const next=Math.min(Math.max(mark,0)+FRAME_SEEK, Math.max((video.duration||mark)-0.001, 0));
+        if(Math.abs(next-mark)>0.01)video.currentTime=next;
+        markSpin(video);
       }
       void video.play().catch(()=>{});
       frameAt.current[index]=now;
@@ -295,7 +307,7 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
   };
   const followClock=(mediaSeconds:number)=>{
     const now=performance.now();
-    if(Math.abs(mediaSeconds-lastMediaClock.current)>0.0008){
+    if(mediaSeconds>=lastMediaClock.current+CLOCK_ADVANCE){
       lastMediaClock.current=mediaSeconds;
       lastMediaClockAt.current=now;
       return mediaSeconds;
@@ -305,7 +317,7 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
       lastMediaClockAt.current=now;
       return mediaSeconds;
     }
-    if(now-lastMediaClockAt.current<CLOCK_STALL_MS)return mediaSeconds;
+    if(now-lastMediaClockAt.current<CLOCK_STALL_MS)return Math.max(mediaSeconds, lastMediaClock.current);
     return lastMediaClock.current+((now-lastMediaClockAt.current)/1000)*rateRef.current;
   };
   const resume=async(forceSeek=false)=>{
