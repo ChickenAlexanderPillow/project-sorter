@@ -3085,4 +3085,176 @@ mod tests {
             );
         }
     }
+
+    fn write_periodic_wav(path: &Path, duration: &str) {
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let status = Command::new(ffmpeg)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("aevalsrc=sin(2*PI*440*t)*(0.5+0.5*sin(2*PI*3*t)):s=48000:d={duration}"),
+                "-ac",
+                "1",
+            ])
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn fixture_periodic_pair_is_kept_and_counted_by_anchor_scoring() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let _guard = super::matcher::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        super::matcher::clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let (project, client) = client_layout(temp.path());
+        let source = temp.path().join("tone.wav");
+        let delayed = temp.path().join("tone-delayed.wav");
+        write_periodic_wav(&source, "3");
+        write_delayed_wav(&source, &delayed, 1500);
+        let anchor = client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let other = client.join("01_MEDIA/040_AUDIO_RAW/guest.wav");
+        fs::copy(&source, &anchor).unwrap();
+        fs::copy(&delayed, &other).unwrap();
+        let report = sync_client_to_anchor(
+            &project,
+            &client,
+            &anchor,
+            &super::matcher::CachedFinder::production(),
+        )
+        .unwrap();
+        let guest = report
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with("guest.wav"))
+            .unwrap_or_else(|| panic!("periodic guest should be kept: {:?}", report.rejected));
+        assert!(
+            (guest.time_offset.abs() - 1.5).abs() < 0.08,
+            "periodic offset {}",
+            guest.time_offset
+        );
+        assert!(
+            guest.standard_score.unwrap_or(0.0) > 5.0,
+            "periodic keep score {:?}",
+            guest.standard_score
+        );
+
+        super::matcher::clear_waveform_cache();
+        let paths = vec![
+            anchor.to_string_lossy().into_owned(),
+            other.to_string_lossy().into_owned(),
+        ];
+        let filled = fill_client_waveforms(&project, &client, &paths).unwrap();
+        assert_eq!(filled.cached, 2);
+        let scored = score_client_anchors(
+            &project,
+            &client,
+            &[
+                AnchorScoreFile {
+                    path: paths[0].clone(),
+                    start_ns: None,
+                    duration_secs: Some(3.0),
+                },
+                AnchorScoreFile {
+                    path: paths[1].clone(),
+                    start_ns: None,
+                    duration_secs: Some(5.5),
+                },
+            ],
+        )
+        .unwrap();
+        let pair = scored
+            .pairs
+            .iter()
+            .find(|pair| {
+                (pair.left.ends_with("host.wav") && pair.right.ends_with("guest.wav"))
+                    || (pair.left.ends_with("guest.wav") && pair.right.ends_with("host.wav"))
+            })
+            .expect("periodic pair should score from cache");
+        assert!(
+            pair.standard_score > 5.0,
+            "periodic anchor score {}",
+            pair.standard_score
+        );
+        assert!(
+            (pair.time_offset.abs() - 1.5).abs() < 0.08,
+            "periodic anchor offset {}",
+            pair.time_offset
+        );
+    }
+
+    #[test]
+    fn fixture_short_unrelated_noise_is_rejected_by_sync_and_scoring() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let _guard = super::matcher::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        super::matcher::clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let (project, client) = client_layout(temp.path());
+        let anchor = client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let scratch = client.join("01_MEDIA/040_AUDIO_RAW/scratch.wav");
+        write_seeded_wav(&anchor, 11, "3");
+        write_seeded_wav(&scratch, 28, "3");
+        let report = sync_client_to_anchor(
+            &project,
+            &client,
+            &anchor,
+            &super::matcher::CachedFinder::production(),
+        )
+        .unwrap();
+        assert!(
+            report
+                .rejected
+                .iter()
+                .any(|row| row.camera.ends_with("scratch.wav")),
+            "short unrelated scratch should be rejected: {:?}",
+            report.rejected
+        );
+        assert!(report
+            .tracks
+            .iter()
+            .all(|track| !track.path.ends_with("scratch.wav")));
+
+        super::matcher::clear_waveform_cache();
+        let paths = vec![
+            anchor.to_string_lossy().into_owned(),
+            scratch.to_string_lossy().into_owned(),
+        ];
+        fill_client_waveforms(&project, &client, &paths).unwrap();
+        let scored = score_client_anchors(
+            &project,
+            &client,
+            &[
+                AnchorScoreFile {
+                    path: paths[0].clone(),
+                    start_ns: None,
+                    duration_secs: Some(3.0),
+                },
+                AnchorScoreFile {
+                    path: paths[1].clone(),
+                    start_ns: None,
+                    duration_secs: Some(3.0),
+                },
+            ],
+        )
+        .unwrap();
+        let pair = scored.pairs.first().expect("unrelated pair still scores");
+        assert!(
+            pair.standard_score < 5.0,
+            "short unrelated anchor score {}",
+            pair.standard_score
+        );
+    }
 }

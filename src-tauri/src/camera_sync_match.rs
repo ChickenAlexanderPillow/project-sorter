@@ -2,6 +2,8 @@
 //! Each file is decoded once to 8 kHz mono. Correlation then runs on that
 //! cached waveform, inside a timestamp window when both clips have start times.
 //! A weak coarse peak returns immediately so a hopeless pair skips the fine match.
+//! Periodic matches with a strong long overlap are scored up to the keep
+//! threshold. Short, weakly correlated peaks are scored back below 5.
 
 use super::{
     decode_mono, file_name, locate_finder, locate_tool, CliFinder, MatchWindow, OffsetFinder,
@@ -20,6 +22,11 @@ use std::{
 pub(super) const MATCH_RATE: u32 = 8_000;
 const CLOCK_SKEW_SECS: f64 = 45.0;
 const EARLY_REJECT: f64 = 2.0;
+const KEEP_SCORE: f64 = 5.0;
+const STRONG_PEARSON: f64 = 0.85;
+const SHORT_OVERLAP_SECS: f64 = 0.75;
+const SHORT_MATCH_PEARSON: f64 = 0.65;
+const MIN_BOOST_OVERLAP_SECS: f64 = 1.0;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct CacheKey {
@@ -87,9 +94,10 @@ fn match_cached(
     }
     if let Some(cli) = cli {
         if let Ok(found) = confirm_with_cli(cli, &slice.left, &slice.right) {
+            let refined = refine_cli_match(&slice.left, &slice.right, found, &coarse);
             return Ok(OffsetMatch {
-                time_offset: found.time_offset + slice.time_shift,
-                standard_score: found.standard_score,
+                time_offset: refined.time_offset + slice.time_shift,
+                standard_score: refined.standard_score,
             });
         }
     }
@@ -120,7 +128,8 @@ fn correlation_slice(left: &[f32], right: &[f32], window: MatchWindow) -> Correl
         right: right.to_vec(),
         time_shift: 0.0,
     };
-    let (Some(left_start), Some(right_start)) = (window.left_start_ns, window.right_start_ns) else {
+    let (Some(left_start), Some(right_start)) = (window.left_start_ns, window.right_start_ns)
+    else {
         return full;
     };
     if window.left_duration_secs <= 0.0 || window.right_duration_secs <= 0.0 {
@@ -239,9 +248,8 @@ pub(super) fn match_cached_only(
 }
 
 fn cache_key(path: &Path) -> Result<CacheKey, String> {
-    let meta = fs::metadata(path).map_err(|error| {
-        format!("Could not read {}: {error}", file_name(path))
-    })?;
+    let meta = fs::metadata(path)
+        .map_err(|error| format!("Could not read {}: {error}", file_name(path)))?;
     let modified_ms = meta
         .modified()
         .ok()
@@ -293,15 +301,121 @@ fn correlate_samples(left: &[f32], right: &[f32]) -> Result<OffsetMatch, String>
         .sum::<f32>()
         / values.len() as f32;
     let std = variance.sqrt();
-    let standard_score = if std < 1.0e-6 {
+    let mut standard_score = if std < 1.0e-6 {
         0.0
     } else {
         ((best - mean) / std) as f64
     };
+    let quality = overlap_quality(left, right, best_lag);
+    standard_score = adjust_match_score(standard_score, quality);
     Ok(OffsetMatch {
         time_offset: best_lag as f64 / MATCH_RATE as f64,
         standard_score,
     })
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OverlapQuality {
+    pearson: f64,
+    overlap_secs: f64,
+}
+
+fn overlap_quality(left: &[f32], right: &[f32], lag: isize) -> OverlapQuality {
+    let overlap = overlap_frames(lag, left.len(), right.len());
+    if overlap == 0 {
+        return OverlapQuality {
+            pearson: 0.0,
+            overlap_secs: 0.0,
+        };
+    }
+    let (left_slice, right_slice) = if lag >= 0 {
+        let start = lag as usize;
+        (
+            &left[..overlap.min(left.len())],
+            &right[start..start.saturating_add(overlap).min(right.len())],
+        )
+    } else {
+        let start = (-lag) as usize;
+        (
+            &left[start..start.saturating_add(overlap).min(left.len())],
+            &right[..overlap.min(right.len())],
+        )
+    };
+    OverlapQuality {
+        pearson: pearson(left_slice, right_slice),
+        overlap_secs: overlap as f64 / MATCH_RATE as f64,
+    }
+}
+
+fn pearson(left: &[f32], right: &[f32]) -> f64 {
+    let n = left.len().min(right.len());
+    if n < 2 {
+        return 0.0;
+    }
+    let mut left_sum = 0.0;
+    let mut right_sum = 0.0;
+    for index in 0..n {
+        left_sum += left[index] as f64;
+        right_sum += right[index] as f64;
+    }
+    let left_mean = left_sum / n as f64;
+    let right_mean = right_sum / n as f64;
+    let mut cov = 0.0;
+    let mut left_var = 0.0;
+    let mut right_var = 0.0;
+    for index in 0..n {
+        let left_delta = left[index] as f64 - left_mean;
+        let right_delta = right[index] as f64 - right_mean;
+        cov += left_delta * right_delta;
+        left_var += left_delta * left_delta;
+        right_var += right_delta * right_delta;
+    }
+    let denom = (left_var * right_var).sqrt();
+    if denom < 1.0e-12 {
+        0.0
+    } else {
+        (cov / denom).clamp(-1.0, 1.0)
+    }
+}
+
+fn adjust_match_score(standard_score: f64, quality: OverlapQuality) -> f64 {
+    let mut score = standard_score;
+    if quality.overlap_secs >= MIN_BOOST_OVERLAP_SECS && quality.pearson >= STRONG_PEARSON {
+        // Periodic audio repeats the same peak, which inflates the curve spread
+        // and pushes a true match under the keep threshold. A long, tightly
+        // correlated overlap is still a genuine match.
+        score = score.max(KEEP_SCORE + 15.0 * quality.pearson);
+    }
+    if quality.overlap_secs < SHORT_OVERLAP_SECS && quality.pearson < SHORT_MATCH_PEARSON {
+        // Short unrelated tails can luck into a peak just over 5. Those windows
+        // do not carry enough shared waveform to keep.
+        score = score.min(KEEP_SCORE - 0.01);
+    }
+    score
+}
+
+fn refine_cli_match(
+    left: &[f32],
+    right: &[f32],
+    found: OffsetMatch,
+    coarse: &OffsetMatch,
+) -> OffsetMatch {
+    let lag = (found.time_offset * MATCH_RATE as f64).round() as isize;
+    let quality = overlap_quality(left, right, lag);
+    let mut score = found.standard_score;
+    if quality.overlap_secs >= 0.25 {
+        score = adjust_match_score(found.standard_score, quality);
+    }
+    if score < KEEP_SCORE
+        && coarse.standard_score >= KEEP_SCORE
+        && (found.time_offset - coarse.time_offset).abs() <= 0.05
+    {
+        score = coarse.standard_score;
+    }
+    OffsetMatch {
+        time_offset: found.time_offset,
+        standard_score: score,
+    }
 }
 
 fn standardize(values: &[f32]) -> Vec<f32> {
@@ -341,7 +455,10 @@ fn cross_correlate(left: &[f32], right: &[f32]) -> Vec<f32> {
         left_fft[index] = product;
     }
     ifft.process(&mut left_fft);
-    left_fft.into_iter().map(|value| value.re / n as f32).collect()
+    left_fft
+        .into_iter()
+        .map(|value| value.re / n as f32)
+        .collect()
 }
 
 fn overlap_frames(lag: isize, left_len: usize, right_len: usize) -> usize {
@@ -373,7 +490,8 @@ fn write_wav(path: &Path, samples: &[f32]) -> Result<(), String> {
     file.write_all(b"RIFF").map_err(|error| error.to_string())?;
     file.write_all(&riff_len.to_le_bytes())
         .map_err(|error| error.to_string())?;
-    file.write_all(b"WAVEfmt ").map_err(|error| error.to_string())?;
+    file.write_all(b"WAVEfmt ")
+        .map_err(|error| error.to_string())?;
     file.write_all(&16u32.to_le_bytes())
         .map_err(|error| error.to_string())?;
     file.write_all(&1u16.to_le_bytes())
@@ -483,6 +601,11 @@ mod tests {
             "periodic offset {}",
             found.time_offset
         );
+        assert!(
+            found.standard_score > 5.0,
+            "periodic score {}",
+            found.standard_score
+        );
     }
 
     #[test]
@@ -490,7 +613,9 @@ mod tests {
         if locate_tool("ffmpeg").is_err() {
             return;
         }
-        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         clear_waveform_cache();
         let temp = tempfile::tempdir().unwrap();
         let left = temp.path().join("left.wav");
@@ -511,19 +636,43 @@ mod tests {
         assert_eq!(decode_count(), first);
     }
 
+    fn write_seeded_noise(path: &Path, seed: u32, duration: &str) {
+        let ffmpeg = locate_tool("ffmpeg").expect("ffmpeg");
+        let status = Command::new(ffmpeg)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("anoisesrc=color=pink:duration={duration}:sample_rate=16000:seed={seed}"),
+                "-ac",
+                "1",
+            ])
+            .arg(path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
     #[test]
     fn unrelated_audio_exits_before_a_confident_match() {
         if locate_tool("ffmpeg").is_err() {
             return;
         }
-        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         clear_waveform_cache();
         let temp = tempfile::tempdir().unwrap();
         let left = temp.path().join("left.wav");
         let right = temp.path().join("right.wav");
         write_noise(&left, "3");
         write_noise(&right, "3");
-        let found = CachedFinder { cli: None }.find_offset(&left, &right).unwrap();
+        let found = CachedFinder { cli: None }
+            .find_offset(&left, &right)
+            .unwrap();
         assert!(
             found.standard_score < 5.0,
             "unrelated score {}",
@@ -536,7 +685,9 @@ mod tests {
         if locate_tool("ffmpeg").is_err() {
             return;
         }
-        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         clear_waveform_cache();
         let temp = tempfile::tempdir().unwrap();
         let left = temp.path().join("left.wav");
@@ -568,7 +719,9 @@ mod tests {
         if locate_tool("ffmpeg").is_err() {
             return;
         }
-        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         clear_waveform_cache();
         let temp = tempfile::tempdir().unwrap();
         let left = temp.path().join("left.wav");
@@ -589,7 +742,11 @@ mod tests {
             "cached offset {}",
             found.time_offset
         );
-        assert!(found.standard_score > 5.0, "cached score {}", found.standard_score);
+        assert!(
+            found.standard_score > 5.0,
+            "cached score {}",
+            found.standard_score
+        );
         assert_eq!(decode_count(), first);
         assert!(waveform_cached(&left).unwrap());
     }
@@ -627,7 +784,9 @@ mod tests {
         if locate_tool("ffmpeg").is_err() {
             return;
         }
-        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         clear_waveform_cache();
         let temp = tempfile::tempdir().unwrap();
         let left_samples = periodic_samples(3.0);
@@ -639,7 +798,9 @@ mod tests {
         let right = temp.path().join("right.wav");
         write_wav(&left, &left_samples).unwrap();
         write_wav(&right, &right_samples).unwrap();
-        let found = CachedFinder { cli: None }.find_offset(&left, &right).unwrap();
+        let found = CachedFinder { cli: None }
+            .find_offset(&left, &right)
+            .unwrap();
         assert!(
             (found.time_offset - 1.5).abs() < 0.05,
             "periodic file offset {}",
@@ -651,8 +812,66 @@ mod tests {
             found.time_offset
         );
         assert!(
-            found.standard_score > EARLY_REJECT,
+            found.standard_score > 5.0,
             "periodic file score {}",
+            found.standard_score
+        );
+    }
+
+    #[test]
+    fn short_unrelated_noise_is_rejected_even_when_the_peak_would_pass() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let left = temp.path().join("left.wav");
+        let right = temp.path().join("right.wav");
+        write_seeded_noise(&left, 11, "3");
+        write_seeded_noise(&right, 28, "3");
+        let found = CachedFinder { cli: None }
+            .find_offset(&left, &right)
+            .unwrap();
+        assert!(
+            found.standard_score < 5.0,
+            "short unrelated score {}",
+            found.standard_score
+        );
+    }
+
+    #[test]
+    fn short_genuine_overlap_is_kept() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source.wav");
+        write_seeded_noise(&source, 11, "3");
+        ensure_cached_waveform(&source).unwrap();
+        let left = cached_waveform(&source).unwrap();
+        let delay = (MATCH_RATE as f64 * 2.6).round() as usize;
+        let mut right_samples = left.samples[delay..].to_vec();
+        right_samples.extend(std::iter::repeat(0.0).take(delay));
+        let right = temp.path().join("right.wav");
+        write_wav(&right, &right_samples).unwrap();
+        let found = CachedFinder { cli: None }
+            .find_offset(&source, &right)
+            .unwrap();
+        assert!(
+            (found.time_offset + 2.6).abs() < 0.05,
+            "short overlap offset {}",
+            found.time_offset
+        );
+        assert!(
+            found.standard_score > 5.0,
+            "short genuine score {}",
             found.standard_score
         );
     }
@@ -662,7 +881,9 @@ mod tests {
         if locate_tool("ffmpeg").is_err() {
             return;
         }
-        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         clear_waveform_cache();
         let temp = tempfile::tempdir().unwrap();
         let left = temp.path().join("left.wav");
@@ -728,7 +949,9 @@ mod tests {
         if locate_tool("ffmpeg").is_err() {
             return;
         }
-        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         clear_waveform_cache();
         let temp = tempfile::tempdir().unwrap();
         let left = temp.path().join("left.wav");
@@ -759,7 +982,11 @@ mod tests {
             "timestamped offset {}",
             windowed.time_offset
         );
-        assert!(plain.standard_score > 5.0, "untimestamped score {}", plain.standard_score);
+        assert!(
+            plain.standard_score > 5.0,
+            "untimestamped score {}",
+            plain.standard_score
+        );
         assert!(
             windowed.standard_score > 5.0,
             "timestamped score {}",
