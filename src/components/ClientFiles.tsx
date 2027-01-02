@@ -19,7 +19,7 @@ import { ProjectPicker } from './ProjectPicker';
 import { RetainedView } from './RetainedView';
 import { PremiereProjectHealth } from './PremiereProjectHealth';
 import { CameraSyncBanner, CameraSyncButton } from './CameraSync';
-import { SyncMediaDigest } from './SyncMediaDigest';
+import { SyncMediaDigest } from './SyncMediaDigest.tsx';
 import { contentLabel, durationNsFromMetadata } from './syncMediaDigest';
 import { jobForClient, startCameraSync, useCameraSyncJobs } from './cameraSyncQueue';
 import type { CameraSyncJob } from './cameraSyncTypes';

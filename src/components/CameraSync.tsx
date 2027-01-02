@@ -1,5 +1,5 @@
 import { Link2 } from 'lucide-react';
-import { SyncMediaDigest } from './SyncMediaDigest';
+import { SyncMediaDigest } from './SyncMediaDigest.tsx';
 import { contentLabel } from './syncMediaDigest';
 import './CameraSync.css';
 
