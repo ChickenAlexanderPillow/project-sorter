@@ -2867,7 +2867,7 @@ export default function App() {
       });
       if (workspaceConfig) {
         try {
-          const updatedConfig = await invoke<WorkspaceConfig>("workspace_register_project", { workspaceRoot, projectPath: created.path, name: created.name });
+          const updatedConfig = await invoke<WorkspaceConfig>("workspace_register_project", { root: workspaceRoot, projectPath: created.path, name: created.name });
           await handleWorkspaceSaved(workspaceRoot, updatedConfig);
         } catch (registrationError) {
           notifyError(`Project folder created, but it could not be added to shared workspace settings: ${String(registrationError)}`);
