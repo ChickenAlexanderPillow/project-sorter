@@ -4108,6 +4108,7 @@ pub fn run() {
             camera_sync::sync_camera_recordings,
             camera_sync::cache_camera_sync_waveforms,
             camera_sync::score_camera_sync_anchors,
+            camera_sync::load_client_sync_timeline,
             set_client_identity,
             override_company_name,
             add_client_person,

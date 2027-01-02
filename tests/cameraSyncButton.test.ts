@@ -61,6 +61,8 @@ test("Sync runs in the background and appears in Jobs", () => {
 test("Finished sync reuses the gang preview with audio waveforms", () => {
   assert.match(clientFiles, /<GangVideoPreview /);
   assert.match(clientFiles, /audioFiles=\{syncPreview\.audio\}/);
+  assert.match(clientFiles, /loadClientSyncTimeline/);
+  assert.match(queue, /load_client_sync_timeline/);
   assert.match(gang, /audioFiles/);
   assert.match(gang, /loadWaveformPeaks/);
   assert.match(gang, /gang-audio/);

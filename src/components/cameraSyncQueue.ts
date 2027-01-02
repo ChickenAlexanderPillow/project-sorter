@@ -32,6 +32,10 @@ export const activeCameraSync = (job: CameraSyncJob) => job.state === 'running';
 export const jobForClient = (clientPath: string, jobs = state.jobs) =>
   [...jobs].reverse().find(job => mediaPathKey(job.clientPath) === mediaPathKey(clientPath));
 
+export async function loadClientSyncTimeline(projectRoot: string, clientPath: string) {
+  return invoke<CameraSyncReport | null>('load_client_sync_timeline', { projectRoot, clientPath });
+}
+
 export function startCameraSync(projectRoot: string, clientPath: string, anchorPath: string) {
   const running = state.jobs.find(
     job => job.state === 'running' && mediaPathKey(job.clientPath) === mediaPathKey(clientPath),

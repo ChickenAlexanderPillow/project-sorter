@@ -2,7 +2,7 @@
 //! Timestamp overlap only suggests pairs. Waveform matching confirms them.
 //! Matching downsamples once, reuses cached waveforms, windows the search when
 //! timestamps exist, and returns early when the coarse peak is already weak.
-//! The microphone worker in `audio.rs` is unchanged and still owns mic-to-mic sync.
+//! Every Sync action uses this matcher. Kept tracks are written to OTIO.
 
 #[path = "camera_sync_match.rs"]
 mod matcher;
@@ -207,6 +207,17 @@ pub async fn sync_camera_recordings(
     .await?
 }
 
+#[tauri::command]
+pub async fn load_client_sync_timeline(
+    project_root: String,
+    client_path: String,
+) -> Result<Option<CameraSyncReport>, String> {
+    crate::background::run(move || {
+        load_sync_timeline(&native_path(&project_root), &native_path(&client_path))
+    })
+    .await?
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct AnchorScoreFile {
     pub path: String,
@@ -374,16 +385,20 @@ fn sync_client_inner(
 ) -> Result<CameraSyncReport, String> {
     let (root, real) = validate_client(project, client)?;
     let video_dir = media_folder(&real, "video_raw", "01_MEDIA/020_VIDEO_RAW")?;
-    let audio_dir = media_folder(&real, "audio_raw", "01_MEDIA/040_AUDIO_RAW")?;
     let edit_rel = crate::workspace::destination_for_client(&real, "edit")?
         .unwrap_or_else(|| "02_EDIT".into());
     let edit_dir = real.join(&edit_rel);
     crate::ensure_client_destination_dir(&real, &edit_dir)?;
 
     let mut cameras = collect_media(&video_dir, ClipKind::Camera)?;
-    let mut recorders = collect_media(&audio_dir, ClipKind::Recorder)?;
+    let mut recorders = collect_recorders(&real)?;
     let resolved_anchor = if let Some(anchor) = anchor {
         let (path, kind) = resolve_anchor(&real, anchor)?;
+        let path = if kind == ClipKind::Recorder {
+            prefer_clean_anchor(&real, &path)
+        } else {
+            path
+        };
         match kind {
             ClipKind::Camera => ensure_clip(&mut cameras, &path, ClipKind::Camera),
             ClipKind::Recorder => ensure_clip(&mut recorders, &path, ClipKind::Recorder),
@@ -704,17 +719,22 @@ fn sync_against_anchor(
     matched_cameras.sort_unstable();
     matched_recorders.sort_unstable();
 
-    let takes = if !matched_cameras.is_empty() && !matched_recorders.is_empty() {
-        let reference = *matched_recorders
+    let takes = if tracks.len() >= 2 {
+        let reference = matched_recorders
             .iter()
+            .copied()
             .max_by(|a, b| {
-                recorders[**a]
+                recorders[*a]
                     .duration_secs
-                    .partial_cmp(&recorders[**b].duration_secs)
+                    .partial_cmp(&recorders[*b].duration_secs)
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
-            .unwrap();
-        let onset_seconds = recorder_onset(&recorders[reference].path).unwrap_or(0.0);
+            .unwrap_or(0);
+        let onset_seconds = if matched_recorders.is_empty() {
+            0.0
+        } else {
+            recorder_onset(&recorders[reference].path).unwrap_or(0.0)
+        };
         let frame_rate = matched_cameras
             .iter()
             .map(|idx| cameras[*idx].frame_rate)
@@ -751,7 +771,7 @@ fn sync_against_anchor(
             .iter()
             .map(|take| CameraSyncTake {
                 name: take.name.clone(),
-                reference_track: path_string(&recorders[take.reference].path),
+                reference_track: take_reference_track(take, cameras, recorders, anchor),
                 onset_seconds: take.onset_seconds,
                 cameras: take
                     .cameras
@@ -780,6 +800,24 @@ fn sync_against_anchor(
         anchor_path: Some(path_string(anchor)),
         tracks,
     })
+}
+
+fn take_reference_track(
+    take: &BuiltTake,
+    cameras: &[MediaClip],
+    recorders: &[MediaClip],
+    anchor: &Path,
+) -> String {
+    if take.recorders.contains(&take.reference) {
+        return path_string(&recorders[take.reference].path);
+    }
+    if let Some(idx) = take.recorders.first() {
+        return path_string(&recorders[*idx].path);
+    }
+    take.cameras
+        .first()
+        .map(|idx| path_string(&cameras[*idx].path))
+        .unwrap_or_else(|| path_string(anchor))
 }
 
 fn clip_for_anchor<'a>(
@@ -890,6 +928,52 @@ fn media_folder(client: &Path, purpose: &str, legacy: &str) -> Result<PathBuf, S
     let relative = crate::workspace::destination_for_client(client, purpose)?
         .unwrap_or_else(|| legacy.to_string());
     Ok(client.join(relative))
+}
+
+fn collect_recorders(client: &Path) -> Result<Vec<MediaClip>, String> {
+    let audio_dir = media_folder(client, "audio_raw", "01_MEDIA/040_AUDIO_RAW")?;
+    let clean_dir = media_folder(client, "audio_clean", "01_MEDIA/030_AUDIO_CLEAN")?;
+    let raw = collect_media(&audio_dir, ClipKind::Recorder)?;
+    let clean = collect_media(&clean_dir, ClipKind::Recorder)?;
+    Ok(prefer_clean_audio(raw, clean))
+}
+
+fn media_stem(path: &Path) -> String {
+    let name = file_name(path);
+    let stem = Path::new(&name)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or(&name);
+    stem.strip_prefix("CLEAN_")
+        .or_else(|| stem.strip_prefix("clean_"))
+        .unwrap_or(stem)
+        .to_ascii_lowercase()
+}
+
+fn prefer_clean_audio(raw: Vec<MediaClip>, clean: Vec<MediaClip>) -> Vec<MediaClip> {
+    let clean_stems: HashSet<_> = clean.iter().map(|clip| media_stem(&clip.path)).collect();
+    let mut clips: Vec<_> = raw
+        .into_iter()
+        .filter(|clip| !clean_stems.contains(&media_stem(&clip.path)))
+        .collect();
+    clips.extend(clean);
+    clips.sort_by(|a, b| a.path.cmp(&b.path));
+    clips
+}
+
+fn prefer_clean_anchor(client: &Path, anchor: &Path) -> PathBuf {
+    let Ok(clean_dir) = media_folder(client, "audio_clean", "01_MEDIA/030_AUDIO_CLEAN") else {
+        return anchor.to_path_buf();
+    };
+    let Ok(clean) = collect_media(&clean_dir, ClipKind::Recorder) else {
+        return anchor.to_path_buf();
+    };
+    let stem = media_stem(anchor);
+    clean
+        .into_iter()
+        .find(|clip| media_stem(&clip.path) == stem)
+        .map(|clip| clip.path.canonicalize().unwrap_or(clip.path))
+        .unwrap_or_else(|| anchor.to_path_buf())
 }
 
 fn collect_media(folder: &Path, kind: ClipKind) -> Result<Vec<MediaClip>, String> {
@@ -1192,6 +1276,92 @@ fn write_otio(
     Ok(path_string(&dest))
 }
 
+fn load_sync_timeline(project: &Path, client: &Path) -> Result<Option<CameraSyncReport>, String> {
+    let (_root, real) = validate_client(project, client)?;
+    let edit_rel = crate::workspace::destination_for_client(&real, "edit")?
+        .unwrap_or_else(|| "02_EDIT".into());
+    let edit_dir = real.join(&edit_rel);
+    if !edit_dir.is_dir() {
+        return Ok(None);
+    }
+    let name = real
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("Client");
+    let Some(path) = latest_sync_otio(&edit_dir, name) else {
+        return Ok(None);
+    };
+    Ok(report_from_otio(&path, &edit_dir).ok())
+}
+
+fn latest_sync_otio(edit_dir: &Path, client_name: &str) -> Option<PathBuf> {
+    let stem = format!("{client_name}_synced");
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in fs::read_dir(edit_dir).ok()? {
+        let entry = entry.ok()?;
+        let path = entry.path();
+        let name = path.file_name()?.to_str()?;
+        if !name.to_ascii_lowercase().ends_with(".otio") {
+            continue;
+        }
+        let file_stem = &name[..name.len() - 5];
+        if file_stem != stem && !file_stem.starts_with(&format!("{stem}__")) {
+            continue;
+        }
+        let modified = entry.metadata().ok()?.modified().ok()?;
+        if best
+            .as_ref()
+            .map(|(current, _)| modified > *current)
+            .unwrap_or(true)
+        {
+            best = Some((modified, path));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+fn report_from_otio(path: &Path, edit_dir: &Path) -> Result<CameraSyncReport, String> {
+    let written: Value =
+        serde_json::from_slice(&fs::read(path).map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?;
+    let parts = written["metadata"]["pepper"]["parts"]
+        .as_array()
+        .ok_or_else(|| "The sync timeline is missing its track list.".to_string())?;
+    let mut tracks = Vec::new();
+    for part in parts {
+        let Some(track_path) = part["path"].as_str() else {
+            continue;
+        };
+        tracks.push(CameraSyncTrack {
+            path: track_path.to_string(),
+            kind: part["kind"].as_str().unwrap_or("video").to_string(),
+            time_offset: part["time_offset"].as_f64().unwrap_or(0.0),
+            standard_score: None,
+            confidence: "timeline".into(),
+        });
+    }
+    if tracks.len() < 2 {
+        return Err("The sync timeline does not have enough tracks.".into());
+    }
+    let anchor_path = tracks
+        .iter()
+        .find(|track| track.time_offset == 0.0)
+        .or_else(|| tracks.first())
+        .map(|track| track.path.clone());
+    Ok(CameraSyncReport {
+        otio_path: Some(path_string(path)),
+        edit_folder: path_string(edit_dir),
+        pairs: Vec::new(),
+        rejected: Vec::new(),
+        warnings: Vec::new(),
+        takes: Vec::new(),
+        unpaired_cameras: Vec::new(),
+        unpaired_recorders: Vec::new(),
+        anchor_path,
+        tracks,
+    })
+}
+
 fn unique_otio_path(edit_dir: &Path, client_name: &str) -> PathBuf {
     let stem = format!("{client_name}_synced");
     let first = edit_dir.join(format!("{stem}.otio"));
@@ -1221,14 +1391,12 @@ fn build_timeline(
         .iter()
         .map(|take| take.cameras.len())
         .max()
-        .unwrap_or(1)
-        .max(1);
+        .unwrap_or(0);
     let recorder_count = takes
         .iter()
         .map(|take| take.recorders.len())
         .max()
-        .unwrap_or(1)
-        .max(1);
+        .unwrap_or(0);
     let mut video_tracks: Vec<Vec<Value>> = (0..camera_count).map(|_| Vec::new()).collect();
     let mut audio_tracks: Vec<Vec<Value>> = (0..recorder_count).map(|_| Vec::new()).collect();
     let mut parts = Vec::new();
@@ -2307,6 +2475,109 @@ mod tests {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_string())
+    }
+
+    #[test]
+    fn audio_only_anchor_sync_writes_and_reloads_otio() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("Show");
+        let client = project.join("Guest_PRODUCT");
+        fs::create_dir_all(client.join("01_MEDIA/040_AUDIO_RAW")).unwrap();
+        fs::create_dir_all(client.join("02_EDIT")).unwrap();
+        let host = client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let guest = client.join("01_MEDIA/040_AUDIO_RAW/guest.wav");
+        let scratch = client.join("01_MEDIA/040_AUDIO_RAW/scratch.wav");
+        write_recorder_fixture(&host);
+        write_recorder_fixture(&guest);
+        write_recorder_fixture(&scratch);
+        let finder = FakeFinder {
+            scores: HashMap::from([
+                (
+                    ("guest.wav".into(), "host.wav".into()),
+                    OffsetMatch {
+                        time_offset: 0.25,
+                        standard_score: 14.0,
+                    },
+                ),
+                (
+                    ("scratch.wav".into(), "host.wav".into()),
+                    OffsetMatch {
+                        time_offset: 0.1,
+                        standard_score: 3.1,
+                    },
+                ),
+            ]),
+            missing: false,
+        };
+        let report = sync_client_to_anchor(&project, &client, &host, &finder).unwrap();
+        assert_eq!(report.tracks.len(), 2);
+        assert!(report.tracks.iter().all(|track| track.kind == "audio"));
+        assert!(report
+            .rejected
+            .iter()
+            .any(|item| item.camera.ends_with("scratch.wav")));
+        let otio = report.otio_path.clone().expect("audio-only OTIO");
+        let written: Value = serde_json::from_slice(&fs::read(&otio).unwrap()).unwrap();
+        let tracks = written["tracks"]["children"].as_array().unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks.iter().all(|track| track["kind"] == "Audio"));
+        let loaded = load_sync_timeline(&project, &client).unwrap().unwrap();
+        assert_eq!(loaded.tracks.len(), 2);
+        assert_eq!(loaded.otio_path.as_deref(), Some(otio.as_str()));
+        let guest_track = loaded
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with("guest.wav"))
+            .unwrap();
+        assert!((guest_track.time_offset - 0.25).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cleaned_wav_replaces_the_raw_recorder_on_the_timeline() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("Show");
+        let client = project.join("Guest_PRODUCT");
+        fs::create_dir_all(client.join("01_MEDIA/040_AUDIO_RAW")).unwrap();
+        fs::create_dir_all(client.join("01_MEDIA/030_AUDIO_CLEAN")).unwrap();
+        fs::create_dir_all(client.join("02_EDIT")).unwrap();
+        let host = client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let guest = client.join("01_MEDIA/040_AUDIO_RAW/guest.wav");
+        let clean_host = client.join("01_MEDIA/030_AUDIO_CLEAN/CLEAN_host.wav");
+        let clean_guest = client.join("01_MEDIA/030_AUDIO_CLEAN/CLEAN_guest.wav");
+        write_recorder_fixture(&host);
+        write_recorder_fixture(&guest);
+        write_recorder_fixture(&clean_host);
+        write_recorder_fixture(&clean_guest);
+        let finder = FakeFinder {
+            scores: HashMap::from([(
+                ("CLEAN_guest.wav".into(), "CLEAN_host.wav".into()),
+                OffsetMatch {
+                    time_offset: 0.2,
+                    standard_score: 15.0,
+                },
+            )]),
+            missing: false,
+        };
+        let report = sync_client_to_anchor(&project, &client, &host, &finder).unwrap();
+        assert!(report
+            .anchor_path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("CLEAN_host.wav")));
+        assert!(report
+            .tracks
+            .iter()
+            .any(|track| track.path.ends_with("CLEAN_guest.wav")));
+        assert!(!report
+            .tracks
+            .iter()
+            .any(|track| track.path.ends_with("/host.wav") || track.path.ends_with("\\host.wav")));
+        assert!(report.otio_path.is_some());
     }
 
     #[test]

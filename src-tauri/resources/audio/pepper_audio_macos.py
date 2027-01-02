@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Pepper audio worker.
 
-Sync uses FFmpeg. Cleanup runs the bundled Resemble denoiser through ONNX
-Runtime: CoreML/Metal on Mac, CUDA when that provider is present, otherwise CPU.
+Cleanup runs the bundled Resemble denoiser through ONNX Runtime: CoreML/Metal
+on Mac, CUDA when that provider is present, otherwise CPU. Sync is handled by
+Pepper's timeline matcher and is not muxed here.
 """
 from __future__ import annotations
 
@@ -17,7 +18,6 @@ import tempfile
 import threading
 import time
 import uuid
-import wave
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -95,113 +95,6 @@ def load_jobs(queue: Path) -> list[dict]:
     return jobs
 
 
-def decode_mono(src: Path, dst: Path) -> None:
-    subprocess.run(
-        [
-            ffmpeg_bin(),
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            "-i",
-            str(src),
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            str(dst),
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-
-
-def read_pcm(path: Path) -> list[int]:
-    with wave.open(str(path), "rb") as wav:
-        frames = wav.readframes(wav.getnframes())
-    samples = []
-    for i in range(0, len(frames), 2):
-        samples.append(int.from_bytes(frames[i : i + 2], "little", signed=True))
-    return samples
-
-
-def best_offset(reference: list[int], other: list[int], limit: int = 16000 * 8) -> int:
-    if not reference or not other:
-        return 0
-    window = min(len(reference), len(other), 16000 * 12)
-    ref = reference[:window]
-    best = 0
-    best_score = None
-    step = 8
-    for lag in range(-limit, limit + 1, step):
-        score = 0
-        count = 0
-        for i in range(0, window, 16):
-            j = i + lag
-            if 0 <= j < len(other):
-                score += ref[i] * other[j]
-                count += 1
-        if count and (best_score is None or score > best_score):
-            best_score = score
-            best = lag
-    return best
-
-
-def publish_sync(plan: dict, tracks: list[dict]) -> str:
-    clean = Path(plan["root"]) / plan["clean_dir"]
-    group = plan.get("group") or "Take"
-    output = clean / f"clean_synced_{group}.mov"
-    offsets = [0]
-    with tempfile.TemporaryDirectory(prefix="pepper-sync-") as tmp:
-        tmp_path = Path(tmp)
-        decoded = []
-        pcms = []
-        for index, track in enumerate(tracks):
-            wav = tmp_path / f"{index}.wav"
-            decode_mono(Path(track["source"]["path"]), wav)
-            decoded.append(wav)
-            pcms.append(read_pcm(wav))
-        for pcm in pcms[1:]:
-            offsets.append(best_offset(pcms[0], pcm))
-        args = [ffmpeg_bin(), "-nostdin", "-v", "error", "-y"]
-        filters = []
-        maps = []
-        for index, (track, lag) in enumerate(zip(tracks, offsets)):
-            args += ["-i", track["source"]["path"]]
-            delay_ms = int(round(max(lag, 0) * 1000 / 16000))
-            filters.append(
-                f"[{index}:a]adelay={delay_ms}|{delay_ms},aformat=sample_fmts=s32:sample_rates=48000:channel_layouts=mono[a{index}]"
-            )
-            maps += ["-map", f"[a{index}]"]
-        staged = tmp_path / "synced.mov"
-        args += [
-            "-filter_complex",
-            ";".join(filters),
-            *maps,
-            "-c:a",
-            "pcm_s24le",
-            "-ar",
-            "48000",
-            str(staged),
-        ]
-        subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        clean.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(staged, output)
-    sidecar = {
-        "schema": 2,
-        "state": "complete",
-        "sha256": sha256(output),
-        "recipe": {"tracks": tracks},
-        "offsets": [{"delay": max(lag, 0)} for lag in offsets],
-        "warnings": [],
-    }
-    Path(f"{output}.json").write_text(json.dumps(sidecar), encoding="utf-8")
-    return str(output)
-
-
 def denoiser_model() -> Path:
     env = os.environ.get("PEPPER_DENOISER_MODEL")
     if env and Path(env).is_file():
@@ -266,13 +159,15 @@ class Worker:
 
     def plan_for(self, request: dict) -> dict:
         tracks = []
-        action = request.get("action") or "sync"
+        action = request.get("action") or "clean"
+        if action == "sync":
+            raise RuntimeError("Sync uses Pepper's timeline matcher.")
+        if action == "clean_sync":
+            action = "clean"
         for track in request.get("tracks") or []:
             path = Path(track["path"])
             kind = track.get("kind") or "raw"
-            decision = "keep"
-            if action != "sync" and kind == "raw":
-                decision = "clean"
+            decision = "clean" if kind == "raw" else "keep"
             output = str(Path(request["root"]) / request["clean_dir"] / f"CLEAN_{path.stem}.wav")
             tracks.append(
                 {
@@ -284,13 +179,6 @@ class Worker:
                     "decision": decision,
                 }
             )
-        sync = None
-        if action != "clean":
-            group = request.get("group") or "Take"
-            sync = {
-                "decision": "create",
-                "output": str(Path(request["root"]) / request["clean_dir"] / f"clean_synced_{group}.mov"),
-            }
         return {
             "client": request.get("client"),
             "raw_dir": request.get("raw_dir"),
@@ -301,7 +189,6 @@ class Worker:
             "blocked": False,
             "warnings": [],
             "tracks": tracks,
-            **({"sync": sync} if sync else {}),
         }
 
     def preview(self, cmd: dict) -> None:
@@ -346,20 +233,16 @@ class Worker:
         try:
             plan = record["plan"]
             action = plan.get("action")
-            if action != "sync":
-                for index, track in enumerate(plan["tracks"]):
-                    if track["decision"] != "clean":
-                        record["files"][index] = {"state": "skipped", "output": track["source"]["path"]}
-                        continue
-                    emit({"event": "file_progress", "batch_id": job_id, "file": track["source"]["path"], "percent": 20, "file_percent": 0})
-                    run_cleanup(Path(track["source"]["path"]), Path(track["output"]))
-                    record["files"][index] = {"state": "completed", "output": track["output"]}
-                    emit({"event": "file_completed", "batch_id": job_id, "file": track["output"], "percent": 60})
-            if action != "clean":
-                emit({"event": "sync_progress", "batch_id": job_id, "percent": 75})
-                output = publish_sync(plan, plan["tracks"])
-                record["sync_output"] = output
-                emit({"event": "sync_completed", "batch_id": job_id, "output": output, "percent": 95})
+            if action == "sync":
+                raise RuntimeError("Sync uses Pepper's timeline matcher.")
+            for index, track in enumerate(plan["tracks"]):
+                if track["decision"] != "clean":
+                    record["files"][index] = {"state": "skipped", "output": track["source"]["path"]}
+                    continue
+                emit({"event": "file_progress", "batch_id": job_id, "file": track["source"]["path"], "percent": 20, "file_percent": 0})
+                run_cleanup(Path(track["source"]["path"]), Path(track["output"]))
+                record["files"][index] = {"state": "completed", "output": track["output"]}
+                emit({"event": "file_completed", "batch_id": job_id, "file": track["output"], "percent": 60})
             record["state"] = "completed"
             write_job(self.queue, record)
             emit({"event": "batch_completed", "batch_id": job_id, "result": record, "percent": 100})

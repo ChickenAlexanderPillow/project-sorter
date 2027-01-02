@@ -51,3 +51,17 @@ test('media local time follows the shared clock minus the track offset', () => {
   assert.equal(mediaLocalTime(2, 0.4), 1.6);
   assert.equal(mediaLocalTime(0.2, 0.4), -0.2);
 });
+
+test('gang preview reads offsets from a reloaded OTIO report', () => {
+  const files = [file('/host.wav', 'audio'), file('/guest.wav', 'audio')];
+  const preview = syncedPreviewMedia({
+    ...report([
+      { path: '/host.wav', kind: 'audio', time_offset: 0, standard_score: null, confidence: 'timeline' },
+      { path: '/guest.wav', kind: 'audio', time_offset: 0.25, standard_score: null, confidence: 'timeline' },
+    ], '/host.wav'),
+    otio_path: '/edit/Guest_PRODUCT_synced.otio',
+  }, files);
+  assert.deepEqual(preview.audio.map(item => item.path), ['/host.wav', '/guest.wav']);
+  assert.equal(preview.offsets['/guest.wav'], 0.25);
+  assert.equal(preview.videos.length, 0);
+});

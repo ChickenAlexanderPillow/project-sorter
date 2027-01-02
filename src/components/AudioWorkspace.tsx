@@ -11,11 +11,13 @@ import {
   nameOf,
   runAudio,
   useAudio,
+  waitForClientAudio,
   type AudioDraft,
   type AudioReview,
 } from './audioQueue';
+import { startCameraSync } from './cameraSyncQueue';
 import { AudioSetup, Panel, Warnings } from './AudioTools';
-import { audioActions, draftAudio, microphone, suggestTake, type AudioMode } from './audioSelection';
+import { audioActions, draftAudio, microphone } from './audioSelection';
 import { collapsePairedSelection } from './fileSelection';
 
 function Sponge() {
@@ -105,16 +107,17 @@ export function useAudioWorkspace(
   selection: ClientAsset[],
   jump: (path: string) => void,
   focus: string | null = null,
+  projectRoot = '',
 ) {
   const pairs = usePairs(clientPath, files);
   const { info, jobs, progress, checking, paused } = useAudio(!!files);
   const [setup, setSetup] = useState(false),
     [message, setMessage] = useState(''),
     [review, setReview] = useState<AudioReview>();
-  const [group, setGroup] = useState('');
   const [batchWet, setBatchWet] = useState(100);
   const menu = useRef<HTMLDetailsElement>(null);
   const mounted = useRef(true);
+  const afterCleanSync = useRef<string | null>(null);
   const selectionKey = JSON.stringify(selection.map((f) => f.path));
   useEffect(() => {
     mounted.current = true;
@@ -123,7 +126,6 @@ export function useAudioWorkspace(
     };
   }, []);
   useEffect(() => {
-    setGroup('');
     setBatchWet(100);
     if (menu.current) menu.current.open = false;
   }, [selectionKey]);
@@ -132,8 +134,6 @@ export function useAudioWorkspace(
   const actions = audioActions(chosen, pairs);
   const current = jobs.filter((j) => active(j) && key(j.plan.clean_dir).startsWith(key(clientPath) + '/'));
   const pending = checking.filter((d) => d.clientPath === clientPath);
-  const reserved = [...current.map((j) => j.plan.group || ''), ...pending.map((d) => d.group)];
-  const suggest = (mode: AudioMode) => suggestTake(chosen, files || [], jobs, mode, reserved);
   const inFlight = (path: string) =>
     pending.some((d) => d.tracks.some((t) => t.path === path)) ||
     current.some((j) =>
@@ -143,6 +143,7 @@ export function useAudioWorkspace(
   async function send(draft: AudioDraft, approval?: AudioReview) {
     if (menu.current) menu.current.open = false;
     if (!info?.installed || info.disabled) {
+      afterCleanSync.current = null;
       setSetup(true);
       return;
     }
@@ -152,14 +153,35 @@ export function useAudioWorkspace(
       const result = await runAudio(draft, approval);
       if (mounted.current) setReview(result);
       else if (result) fail('Open the client and check audio conflicts before retrying.');
+      if (!result && afterCleanSync.current && projectRoot) {
+        await waitForClientAudio(clientPath);
+        const anchor = afterCleanSync.current;
+        afterCleanSync.current = null;
+        if (anchor) startCameraSync(projectRoot, clientPath, anchor);
+      }
     } catch (e) {
+      afterCleanSync.current = null;
       if (mounted.current) setMessage(String(e).replace(/^Error: /, ''));
       else fail(e);
     }
   }
-  function run(mode: AudioMode, inputs = chosen, again = false, wet = 100) {
-    const groupName = mode === 'clean' ? '' : group.trim() || suggest(mode);
-    void send(draftAudio(clientPath, inputs, mode, groupName, wet, again));
+  function run(_mode: 'clean', inputs = chosen, again = false, wet = 100) {
+    void send(draftAudio(clientPath, inputs, 'clean', '', wet, again));
+  }
+  function startTimelineSync(cleanFirst: boolean) {
+    const anchor = chosen.find((file) => file.path === focus) || chosen[0];
+    if (!anchor) return;
+    if (!projectRoot) {
+      setMessage('Open this client from a project to sync.');
+      return;
+    }
+    if (menu.current) menu.current.open = false;
+    if (cleanFirst) {
+      afterCleanSync.current = anchor.path;
+      run('clean', chosen, false, batchWet);
+      return;
+    }
+    startCameraSync(projectRoot, clientPath, anchor.path);
   }
   function presets(f: ClientAsset) {
     const again = pairs.has(f.path);
@@ -242,7 +264,7 @@ export function useAudioWorkspace(
         <button
           className="au-primary"
           disabled={busy}
-          onClick={() => run(actions.sync, chosen, false, batchWet)}
+          onClick={() => startTimelineSync(actions.sync !== 'sync')}
         >
           {actions.sync === 'sync' ? 'Sync' : 'Clean & sync'}
         </button>
@@ -259,15 +281,6 @@ export function useAudioWorkspace(
             <Ellipsis size={16} />
           </summary>
           <div>
-            <label>
-              Take name
-              <input
-                maxLength={100}
-                placeholder={suggest(actions.sync)}
-                value={group}
-                onChange={(e) => setGroup(e.target.value)}
-              />
-            </label>
             {actions.sync !== 'sync' && (
               <label>
                 Dialogue V3.1
@@ -281,7 +294,7 @@ export function useAudioWorkspace(
               </label>
             )}
             {actions.sync !== 'sync' && (
-              <button disabled={busy} onClick={() => run('sync')}>
+              <button disabled={busy} onClick={() => startTimelineSync(false)}>
                 Sync only
               </button>
             )}
@@ -326,7 +339,7 @@ export function useAudioWorkspace(
             <div>Archive and replace {nameOf(review.plan.sync.output)}</div>
           )}
           <footer>
-            <button onClick={() => setReview(undefined)}>Cancel</button>
+            <button onClick={() => { afterCleanSync.current = null; setReview(undefined); }}>Cancel</button>
             {review.plan.blocked ? (
               <button
                 onClick={() =>

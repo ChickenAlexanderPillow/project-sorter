@@ -176,6 +176,7 @@ export function Jobs({ workspace, pool, advanced, names }: {
       <div className="aq-line">
         <span className="aq-client">{stage} · This PC</span>
       </div>
+      {job.report?.otio_path && <div className="aq-line aq-file"><span>{nameOf(job.report.otio_path)}</span><Reveal path={job.report.otio_path}/></div>}
       {job.error && <div className="au-warn">{job.error}</div>}
     </li>;
   }

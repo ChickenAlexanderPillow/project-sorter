@@ -78,7 +78,7 @@ pub(crate) fn project_file(path: &Path) -> bool {
             .and_then(|ext| ext.to_str())
             .map(str::to_ascii_lowercase)
             .as_deref(),
-        Some("prproj" | "aep" | "aepx" | "drp" | "sesx" | "blend")
+        Some("prproj" | "aep" | "aepx" | "drp" | "sesx" | "blend" | "otio")
     )
 }
 fn excluded_folder(name: &str) -> bool {

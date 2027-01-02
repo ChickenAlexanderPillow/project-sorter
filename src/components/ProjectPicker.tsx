@@ -20,7 +20,7 @@ type Props = {
 
 const apps: Record<string, string> = {
   prproj: 'Premiere', aep: 'After Effects', aepx: 'After Effects',
-  sesx: 'Audition', blend: 'Blender', drp: 'Resolve',
+  sesx: 'Audition', blend: 'Blender', drp: 'Resolve', otio: 'OpenTimelineIO',
 };
 const recentListings = new Map<string, ClientAsset[]>();
 

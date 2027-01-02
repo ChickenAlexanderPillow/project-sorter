@@ -211,6 +211,27 @@ export type AudioDraft = ReturnType<typeof draftAudio>;
 export type AudioReview = { draft: AudioDraft; plan: Plan; confirmation: string };
 
 /** Reserve sources before starting a cold worker, even if the client is collapsed mid-request. */
+export function waitForClientAudio(clientPath: string) {
+  const prefix = mediaPathKey(clientPath) + '/';
+  return new Promise<void>((resolve, reject) => {
+    const check = () => {
+      const jobs = state.jobs.filter((job) => mediaPathKey(job.plan.clean_dir).startsWith(prefix));
+      const failed = jobs.find((job) => job.state === 'failed');
+      if (failed) {
+        unsub();
+        reject(Error(failed.error || 'Cleanup failed.'));
+        return;
+      }
+      if (!state.checking.some((draft) => draft.clientPath === clientPath) && !jobs.some(active)) {
+        unsub();
+        resolve();
+      }
+    };
+    const unsub = subscribe(() => check());
+    check();
+  });
+}
+
 export async function runAudio(draft: AudioDraft, approved?: AudioReview): Promise<AudioReview | undefined> {
   const paths = new Set(draft.tracks.map((t) => mediaPathKey(t.path)));
   const same = (path: string) => paths.has(mediaPathKey(path));

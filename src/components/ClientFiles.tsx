@@ -24,8 +24,8 @@ import { SyncMediaDigest } from './SyncMediaDigest.tsx';
 import { ClipWaveform } from './ClipWaveform';
 import { matchedLocalRange, rangeFractions, type SyncSpan } from './syncMatchRegions';
 import { contentLabel, durationNsFromMetadata } from './syncMediaDigest';
-import { jobForClient, startCameraSync, useCameraSyncJobs } from './cameraSyncQueue';
-import type { CameraSyncJob } from './cameraSyncTypes';
+import { jobForClient, loadClientSyncTimeline, startCameraSync, useCameraSyncJobs } from './cameraSyncQueue';
+import type { CameraSyncJob, CameraSyncReport } from './cameraSyncTypes';
 import { syncedPreviewMedia } from './syncedPreview';
 import { activeNoteRangeIds, scrubMarker } from './activeNoteRanges';
 import { formatNoteTime as timestamp, parseNoteTime as timestampSeconds } from './noteTiming';
@@ -46,9 +46,9 @@ const SECTIONS=[{id:'video',name:'Video',Icon:FileVideo},{id:'audio',name:'Audio
 export type FileContextMenu=(event:MouseEvent,title:string,items:{icon?:import('lucide-react').LucideIcon;label:string;action:()=>void;disabled?:boolean;separatorBefore?:boolean}[])=>void;
 type Section=typeof SECTIONS[number]['id'];
 const bytes=(size:number)=>size>=1024**3?`${(size/1024**3).toFixed(1)} GB`:size>=1024**2?`${(size/1024**2).toFixed(1)} MB`:`${Math.max(1,Math.round(size/1024))} KB`;
-const PROJECT_ACTIONS:Record<string,string>={prproj:'Open in Premiere',aep:'Open in After Effects',aepx:'Open in After Effects',sesx:'Open in Audition',blend:'Open in Blender',drp:'Open in Resolve'};
+const PROJECT_ACTIONS:Record<string,string>={prproj:'Open in Premiere',aep:'Open in After Effects',aepx:'Open in After Effects',sesx:'Open in Audition',blend:'Open in Blender',drp:'Open in Resolve',otio:'Open timeline'};
 const projectAction=(name:string)=>PROJECT_ACTIONS[name.split('.').pop()?.toLowerCase()||'']||'Open project';
-const PROJECT_APPS:Record<string,string>={prproj:'Premiere Pro',aep:'After Effects',aepx:'After Effects',sesx:'Audition',blend:'Blender',drp:'DaVinci Resolve'};
+const PROJECT_APPS:Record<string,string>={prproj:'Premiere Pro',aep:'After Effects',aepx:'After Effects',sesx:'Audition',blend:'Blender',drp:'DaVinci Resolve',otio:'OpenTimelineIO'};
 const projectApp=(name:string)=>PROJECT_APPS[name.split('.').pop()?.toLowerCase()||'']||'Editing project';
 
 
@@ -79,7 +79,22 @@ export function ClientFiles(props: EditingProps) {
   const [syncBrowse, setSyncBrowse] = useState<SyncBrowseState | null>(null);
   const [overlap, setOverlap] = useState(false);
   const syncJobs = useCameraSyncJobs();
-  const syncJob = jobForClient(clientPath, syncJobs.jobs);
+  const sessionJob = jobForClient(clientPath, syncJobs.jobs);
+  const [diskSync, setDiskSync] = useState<CameraSyncReport | null>(null);
+  useEffect(() => {
+    let active = true;
+    void loadClientSyncTimeline(projectRoot, clientPath).then(report => {
+      if (active) setDiskSync(report);
+    }).catch(() => {
+      if (active) setDiskSync(null);
+    });
+    return () => { active = false; };
+  }, [projectRoot, clientPath, sessionJob?.id, sessionJob?.state]);
+  const syncJob = sessionJob?.state === 'running' || sessionJob?.state === 'failed'
+    ? sessionJob
+    : diskSync
+      ? { id: sessionJob?.id || 'timeline', projectRoot, clientPath, anchorPath: diskSync.anchor_path || sessionJob?.anchorPath || '', state: 'complete' as const, report: diskSync }
+      : sessionJob;
   useEffect(() => {
     if (syncJob?.state === 'complete' || syncJob?.state === 'running') setOverlap(true);
     if (syncJob?.state !== 'running') setSyncMatchingHold(false);
@@ -87,6 +102,14 @@ export function ClientFiles(props: EditingProps) {
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      if (mediaPathKey((event as CustomEvent<string>).detail) !== mediaPathKey(clientPath)) return;
+      setRevision(value => value + 1);
+    };
+    window.addEventListener('pepper-camera-sync', refresh);
+    return () => window.removeEventListener('pepper-camera-sync', refresh);
+  }, [clientPath]);
   function select(next: string) {
     setHealthPath(null);
     setView(next);
@@ -442,7 +465,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
   const audioPane=useRef<HTMLElement>(null);
   const resume=useRef<{path:string;time:number;playing:boolean;volume:number;muted:boolean}|null>(null);
   const selectedFiles=ordered.filter(p=>visibleSelection.includes(p)).map(p=>visible.find(f=>f.path===p)!);
-  const audio=useAudioWorkspace(clientPath,audioView?listing?.files:undefined,audioView?selectedFiles.filter(microphone):[],jumpAudio,selectedPath);
+  const audio=useAudioWorkspace(clientPath,audioView?listing?.files:undefined,audioView?selectedFiles.filter(microphone):[],jumpAudio,selectedPath,projectRoot);
   const pairs=new Map([...videoCounterpartPairs(listing?.files||[]),...audio.pairs]);
   const pairedSelection=visibleSelection.length===1||(visibleSelection.length===2&&!!selected&&pairs.get(selected.path)&&visibleSelection.includes(pairs.get(selected.path)!));
   const match=selected&&pairedSelection?pairs.get(selected.path):undefined;
@@ -562,7 +585,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
       </aside>}
       {(syncPreview||syncJob?.state==='running'||(selected&&selected.kind!=='project'))&&<aside className="cf-preview" ref={audioPane}>
         <header className="cf-preview-heading">{syncVisual&&<span className="cs-digest-slot">{selected&&(selected.kind==='video'||selected.kind==='audio')?<SyncMediaDigest file={selected} clientPath={clientPath} size="row"/>:null}</span>}<strong title={selected?.relative_path||syncJob?.anchorPath}>{syncJob?.state==='running'?'Matching':syncPreview?'Synced':syncVisual&&selected&&(selected.kind==='video'||selected.kind==='audio')?contentLabel(selected.kind,durationNsFromMetadata(selected.recording_metadata)):gangFiles.length>1&&gangPreview?`${gangFiles.length} videos · Together`:selected?.name||'Sync'}</strong>{syncPreview&&<span className="cs-preview-hint">Tap another file to rematch</span>}{!syncPreview&&match&&<button className="au-jump" onClick={()=>jumpAudio(match)}>Jump to {(listing?.files.find(file=>file.path===match)?.variant||'pair').toLowerCase()} <ArrowUpRight size={13}/></button>}{!syncPreview&&audioView&&selected&&<Reveal path={selected.path}/>}{!syncPreview&&gangLoading&&<LoaderCircle size={13} className="cf-spin" aria-label="Checking matching video durations"/>}{!syncPreview&&gangFiles.length>1&&<button type="button" className="cf-gang-toggle" aria-pressed={gangPreview} aria-label={gangPreview?'Preview separately':'Preview together'} title={gangPreview?'Preview separately':'Preview together'} onClick={()=>setGangPreview(value=>!value)}><PanelsTopLeft size={14}/></button>}</header>
-        <div className="cf-preview-content">{syncJob?.state==='running'?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Matching media…</div>:syncPreview&&(syncPreview.videos.length||syncPreview.audio.length)?<GangVideoPreview key={`${syncJob?.id}:${syncPreview.videos.map(file=>file.path).join('\0')}:${syncPreview.audio.map(file=>file.path).join('\0')}`} files={syncPreview.videos} audioFiles={syncPreview.audio} offsets={syncPreview.offsets} clientPath={clientPath}/>:!selected?null:gangLoading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>:gangFiles.length>1&&gangPreview?<GangVideoPreview key={`${revision}:${gangFiles.map(file=>file.path).join('\0')}`} files={gangFiles} clientPath={clientPath}/>:selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:(displaySection==='audio'||displaySection==='all')&&selected.kind==='audio'&&selected.variant!=='Music'?<AudioCompare key={selected.path+selected.modified_ms} file={selected} resume={resume.current?.path===selected.path?resume.current:null} revision={audioRevision} clientPath={clientPath}/>:selected.kind==='video'?<div className="cf-video-with-wave"><SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading onPlaybackTimeChange={(time,duration)=>setPreviewClock({time,duration})}/><ClipWaveform clientPath={clientPath} path={selected.path} fraction={previewClock.duration?previewClock.time/previewClock.duration:0} match={clipMatch(selected.path)}/></div>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
+        <div className="cf-preview-content">{syncJob?.state==='running'?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Matching media…</div>:syncPreview&&(syncPreview.videos.length||syncPreview.audio.length)?<GangVideoPreview key={`${syncJob?.report?.otio_path||syncJob?.id}:${syncPreview.videos.map(file=>file.path).join('\0')}:${syncPreview.audio.map(file=>file.path).join('\0')}`} files={syncPreview.videos} audioFiles={syncPreview.audio} offsets={syncPreview.offsets} clientPath={clientPath}/>:!selected?null:gangLoading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>:gangFiles.length>1&&gangPreview?<GangVideoPreview key={`${revision}:${gangFiles.map(file=>file.path).join('\0')}`} files={gangFiles} clientPath={clientPath}/>:selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:(displaySection==='audio'||displaySection==='all')&&selected.kind==='audio'&&selected.variant!=='Music'?<AudioCompare key={selected.path+selected.modified_ms} file={selected} resume={resume.current?.path===selected.path?resume.current:null} revision={audioRevision} clientPath={clientPath}/>:selected.kind==='video'?<div className="cf-video-with-wave"><SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading onPlaybackTimeChange={(time,duration)=>setPreviewClock({time,duration})}/><ClipWaveform clientPath={clientPath} path={selected.path} fraction={previewClock.duration?previewClock.time/previewClock.duration:0} match={clipMatch(selected.path)}/></div>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
         <footer className="cf-file-meta"><span>{syncPreview?`${syncPreview.videos.length} video · ${syncPreview.audio.length} audio`:bytes(gangFiles.length>1&&gangPreview?gangFiles.reduce((total,file)=>total+file.size,0):selected?.size||0)}</span>{!syncPreview&&!(gangFiles.length>1&&gangPreview)&&selected?.modified_ms!=null&&<time dateTime={new Date(selected.modified_ms).toISOString()} title={new Date(selected.modified_ms).toLocaleString()}>{new Date(selected.modified_ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</time>}</footer>
       </aside>}
     </div>}
