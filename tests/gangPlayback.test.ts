@@ -47,6 +47,15 @@ test('gang scrub paints immediately and coalesces decoder seeks', () => {
   assert.match(gang, /ignoreChange/);
 });
 
+test('gang clock stays on the earliest playing angle instead of the first listed file', () => {
+  assert.match(gang, /bestOffset=Number.POSITIVE_INFINITY/);
+  assert.match(gang, /if\(offset<bestOffset\)\{best=media;bestOffset=offset;\}/);
+  assert.match(gang, /SYNC_MS=80/);
+  assert.match(gang, /startDueTracks\(followed\)/);
+  assert.match(gang, /requestVideoFrameCallback/);
+  assert.match(gang, /STALL_MS=160/);
+});
+
 test('gang playback holds the clock when a track waits instead of pausing every angle', () => {
   assert.match(gang, /onWaiting=\{\(\)=>\{if\(wanted\.current&&!scrubbing\.current\)setWaiting\(true\);\}\}/);
   assert.doesNotMatch(gang, /onWaiting=\{\(\)=>\{if\(wanted\.current&&!scrubbing\.current\)\{pauseMedia\(\);setWaiting\(true\);\}\}/);
