@@ -547,6 +547,18 @@ pub fn mark_pepper_project(path: &Path) -> Result<(), String> {
     .map_err(|error| format!("Could not mark this folder as a Pepper project: {error}"))
 }
 
+pub fn unmark_pepper_project(path: &Path) -> Result<(), String> {
+    let marker = pepper_project_marker_path(path);
+    if !marker.exists() {
+        return Ok(());
+    }
+    if !marker.is_file() {
+        return Err("The Pepper project marker path is not a regular file.".into());
+    }
+    fs::remove_file(&marker)
+        .map_err(|error| format!("Could not remove this folder from the workspace: {error}"))
+}
+
 fn client_folder_name(name: &str) -> bool {
     let Some((_, suffix)) = name.rsplit_once('_') else {
         return false;
@@ -586,9 +598,33 @@ pub fn is_workspace_project_dir(path: &Path, name: &str) -> bool {
     valid_workspace_project_name(name) && has_pepper_project_marker(path)
 }
 
+fn valid_workspace_catalog(root: &Path) -> Option<WorkspaceConfig> {
+    let discovery = discover(&root.to_string_lossy());
+    if discovery.status == "valid" {
+        discovery.config
+    } else {
+        None
+    }
+}
+
+/// A folder is already in the workspace when the picker can list it and, if
+/// shared settings exist, the catalog also names it. A Pepper-created folder
+/// that still has `.pepper-project.json` but never reached the catalog stays
+/// addable so Settings can register it without recreating the project.
+pub fn workspace_project_already_added(root: &Path, path: &Path, name: &str) -> bool {
+    if !valid_workspace_project_name(name) || !has_pepper_project_marker(path) {
+        return false;
+    }
+    match valid_workspace_catalog(root) {
+        Some(config) => catalog_project(&config, path).is_some(),
+        None => true,
+    }
+}
+
 pub fn addable_workspace_project_dirs(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     let entries = fs::read_dir(root)
         .map_err(|error| format!("Could not read workspace folders: {error}"))?;
+    let catalog = valid_workspace_catalog(root);
     let mut folders = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| error.to_string())?;
@@ -602,10 +638,17 @@ pub fn addable_workspace_project_dirs(root: &Path) -> Result<Vec<(String, PathBu
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if !valid_workspace_project_name(&name) || has_pepper_project_marker(&entry.path()) {
+        let path = entry.path();
+        let already_added = valid_workspace_project_name(&name)
+            && has_pepper_project_marker(&path)
+            && catalog
+                .as_ref()
+                .map(|config| catalog_project(config, &path).is_some())
+                .unwrap_or(true);
+        if !valid_workspace_project_name(&name) || already_added {
             continue;
         }
-        folders.push((name, entry.path()));
+        folders.push((name, path));
     }
     folders.sort_by(|left, right| left.0.to_lowercase().cmp(&right.0.to_lowercase()));
     Ok(folders)
@@ -1372,6 +1415,83 @@ pub fn register_project(
     )
 }
 
+fn workspace_child_project(root: &str, project_path: &str) -> Result<(PathBuf, PathBuf, String), String> {
+    let canonical_root = Path::new(root)
+        .canonicalize()
+        .map_err(|error| format!("Workspace root is unavailable: {error}"))?;
+    let canonical_project = Path::new(project_path)
+        .canonicalize()
+        .map_err(|error| format!("Project folder is unavailable: {error}"))?;
+    if canonical_project.parent() != Some(canonical_root.as_path()) || !canonical_project.is_dir() {
+        return Err("Project must be a direct child of this workspace folder".into());
+    }
+    let name = canonical_project
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Project folder name is invalid")?
+        .to_string();
+    if !valid_workspace_project_name(&name) {
+        return Err("This folder cannot be changed in the workspace.".into());
+    }
+    Ok((canonical_root, canonical_project, name))
+}
+
+pub fn unregister_project(
+    root: &str,
+    project_path: &str,
+) -> Result<Option<WorkspaceConfig>, String> {
+    let (canonical_root, canonical_project, _) = workspace_child_project(root, project_path)?;
+    let discovery = discover(&canonical_root.to_string_lossy());
+    let config = if discovery.status == "valid" {
+        let mut config = discovery.config.ok_or_else(|| {
+            discovery.message.unwrap_or_else(|| {
+                "Workspace settings must be configured before removing projects".into()
+            })
+        })?;
+        if let Some(catalog) = catalog_project(&config, &canonical_project) {
+            let id = catalog.id.clone();
+            config
+                .projects
+                .retain(|project| !project.id.eq_ignore_ascii_case(&id));
+            for profile in &mut config.profiles {
+                profile
+                    .project_ids
+                    .retain(|project_id| !project_id.eq_ignore_ascii_case(&id));
+            }
+            Some(save(
+                &canonical_root.to_string_lossy(),
+                config.clone(),
+                Some(config.revision),
+                Some(&config.content_hash),
+            )?)
+        } else {
+            Some(config)
+        }
+    } else if discovery.status == "absent" {
+        None
+    } else {
+        return Err(discovery.message.unwrap_or_else(|| {
+            "Workspace settings must be available before removing projects".into()
+        }));
+    };
+    unmark_pepper_project(&canonical_project)?;
+    Ok(config)
+}
+
+pub fn delete_removed_workspace_project_folder(root: &str, project_path: &str) -> Result<(), String> {
+    let (canonical_root, canonical_project, name) = workspace_child_project(root, project_path)?;
+    if has_pepper_project_marker(&canonical_project) {
+        return Err("Remove this project from the workspace before deleting its folder.".into());
+    }
+    if let Some(config) = valid_workspace_catalog(&canonical_root) {
+        if catalog_project(&config, &canonical_project).is_some() {
+            return Err("Remove this project from the workspace before deleting its folder.".into());
+        }
+    }
+    fs::remove_dir_all(&canonical_project)
+        .map_err(|error| format!("Could not delete project folder {name}: {error}"))
+}
+
 fn catalog_project<'a>(
     config: &'a WorkspaceConfig,
     project_root: &Path,
@@ -1733,6 +1853,59 @@ mod tests {
         let addable = addable_workspace_project_dirs(temp.path()).unwrap();
         assert!(addable.iter().any(|(name, _)| name == "Coding"));
         assert!(!addable.iter().any(|(name, _)| name == "1_Remote" || name == "ICE Test"));
+    }
+
+    #[test]
+    fn marked_project_missing_from_catalog_stays_addable() {
+        let temp = tempfile::tempdir().unwrap();
+        let registered = temp.path().join("1_Remote");
+        let failed = temp.path().join("02_Callum Show 2027");
+        fs::create_dir_all(&registered).unwrap();
+        fs::create_dir_all(&failed).unwrap();
+        mark_pepper_project(&registered).unwrap();
+        mark_pepper_project(&failed).unwrap();
+        let root = temp.path().to_string_lossy().into_owned();
+        let config = starter(
+            &root,
+            vec![WorkspaceProject {
+                id: "project:1_remote".into(),
+                name: "1_Remote".into(),
+                relative_path: "1_Remote".into(),
+            }],
+            Vec::new(),
+            "Test workspace".into(),
+        );
+        save(&root, config, None, None).unwrap();
+        assert!(workspace_project_already_added(temp.path(), &registered, "1_Remote"));
+        assert!(!workspace_project_already_added(
+            temp.path(),
+            &failed,
+            "02_Callum Show 2027"
+        ));
+        let addable = addable_workspace_project_dirs(temp.path()).unwrap();
+        assert!(addable.iter().any(|(name, _)| name == "02_Callum Show 2027"));
+        assert!(!addable.iter().any(|(name, _)| name == "1_Remote"));
+        register_project(&root, &failed.to_string_lossy(), "02_Callum Show 2027").unwrap();
+        assert!(workspace_project_already_added(
+            temp.path(),
+            &failed,
+            "02_Callum Show 2027"
+        ));
+        let addable = addable_workspace_project_dirs(temp.path()).unwrap();
+        assert!(!addable.iter().any(|(name, _)| name == "02_Callum Show 2027"));
+        unregister_project(&root, &failed.to_string_lossy()).unwrap();
+        assert!(failed.is_dir());
+        assert!(!has_pepper_project_marker(&failed));
+        assert!(!workspace_project_already_added(
+            temp.path(),
+            &failed,
+            "02_Callum Show 2027"
+        ));
+        let addable = addable_workspace_project_dirs(temp.path()).unwrap();
+        assert!(addable.iter().any(|(name, _)| name == "02_Callum Show 2027"));
+        delete_removed_workspace_project_folder(&root, &failed.to_string_lossy()).unwrap();
+        assert!(!failed.exists());
+        assert!(registered.is_dir());
     }
 
     #[test]

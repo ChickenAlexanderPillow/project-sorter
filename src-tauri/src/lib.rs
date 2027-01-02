@@ -180,6 +180,12 @@ struct AddedWorkspaceProject {
     config: Option<workspace::WorkspaceConfig>,
 }
 
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct RemovedWorkspaceProject {
+    config: Option<workspace::WorkspaceConfig>,
+}
+
 fn project_root_option(path: &Path, name: &str) -> ProjectRootOption {
     let number = name
         .split_once('_')
@@ -2635,6 +2641,9 @@ fn add_workspace_project_sync(workspace_root: String, project_path: String) -> R
     if name.eq_ignore_ascii_case(".pepper") || name.starts_with('.') || name.starts_with('_') {
         return Err("This folder cannot be added to the project picker".into());
     }
+    if workspace::workspace_project_already_added(&canonical_root, &canonical_project, &name) {
+        return Err("This folder is already in the workspace.".into());
+    }
     workspace::mark_pepper_project(&canonical_project)?;
     let discovery = workspace::discover(&canonical_root.to_string_lossy());
     let config = if discovery.status == "valid" {
@@ -2650,6 +2659,21 @@ fn add_workspace_project_sync(workspace_root: String, project_path: String) -> R
         project: project_root_option(&canonical_project, &name),
         config,
     })
+}
+
+#[tauri::command]
+async fn remove_workspace_project(workspace_root: String, project_path: String) -> Result<RemovedWorkspaceProject, String> {
+    crate::background::run(move || remove_workspace_project_sync(workspace_root, project_path)).await?
+}
+
+fn remove_workspace_project_sync(workspace_root: String, project_path: String) -> Result<RemovedWorkspaceProject, String> {
+    let config = workspace::unregister_project(&workspace_root, &project_path)?;
+    Ok(RemovedWorkspaceProject { config })
+}
+
+#[tauri::command]
+async fn delete_workspace_project_folder(workspace_root: String, project_path: String) -> Result<(), String> {
+    crate::background::run(move || workspace::delete_removed_workspace_project_folder(&workspace_root, &project_path)).await?
 }
 
 #[tauri::command]
@@ -4036,6 +4060,8 @@ pub fn run() {
             list_project_roots,
             list_addable_workspace_projects,
             add_workspace_project,
+            remove_workspace_project,
+            delete_workspace_project_folder,
             get_project_show_catalog,
             create_project_folder,
             create_mariya_meets_season,

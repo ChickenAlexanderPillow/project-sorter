@@ -12,7 +12,7 @@ const pages = [
   { id: "overview", title: "Workspace", icon: LayoutGrid, description: "Shared with everyone using this folder." },
   { id: "types", title: "Client types", icon: SlidersHorizontal, description: "Choose the tools and folder structure each client type uses." },
   { id: "profiles", title: "Project rules", icon: ListFilter, description: "Choose which client types are available in each project." },
-  { id: "projects", title: "Projects", icon: Folders, description: "The project picker lists folders created in Pepper. Add an existing folder to include it." },
+  { id: "projects", title: "Projects", icon: Folders, description: "Add an existing folder that is not already in the workspace, or remove one without deleting it unless you confirm that separately." },
   { id: "folders", title: "Folders", icon: Folders, description: "Define the folder structure for new clients. Existing folders stay unchanged." },
   { id: "resources", title: "Templates", icon: FolderOpen, description: "Connect Premiere templates for your team and this computer." },
   { id: "catalog", title: "Project names", icon: ListFilter, description: "Names offered when creating a new project." },
@@ -36,6 +36,7 @@ type Props = {
 type PickerProject = { name: string; path: string; number: number };
 type AddableProject = { name: string; path: string };
 type AddedProject = { project: PickerProject; config: WorkspaceConfig | null };
+type RemovedProject = { config: WorkspaceConfig | null };
 
 type PremiereTemplatesStatus = {
   location: string;
@@ -114,6 +115,7 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
   const [addableProjects, setAddableProjects] = useState<AddableProject[]>([]);
   const [projectListError, setProjectListError] = useState("");
   const [addingProjectPath, setAddingProjectPath] = useState("");
+  const [removingProjectPath, setRemovingProjectPath] = useState("");
   const [previewProjectId, setPreviewProjectId] = useState(config?.projects[0]?.id ?? "");
   const [guardOpen, setGuardOpen] = useState(false);
   const guardDialog = useRef<HTMLDialogElement>(null);
@@ -239,13 +241,51 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
       }
       onProjectsChanged?.();
       await refreshPickerProjects();
-      setStatus(`${project.name.replace(/_/g, " ")} is now in the project picker.`);
+      setStatus(`${project.name.replace(/_/g, " ")} is now in the workspace.`);
     } catch (cause) {
       setError(String(cause));
       onProjectsChanged?.();
       await refreshPickerProjects();
     } finally {
       setAddingProjectPath("");
+    }
+  };
+
+  const removeWorkspaceProject = async (project: PickerProject) => {
+    if (dirty) { setError("Save or discard workspace changes before removing a project."); return; }
+    if (!confirm(`Remove ${project.name.replace(/_/g, " ")} from the workspace? The project folder stays on disk.`)) return;
+    setRemovingProjectPath(project.path); setError(""); setStatus("");
+    try {
+      const removed = await invoke<RemovedProject>("remove_workspace_project", { workspaceRoot, projectPath: project.path });
+      if (removed.config) {
+        setSaved(removed.config); setDraft(removed.config); onSaved(workspaceRoot, removed.config);
+      }
+      onProjectsChanged?.();
+      await refreshPickerProjects();
+      setStatus(`${project.name.replace(/_/g, " ")} is no longer in the workspace.`);
+      if (confirm(`Delete the project folder for ${project.name.replace(/_/g, " ")} from disk as well? This cannot be undone.`)) {
+        await invoke("delete_workspace_project_folder", { workspaceRoot, projectPath: project.path });
+        await refreshPickerProjects();
+        setStatus(`${project.name.replace(/_/g, " ")} was removed from the workspace and its folder was deleted.`);
+      }
+    } catch (cause) {
+      setError(String(cause));
+      onProjectsChanged?.();
+      await refreshPickerProjects();
+    } finally {
+      setRemovingProjectPath("");
+    }
+  };
+
+  const chooseExistingProject = async () => {
+    if (dirty) { setError("Save or discard workspace changes before adding a project."); return; }
+    try {
+      const picked = await open({ directory: true, multiple: false, title: "Choose a project folder", defaultPath: workspaceRoot });
+      if (typeof picked !== "string") return;
+      const name = picked.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || picked;
+      await addExistingProject({ name, path: picked });
+    } catch (cause) {
+      setError(`Could not choose a project folder: ${String(cause)}`);
     }
   };
 
@@ -555,21 +595,24 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
             <div className="workspace-destinations">
               <button type="button" onClick={() => navigate("types")}><SlidersHorizontal size={16}/><span><strong>Client types</strong><span>Choose the tools each type uses.</span></span><ChevronRight size={14}/></button>
               <button type="button" onClick={() => navigate("profiles")}><ListFilter size={16}/><span><strong>Project rules</strong><span>Choose the client types available in each project.</span></span><ChevronRight size={14}/></button>
-              <button type="button" onClick={() => navigate("projects")}><Folders size={16}/><span><strong>Projects</strong><span>Add existing folders to the project picker.</span></span><ChevronRight size={14}/></button>
+              <button type="button" onClick={() => navigate("projects")}><Folders size={16}/><span><strong>Projects</strong><span>Add or remove folders in this workspace.</span></span><ChevronRight size={14}/></button>
             </div>
             <details className="workspace-more"><summary>More settings</summary><div className="workspace-destinations workspace-secondary-destinations">{pages.filter((item) => ["folders", "resources", "catalog", "recovery"].includes(item.id)).map(({ id, title, icon: Icon }) => <button type="button" key={id} onClick={() => navigate(id)}><Icon size={15}/><span><strong>{title}</strong></span><ChevronRight size={14}/></button>)}</div></details>
           </>}
           {page === "projects" && <>
             <section className="settings-group">
-              <h4>Projects in the picker</h4>
-              <p className="workspace-scope">The project picker lists folders created in Pepper. Existing folders stay on disk until you add them here.</p>
-              {pickerProjects.length ? <div className="workspace-project-list">{pickerProjects.map((project) => <div className="workspace-project-show" key={project.path}><span>{project.name.replace(/_/g, " ")}</span></div>)}</div> : <p className="workspace-scope">No Pepper projects are in the picker yet.</p>}
+              <h4>Projects in the workspace</h4>
+              <p className="workspace-scope">These folders are in the workspace list. Remove takes a project out of that list and leaves the folder on disk unless you confirm deleting it separately. A folder that Pepper created but did not register still needs adding below.</p>
+              {pickerProjects.length ? <div className="workspace-managed-projects">{pickerProjects.map((project) => <div className="workspace-project-show" key={project.path}><span>{project.name.replace(/_/g, " ")}</span><button type="button" className="ghost" disabled={Boolean(addingProjectPath) || Boolean(removingProjectPath) || dirty} onClick={() => void removeWorkspaceProject(project)}>{removingProjectPath === project.path ? "Removing…" : "Remove"}</button></div>)}</div> : <p className="workspace-scope">No Pepper projects are in the workspace yet.</p>}
             </section>
             <section className="settings-group">
               <h4>Add an existing project</h4>
-              <p className="workspace-scope">Use this for folders that were created before Pepper started marking new projects.</p>
-              {addableProjects.length ? <div className="workspace-addable-projects">{addableProjects.map((project) => <div className="workspace-project-show" key={project.path}><span>{project.name.replace(/_/g, " ")}</span><button type="button" className="ghost" disabled={Boolean(addingProjectPath) || dirty} onClick={() => void addExistingProject(project)}>{addingProjectPath === project.path ? "Adding…" : "Add"}</button></div>)}</div> : <p className="workspace-scope">Every workspace folder is already in the picker, or there are no other folders to add.</p>}
-              {dirty && <p className="workspace-scope">Save or discard workspace changes before adding a project.</p>}
+              <p className="workspace-scope">Choose a project folder that is not already in the workspace. Folders Pepper created, including ones that already have .pepper-project.json, can be added here without recreating the project.</p>
+              <div className="settings-actions">
+                <button type="button" className="ghost" disabled={Boolean(addingProjectPath) || Boolean(removingProjectPath) || dirty} onClick={() => void chooseExistingProject()}><FolderOpen size={13}/> Choose folder</button>
+              </div>
+              {addableProjects.length ? <div className="workspace-addable-projects">{addableProjects.map((project) => <div className="workspace-project-show" key={project.path}><span>{project.name.replace(/_/g, " ")}</span><button type="button" className="ghost" disabled={Boolean(addingProjectPath) || Boolean(removingProjectPath) || dirty} onClick={() => void addExistingProject(project)}>{addingProjectPath === project.path ? "Adding…" : "Add"}</button></div>)}</div> : <p className="workspace-scope">Every workspace folder is already in the workspace, or there are no other folders to add.</p>}
+              {dirty && <p className="workspace-scope">Save or discard workspace changes before adding or removing a project.</p>}
               {projectListError && <p className="workspace-error" role="alert">{projectListError}</p>}
             </section>
           </>}

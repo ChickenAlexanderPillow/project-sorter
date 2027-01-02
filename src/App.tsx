@@ -4210,7 +4210,13 @@ export default function App() {
             onSaved={(root, config) => void handleWorkspaceSaved(root, config)}
             onProjectsChanged={() => {
               void invoke<ProjectRootOption[]>("list_project_roots", { workspaceRoot })
-                .then(setProjectRoots)
+                .then((roots) => {
+                  setProjectRoots(roots);
+                  const current = projectRootRef.current;
+                  if (current && !roots.some((project) => project.path === current)) {
+                    void changeProjectRoot(roots[0]?.path ?? "");
+                  }
+                })
                 .catch((cause) => notifyError(`Unable to load projects from this workspace: ${String(cause)}`));
             }}
             onClose={() => setShowAdvancedMenu(false)}
