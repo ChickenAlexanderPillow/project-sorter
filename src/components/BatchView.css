@@ -4,7 +4,7 @@
   min-height: 0;
   flex: 1;
   outline: none;
-  padding: 4px 4px 12px;
+  padding: 6px 6px 14px;
   color: var(--pepper-text);
 }
 .batch-toolbar {
@@ -13,16 +13,29 @@
   justify-content: space-between;
   gap: 12px;
   flex: none;
-  min-height: 32px;
-  margin-bottom: 10px;
+  min-height: 36px;
+  margin-bottom: 12px;
 }
 .batch-select-all {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-height: 28px;
   color: var(--pepper-muted);
   font-size: 12px;
   font-weight: 500;
+}
+.batch-select-all input,
+.batch-card-check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: #c8c8c8;
+}
+.batch-select-all input:focus-visible,
+.batch-card-check input:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important;
+  outline-offset: 2px !important;
 }
 .batch-actions {
   display: flex;
@@ -32,7 +45,7 @@
 .batch-actions button,
 .batch-confirm footer button {
   min-height: 28px;
-  padding: 0 9px;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: var(--pepper-radius-control);
   background: #2c2c2c;
@@ -44,6 +57,11 @@
 .batch-confirm footer button:hover:not(:disabled) {
   background: #393939;
   color: #fff;
+}
+.batch-actions button:focus-visible,
+.batch-confirm footer button:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important;
+  outline-offset: 2px !important;
 }
 .batch-actions button:disabled,
 .batch-confirm footer button:disabled {
@@ -61,31 +79,43 @@
 .batch-confirm-card {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 8px;
-  padding: 14px;
+  align-items: start;
+  gap: 10px;
+  padding: 12px;
   border: 1px solid var(--pepper-line);
   border-radius: var(--pepper-radius-control);
   background: var(--pepper-bg);
   color: var(--pepper-text);
 }
+.batch-card:hover {
+  background: var(--pepper-hover);
+}
+.batch-card:focus-within {
+  border-color: #5a5a5a;
+}
 .batch-confirm-card {
   grid-template-columns: 1fr;
+  gap: 8px;
   background: var(--pepper-surface);
 }
 .batch-card.selected {
   background: var(--pepper-selection);
   border-color: #5a5a5a;
 }
+.batch-card.selected:hover {
+  background: #404040;
+}
 .batch-card-check {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
+  min-height: 18px;
 }
 .batch-card-body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -94,12 +124,18 @@
   text-align: left;
   cursor: pointer;
 }
+.batch-card-body:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important;
+  outline-offset: 2px !important;
+  border-radius: var(--pepper-radius-control);
+}
 .batch-card-body strong,
 .batch-confirm-card strong {
   font-size: 12px;
   font-weight: 600;
   color: var(--pepper-text);
   letter-spacing: var(--pepper-name-tracking);
+  line-height: 1.35;
 }
 .batch-card-body small,
 .batch-confirm-card small,
@@ -121,7 +157,7 @@
   place-items: center;
   gap: 8px;
   min-height: 180px;
-  color: #888;
+  color: var(--pepper-muted);
   font-size: 12px;
 }
 .batch-message {
@@ -151,9 +187,9 @@
   gap: 12px;
   width: min(920px, calc(100vw - 32px));
   max-height: calc(100vh - 48px);
-  padding: 16px 20px;
+  padding: 16px 20px 14px;
   border: 1px solid transparent;
-  border-radius: var(--pepper-radius-control);
+  border-radius: var(--pepper-radius-dialog);
   background: #232323;
   color: #eee;
   box-shadow: 0 14px 46px #0007;
@@ -168,6 +204,7 @@
 .batch-confirm header strong {
   font-size: 15px;
   font-weight: 600;
+  letter-spacing: var(--pepper-tracking);
 }
 .batch-confirm header button,
 .batch-message button {
@@ -187,6 +224,11 @@
   background: #303030;
   color: #fff;
 }
+.batch-confirm header button:focus-visible,
+.batch-message button:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important;
+  outline-offset: 2px !important;
+}
 .batch-confirm p {
   margin: 0;
   color: var(--pepper-muted);
@@ -196,15 +238,16 @@
 .batch-anchor-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 160px;
+  gap: 3px;
+  max-height: 168px;
   overflow: auto;
+  padding: 2px 0;
 }
 .batch-anchor {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--pepper-radius-control);
@@ -218,6 +261,10 @@
   background: #292929;
   color: #ddd;
 }
+.batch-anchor:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important;
+  outline-offset: -2px !important;
+}
 .batch-anchor span {
   flex: 1;
   overflow: hidden;
@@ -230,11 +277,11 @@
   font-size: 10px;
 }
 .batch-anchor.suggested {
-  outline: 1px solid #5a5a5a;
+  box-shadow: inset 0 0 0 1px #5a5a5a;
 }
 .batch-anchor.chosen,
 .batch-anchor.chosen:hover {
-  background: #343434;
+  background: var(--pepper-selection);
   color: #eee;
 }
 .batch-confirm-card.skipped {

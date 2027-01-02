@@ -31,13 +31,13 @@ async function loadPeaks(clientPath: string, path: string): Promise<number[]> {
 }
 
 function WaveThumb({ peaks, tall }: { peaks: number[]; tall: boolean }) {
-  const bars = downsamplePeaks(peaks, tall ? 48 : 28);
-  const height = tall ? 36 : 18;
+  const bars = downsamplePeaks(peaks, tall ? 56 : 36);
+  const height = tall ? 44 : 24;
   const mid = height / 2;
   return (
     <svg className="cs-digest-wave" viewBox={`0 0 ${bars.length || 1} ${height}`} preserveAspectRatio="none" aria-hidden="true">
       {bars.map((value, index) => {
-        const amp = Math.max(0.8, (tall ? 16 : 7) * Math.sqrt(value / 255));
+        const amp = Math.max(0.8, (tall ? 18 : 9) * Math.sqrt(value / 255));
         return <path key={index} d={`M${index + 0.5} ${mid - amp}v${amp * 2}`} stroke="#c8c8c8" strokeWidth=".8" />;
       })}
     </svg>

@@ -86,38 +86,46 @@
 
 .wb { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .wb-title { font-size: 16px; font-weight: 650; }
-.wb-empty { padding: 14px 10px; color: #999; font-size: 12px; }
-.wb [role=alert] { color: #e4ba81; padding: 4px 16px; font-size: 12px; }
+.wb-empty { padding: 18px 12px; color: var(--pepper-muted); font-size: 12px; line-height: 1.45; }
+.wb [role=alert] { color: #e4ba81; padding: 6px 16px; font-size: 12px; }
 .wb-columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); flex: 1; min-height: 0; }
-.wb-columns section { overflow-y: auto; padding: 0 6px 12px; }
+.wb-columns section { overflow-y: auto; padding: 0 8px 14px; }
 .wb-columns section + section { border-left: 1px solid #323232; }
 .wb-columns h3 {
-  position: sticky; top: 0; z-index: 1; height: 36px; margin: 0; padding: 0 10px;
-  background: #212121; font-size: 13px; font-weight: 600;
+  position: sticky; top: 0; z-index: 1; height: 38px; margin: 0; padding: 0 10px;
+  background: #212121; color: var(--pepper-text); font-size: 13px; font-weight: 600;
+  letter-spacing: var(--pepper-tracking);
 }
-.wb-columns h3 svg { color: #aaa; }
+.wb-columns h3 svg { color: var(--pepper-muted); }
 .wb h3 small, .wb-group-heading small { font-weight: 500; font-size: 11px; font-variant-numeric: tabular-nums; }
-.wb h3 small { color: #bbb; background: #303030; min-width: 21px; padding: 2px 6px; border-radius: var(--pepper-radius-control); text-align: center; }
-.wb-group-heading small { margin-left: auto; color: #999; }
-.wb-group { padding-top: 7px; }
+.wb h3 small {
+  color: var(--pepper-muted); background: var(--pepper-hover); min-width: 22px; padding: 2px 6px;
+  border-radius: var(--pepper-radius-control); text-align: center; line-height: 1.3;
+}
+.wb-group-heading small { margin-left: auto; color: var(--pepper-muted); }
+.wb-group { padding-top: 8px; }
 .wb-group-heading {
-  margin: 0 0 3px; padding: 0 10px; height: 28px; border-radius: 5px;
-  font-size: 11.5px; font-weight: 550; background: #292929; color: #bbb;
+  margin: 0 0 4px; padding: 0 10px; height: 28px; border-radius: var(--pepper-radius-control);
+  font-size: 11.5px; font-weight: 550; background: var(--pepper-surface-raised); color: var(--pepper-muted);
 }
 .wb :is([data-group="Ready to publish"],[data-group="Send for review"]) .wb-group-heading { color: #a4d7bd; }
 .wb :is([data-group="Waiting for worker"],[data-group="Needs attention"]) .wb-group-heading { color: #e1b982; }
 .app .wb .wb-entry { width: 100%; height: 44px; padding: 0 10px; justify-content: space-between; border-radius: var(--pepper-radius-control); }
-.app .wb .wb-entry:hover { background: #2e2e2e; }
-.app .wb .wb-entry[aria-busy=true] { background: #303030; opacity: 1; cursor: progress; }
-.wb-entry > span:first-child { display: grid; min-width: 0; gap: 2px; }
-.wb-entry strong { color: #ddd; font-size: 13px; font-weight: 550; letter-spacing: var(--pepper-name-tracking); }
-.wb-entry small { color: #999; font-size: 11px; }
+.app .wb .wb-entry:hover { background: var(--pepper-hover); }
+.app .wb .wb-entry:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important; outline-offset: -2px !important; background: var(--pepper-hover);
+}
+.app .wb .wb-entry[aria-busy=true] { background: var(--pepper-hover); opacity: 1; cursor: progress; }
+.wb-entry > span:first-child { display: grid; min-width: 0; gap: 1px; }
+.wb-entry strong { color: var(--pepper-text); font-size: 13px; font-weight: 550; letter-spacing: var(--pepper-name-tracking); line-height: 1.25; }
+.wb-entry small { color: var(--pepper-muted); font-size: 11px; line-height: 1.3; }
 .wb-entry > small { flex: none; }
 .wb-entry .ps-meter { flex: 0 0 50px; }
-.wb-archive { display: flex; flex-direction: column; flex: none; margin-top: 10px; }
+.wb-archive { display: flex; flex-direction: column; flex: none; margin-top: 12px; }
 .wb-disclosure svg:last-child { order: 1; color: #838383; }
 .wb-disclosure[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
-.app .wb .wb-disclosure:is(:hover, :focus-visible) { background: #303030; color: #eee; }
+.app .wb .wb-disclosure:is(:hover, :focus-visible) { background: var(--pepper-hover); color: #eee; }
+.app .wb .wb-disclosure:focus-visible { outline: 2px solid var(--pepper-focus) !important; outline-offset: -2px !important; }
 .wb-disclosure:is(:hover, :focus-visible) :is(small, svg:last-child) { color: inherit; }
 .wb-archive .wb-items {
   display: grid; grid-template-columns: repeat(3,minmax(0,1fr));

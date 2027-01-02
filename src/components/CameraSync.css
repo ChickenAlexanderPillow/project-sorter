@@ -6,7 +6,7 @@
   height: 28px;
   min-height: 28px;
   margin-left: 4px;
-  padding: 0 9px;
+  padding: 0 10px;
   background: #2c2c2c;
   color: #ddd;
   border: 1px solid transparent;
@@ -18,25 +18,30 @@
 .cs-header-button svg { flex: none; color: #bbb; }
 .cs-header-button:hover { background: #393939; color: #fff; }
 .cs-header-button:hover svg { color: #fff; }
-.cs-header-button.active { background: #3a3a3a; color: #fff; }
+.cs-header-button.active { background: var(--pepper-selection); color: #fff; }
+.cs-header-button:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important;
+  outline-offset: 2px !important;
+}
 .cs-banner {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: none;
-  min-height: 32px;
+  min-height: 40px;
   margin: 0 0 10px;
-  padding: 6px 10px;
+  padding: 7px 10px 7px 12px;
   border: 1px solid transparent;
   border-radius: var(--pepper-radius-control);
   background: var(--pepper-surface, #222);
   color: #ccc;
   font-size: 11px;
+  line-height: 1.4;
 }
-.cs-banner strong { color: #eee; font-weight: 500; }
+.cs-banner strong { color: #eee; font-weight: 600; }
 .cs-banner-action, .cs-banner-cancel {
-  min-height: 24px;
-  padding: 0 8px;
+  min-height: 28px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--pepper-radius-control);
   background: #333;
@@ -47,9 +52,27 @@
 .cs-banner-action { background: #e4e4e4; color: #171717; font-weight: 600; }
 .cs-banner-action:hover { background: #fff; color: #111; }
 .cs-banner-cancel:hover { background: #444; color: #fff; }
+.cs-banner-action:focus-visible,
+.cs-banner-cancel:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important;
+  outline-offset: 2px !important;
+}
 .cs-banner-error { color: #d3aaa2; }
-.cf-file.cs-anchor { outline: 1px solid #8a8a8a; }
-.cs-preview-hint { margin-left: auto; color: #888; font-size: 10px; font-weight: 400; }
+.cf-file.cs-anchor {
+  outline: 1px solid var(--pepper-focus);
+  outline-offset: -1px;
+}
+.cf-file.cs-anchor:focus-visible {
+  outline: 2px solid var(--pepper-focus) !important;
+  outline-offset: -2px !important;
+}
+.cs-preview-hint {
+  margin-left: auto;
+  color: var(--pepper-muted);
+  font-size: 10px;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .cs-digest {
   display: grid;
   place-items: center;
@@ -59,15 +82,25 @@
   color: #888;
   border-radius: 3px;
 }
-.cs-digest-row { width: 36px; height: 22px; }
-.cs-digest-banner { width: 72px; height: 40px; }
+.cs-digest-row { width: 48px; height: 28px; }
+.cs-digest-banner { width: 84px; height: 48px; }
 .cs-digest img,
 .cs-digest-wave { display: block; width: 100%; height: 100%; object-fit: cover; }
 .cf-file > .cs-digest {
   flex: none;
-  width: 36px;
-  min-width: 36px;
-  height: 22px;
+  width: 48px;
+  min-width: 48px;
+  height: 28px;
   overflow: hidden;
+}
+.cf-file:has(.cs-digest) {
+  min-height: 40px;
+  gap: 10px;
+}
+.cf-file:has(.cs-digest) > small {
+  font-size: 10px;
+  color: var(--pepper-muted);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 .cf-preview-heading .cs-digest { margin-right: 2px; }

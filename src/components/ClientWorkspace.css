@@ -152,14 +152,16 @@
 .cf-list-summary{display:flex;flex-wrap:wrap;gap:8px;color:#909090;font-size:10px}
 .cf-list{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;min-width:0}
 .cf-variant+ .cf-variant{border-top:0;margin-top:14px;padding-top:12px}
-.cf-variant>h3{display:flex;align-items:center;gap:7px;margin:0;padding:5px 9px 8px;color:#969696;font-size:10px;font-weight:500}
-.cf-file{user-select:none;touch-action:pan-y;display:flex;align-items:center;gap:9px;width:100%;min-height:37px;padding:9px;border:0;border-radius:var(--pepper-radius-control);background:transparent;color:#aaa;text-align:left;font-size:11px;font-weight:400}
+.cf-variant>h3{display:flex;align-items:center;gap:7px;margin:0;min-height:28px;padding:4px 9px;color:var(--pepper-muted);font-size:11px;font-weight:550;letter-spacing:var(--pepper-tracking)}
+.cf-variant>h3 svg{flex:none;color:#8d8d8d}
+.cf-file{user-select:none;touch-action:pan-y;display:flex;align-items:center;gap:9px;width:100%;min-height:37px;padding:8px 9px;border:0;border-radius:var(--pepper-radius-control);background:transparent;color:#aaa;text-align:left;font-size:11px;font-weight:400}
 .cf-file>svg{flex-shrink:0;color:#888}
 .cf-file>span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.cf-file>small{max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:#777;font-weight:400}
-.cf-file:hover:not(:disabled){background:#292929;color:#ddd}
-.cf-file.selected,.cf-file.selected:hover:not(:disabled){background:#343434;color:#eee}
+.cf-file>small{max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--pepper-muted);font-weight:400}
+.cf-file:hover:not(:disabled){background:var(--pepper-surface-raised);color:#ddd}
+.cf-file.selected,.cf-file.selected:hover:not(:disabled){background:var(--pepper-selection);color:#eee}
 .cf-file.selected>svg{color:#bbb}
+.cf-file:focus-visible{outline:2px solid var(--pepper-focus)!important;outline-offset:-2px!important}
 .cf-preview{height:100%;min-height:0;display:flex;flex-direction:column;min-width:0;overflow:hidden;border:1px solid transparent;border-radius:var(--pepper-radius-card);background:#232323;background-clip:padding-box}
 .cf-preview-heading{display:flex;align-items:center;gap:8px;height:34px;min-height:34px;flex-shrink:0;padding:2px 11px;border-bottom:0}
 .cf-preview-heading>strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:500;color:#bbb}
@@ -322,7 +324,7 @@
 .cf-interval-file>.recording-pill-track{overflow:visible}
 .cf-preview-content>.cf-empty{min-height:140px}
 .client-files:not(.cf-edit) .cf-project-sidebar{min-height:0;max-height:100%;overflow:auto;scrollbar-width:thin}
-.cf-overlap-type{font-size:9px;font-weight:500;color:#818181;margin:3px 9px 2px;padding:3px 0}
+.cf-overlap-type{display:flex;align-items:center;gap:7px;min-height:24px;font-size:10px;font-weight:500;color:var(--pepper-muted);margin:4px 9px 2px;padding:2px 0;letter-spacing:var(--pepper-tracking)}
 .cf-overlap-kind+.cf-overlap-kind{margin-top:8px}
 
 /* Notes keep a compact sidebar next to the selected clip. */
