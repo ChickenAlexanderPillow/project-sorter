@@ -1,12 +1,17 @@
-import { Link2 } from 'lucide-react';
-import { SyncMediaDigest } from './SyncMediaDigest.tsx';
-import { contentLabel } from './syncMediaDigest';
+import { Link2, LoaderCircle } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import './CameraSync.css';
 
 export type SyncAnchorPreview = {
   path: string;
   kind: string;
   durationNs?: string | null;
+};
+
+export type SyncBrowseState = {
+  loading: boolean;
+  error: string;
+  syncableCount: number;
 };
 
 export function CameraSyncButton({
@@ -34,62 +39,90 @@ export function CameraSyncButton({
 export function CameraSyncBanner({
   selecting,
   confirming,
-  running,
+  alreadySynced,
+  matching,
   error,
-  clientPath,
-  anchor,
+  browse,
   onConfirm,
   onCancel,
+  onViewSync,
+  onResync,
 }: {
   selecting: boolean;
   confirming: boolean;
-  running: boolean;
+  alreadySynced: boolean;
+  matching: boolean;
   error: string;
-  clientPath: string;
-  anchor: SyncAnchorPreview | null;
+  browse?: SyncBrowseState | null;
   onConfirm: () => void;
   onCancel: () => void;
+  onViewSync: () => void;
+  onResync: () => void;
 }) {
-  if (!selecting && !confirming && !running && !error) return null;
-  const digest = anchor && (anchor.kind === 'video' || anchor.kind === 'audio') ? (
-    <SyncMediaDigest file={anchor} clientPath={clientPath} size="banner" />
-  ) : null;
-  const label = anchor ? contentLabel(anchor.kind, anchor.durationNs) : '';
+  const primary = useRef<HTMLButtonElement>(null);
+  const loading = !!browse?.loading;
+  const listingError = browse?.error || '';
+  const empty = !!browse && !browse.loading && !browse.error && browse.syncableCount === 0;
+  const visible = selecting || confirming || alreadySynced || matching || !!error;
+  useEffect(() => {
+    if (confirming || alreadySynced) primary.current?.focus();
+  }, [confirming, alreadySynced]);
+  if (!visible) return null;
+
+  let copy = 'Select the recording to sync to. Preview a row to check it.';
+  if (matching) copy = 'Matching';
+  else if (alreadySynced) copy = 'Already synced';
+  else if (confirming) copy = 'Sync to this recording?';
+  else if (error) copy = error;
+  else if (listingError) copy = 'Media could not be opened.';
+  else if (loading) copy = 'Opening media…';
+  else if (empty) copy = 'No video or audio to sync.';
+
   return (
-    <div className="cs-banner" role="status">
-      {running ? (
-        <>
-          {digest}
-          <span>Matching media to {label || 'the selected recording'}…</span>
-        </>
-      ) : confirming ? (
-        <>
-          {digest}
-          <span>
-            Sync to this <strong>{label || 'recording'}</strong>?
-          </span>
-          <button type="button" className="cs-banner-action" onClick={onConfirm}>
-            Sync to this file
-          </button>
-          <button type="button" className="cs-banner-cancel" onClick={onCancel}>
-            Cancel
-          </button>
-        </>
-      ) : error ? (
-        <>
-          <span className="cs-banner-error">{error}</span>
+    <div
+      className={`cs-banner${error || listingError ? ' cs-banner-alert' : ''}`}
+      role={error || listingError ? 'alert' : 'status'}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !matching) {
+          event.preventDefault();
+          onCancel();
+        }
+      }}
+    >
+      {matching || loading ? <LoaderCircle size={13} className="cf-spin" aria-hidden="true" /> : null}
+      <span className={`cs-banner-copy${error || listingError ? ' cs-banner-error' : ''}`}>{copy}</span>
+      <div className="cs-banner-actions">
+        {alreadySynced ? (
+          <>
+            <button ref={primary} type="button" className="cs-banner-action" onClick={onViewSync}>
+              View sync
+            </button>
+            <button type="button" className="cs-banner-cancel" onClick={onResync}>
+              Re-sync
+            </button>
+            <button type="button" className="cs-banner-cancel" onClick={onCancel}>
+              Cancel
+            </button>
+          </>
+        ) : confirming ? (
+          <>
+            <button ref={primary} type="button" className="cs-banner-action" onClick={onConfirm}>
+              Sync to this file
+            </button>
+            <button type="button" className="cs-banner-cancel" onClick={onCancel}>
+              Cancel
+            </button>
+          </>
+        ) : matching ? null : error ? (
           <button type="button" className="cs-banner-cancel" onClick={onCancel}>
             Dismiss
           </button>
-        </>
-      ) : (
-        <>
-          <span>Select the recording to sync to. Preview a row to check it.</span>
+        ) : (
           <button type="button" className="cs-banner-cancel" onClick={onCancel}>
             Cancel
           </button>
-        </>
-      )}
+        )}
+      </div>
     </div>
   );
 }

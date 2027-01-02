@@ -29,7 +29,6 @@ test('Sync selection identifies recordings by poster or waveform', () => {
   assert.match(digest, /Video frame/);
   assert.match(clientFiles, /<SyncMediaDigest /);
   assert.match(clientFiles, /contentLabel/);
-  assert.match(cameraSync, /SyncMediaDigest/);
   assert.match(cameraSync, /Sync to this/);
   assert.doesNotMatch(cameraSync, /anchorName/);
   assert.match(cameraSync, /Preview a row to check it/);

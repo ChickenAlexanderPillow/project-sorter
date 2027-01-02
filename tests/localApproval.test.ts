@@ -42,6 +42,10 @@ test("Approval UI and Frame.io settings describe local mode", () => {
   assert.match(workspace, /LOCAL_APPROVAL_MODE_TITLE/);
   assert.match(workspace, /Copy file path/);
   assert.match(workspace, /Open approval folder/);
+  assert.match(workspace, /Frame\.io off/);
+  assert.match(workspace, /cw-frameio-status/);
+  assert.match(workspace, /\{approvalsOn&&<button[^>]*id=\{`\$\{id\}-review`\}/);
+  assert.doesNotMatch(workspace, /className="cw-local-approval"/);
   assert.match(settings, /local mode is active/);
   assert.match(app, /Send for review/);
   assert.match(app, /Local copy/);

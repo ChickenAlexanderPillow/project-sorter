@@ -34,6 +34,22 @@ test("A later tap rematches against a new anchor", () => {
   assert.match(clientFiles, /startCameraSync\(projectRoot, clientPath, file\.path\)/);
 });
 
+test("An already synced recording says so and offers view or re-sync", () => {
+  assert.match(cameraSync, /Already synced/);
+  assert.match(cameraSync, /View sync/);
+  assert.match(cameraSync, /Re-sync/);
+  assert.match(clientFiles, /fileAlreadySynced/);
+  assert.doesNotMatch(cameraSync, /Matching media to/);
+  assert.match(cameraSyncCss, /\.cs-banner \{[^}]*height:\s*40px/);
+});
+
+test("Overlapping recordings follow the Sync state", () => {
+  assert.match(clientFiles, /aria-label="Show overlapping recordings"/);
+  assert.match(clientFiles, /onOverlapChange/);
+  assert.match(clientFiles, /setOverlap\(true\)/);
+  assert.match(clientFiles, /syncJob\?\.state === 'complete'/);
+});
+
 test("Sync runs in the background and appears in Jobs", () => {
   assert.match(queue, /invoke<CameraSyncReport>\('sync_camera_recordings'/);
   assert.match(queue, /anchorPath/);

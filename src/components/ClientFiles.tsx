@@ -18,7 +18,8 @@ import { useVisibleVideoPaths } from './useVisibleVideoPaths';
 import { ProjectPicker } from './ProjectPicker';
 import { RetainedView } from './RetainedView';
 import { PremiereProjectHealth } from './PremiereProjectHealth';
-import { CameraSyncBanner, CameraSyncButton } from './CameraSync';
+import { CameraSyncBanner, CameraSyncButton, type SyncBrowseState } from './CameraSync';
+import { fileAlreadySynced, sameMediaPath } from './syncSelection';
 import { SyncMediaDigest } from './SyncMediaDigest.tsx';
 import { ClipWaveform } from './ClipWaveform';
 import { matchedLocalRange, rangeFractions, type SyncSpan } from './syncMatchRegions';
@@ -73,10 +74,16 @@ export function ClientFiles(props: EditingProps) {
   const [healthPath, setHealthPath] = useState<string | null>(null);
   const [syncSelecting, setSyncSelecting] = useState(false);
   const [pendingAnchor, setPendingAnchor] = useState<Asset | null>(null);
-  const [syncAnchor, setSyncAnchor] = useState<Asset | null>(null);
-  const [syncDurations, setSyncDurations] = useState<Record<string, string | null>>({});
+  const [alreadySyncedFile, setAlreadySyncedFile] = useState<Asset | null>(null);
+  const [syncMatchingHold, setSyncMatchingHold] = useState(false);
+  const [syncBrowse, setSyncBrowse] = useState<SyncBrowseState | null>(null);
+  const [overlap, setOverlap] = useState(false);
   const syncJobs = useCameraSyncJobs();
   const syncJob = jobForClient(clientPath, syncJobs.jobs);
+  useEffect(() => {
+    if (syncJob?.state === 'complete' || syncJob?.state === 'running') setOverlap(true);
+    if (syncJob?.state !== 'running') setSyncMatchingHold(false);
+  }, [syncJob?.id, syncJob?.state]);
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
@@ -99,7 +106,15 @@ export function ClientFiles(props: EditingProps) {
       setCreating(false);
     }
   }
-  return <section className="editing-workspace" aria-label="Editing">
+  return <section className="editing-workspace" aria-label="Editing" onKeyDown={event=>{
+    if (event.key !== 'Escape') return;
+    if (!syncSelecting && !pendingAnchor && !alreadySyncedFile) return;
+    event.preventDefault();
+    setSyncSelecting(false);
+    setPendingAnchor(null);
+    setAlreadySyncedFile(null);
+    if (syncJob?.state !== 'complete' && syncJob?.state !== 'running') setOverlap(false);
+  }}>
     <header className="editing-header">
       <nav className="cw-tabs cw-child-tabs" role="tablist" aria-label="Editing views">
         <button type="button" role="tab" id={id+'-notes'} aria-selected={view==='notes'} aria-controls={id+'-notes-panel'} onClick={()=>select('notes')}><NotebookPen size={14}/>People &amp; Notes</button>
@@ -108,12 +123,20 @@ export function ClientFiles(props: EditingProps) {
       <div className="editing-project-actions">
         {creating ? <span className="editing-creating" role="status"><LoaderCircle size={14} className="cf-spin"/>Creating project</span> :
           <ProjectPicker active={active} projectRoot={projectRoot} clientPath={clientPath} revision={revision} onHealth={path=>{setSyncSelecting(false);setPendingAnchor(null);setHealthPath(path);}} onContextMenu={onContextMenu} onCreate={projectTemplates ? createProject : undefined}/>}
-        <CameraSyncButton active={syncSelecting || syncJob?.state==='running'} onClick={()=>{
+        <CameraSyncButton active={syncSelecting || overlap || syncJob?.state==='running'} onClick={()=>{
           setHealthPath(null);
           setView('media');
-          if (syncSelecting) { setSyncSelecting(false); setPendingAnchor(null); return; }
+          if (syncSelecting || alreadySyncedFile) {
+            setSyncSelecting(false);
+            setPendingAnchor(null);
+            setAlreadySyncedFile(null);
+            setOverlap(false);
+            return;
+          }
           setSyncSelecting(true);
           setPendingAnchor(null);
+          setAlreadySyncedFile(null);
+          setOverlap(true);
         }}/>
       </div>
     </header>
@@ -122,39 +145,85 @@ export function ClientFiles(props: EditingProps) {
       <PremiereProjectHealth key={healthPath} projectRoot={projectRoot} clientPath={clientPath} projectPath={healthPath} onClose={()=>setHealthPath(null)}/>
     </div>}
     <CameraSyncBanner
-      selecting={syncSelecting && !pendingAnchor}
+      selecting={syncSelecting && !pendingAnchor && !alreadySyncedFile}
       confirming={!!pendingAnchor}
-      running={syncJob?.state==='running'}
-      error={syncJob?.state==='failed' ? (syncJob.error || 'Camera sync could not finish.') : ''}
-      clientPath={clientPath}
-      anchor={(() => {
-        const file = pendingAnchor || syncAnchor;
-        const path = file?.path || syncJob?.anchorPath;
-        if (!path) return null;
-        return {
-          path,
-          kind: file?.kind || (/\.(wav|wave|mp3|aac|m4a|flac|aif|aiff|ogg|opus|wma)$/i.test(path) ? 'audio' : 'video'),
-          durationNs: syncDurations[path] ?? null,
-        };
-      })()}
+      alreadySynced={!!alreadySyncedFile}
+      matching={syncMatchingHold && syncJob?.state==='running'}
+      error={syncJob?.state==='failed' && !syncSelecting && !alreadySyncedFile ? (syncJob.error || 'Camera sync could not finish.') : ''}
+      browse={syncSelecting ? syncBrowse : null}
       onConfirm={()=>{
         if (!pendingAnchor) return;
         startCameraSync(projectRoot, clientPath, pendingAnchor.path);
-        setSyncAnchor(pendingAnchor);
         setSyncSelecting(false);
         setPendingAnchor(null);
+        setAlreadySyncedFile(null);
+        setSyncMatchingHold(true);
+        setOverlap(true);
       }}
-      onCancel={()=>{ setSyncSelecting(false); setPendingAnchor(null); }}
+      onViewSync={()=>{
+        setSyncSelecting(false);
+        setPendingAnchor(null);
+        setAlreadySyncedFile(null);
+        setOverlap(true);
+      }}
+      onResync={()=>{
+        const path = alreadySyncedFile?.path || syncJob?.anchorPath;
+        if (!path) return;
+        startCameraSync(projectRoot, clientPath, path);
+        setSyncSelecting(false);
+        setPendingAnchor(null);
+        setAlreadySyncedFile(null);
+        setSyncMatchingHold(true);
+        setOverlap(true);
+      }}
+      onCancel={()=>{
+        setSyncSelecting(false);
+        setPendingAnchor(null);
+        setAlreadySyncedFile(null);
+        if (syncJob?.state !== 'complete' && syncJob?.state !== 'running') setOverlap(false);
+      }}
     />
     <RetainedView active={!healthPath&&view==='media'} id={id+'-media-panel'} labelledBy={id+'-media'}>
-      <ClientMedia {...props} onHealth={path=>{setSyncSelecting(false);setPendingAnchor(null);setHealthPath(path);}} refreshProjects={refreshProjects} syncSelecting={syncSelecting} pendingAnchorPath={pendingAnchor?.path||null} syncJob={syncJob} onSyncDurations={setSyncDurations} onPickSyncFile={file=>{
-        if (syncJob?.state==='running') return;
-        if (syncJob?.state==='complete' || syncJob?.state==='failed') {
-          if (file.path === syncJob.anchorPath) return;
-          startCameraSync(projectRoot, clientPath, file.path);
-          setSyncAnchor(file);
+      <ClientMedia {...props} onHealth={path=>{setSyncSelecting(false);setPendingAnchor(null);setAlreadySyncedFile(null);setHealthPath(path);}} refreshProjects={refreshProjects} syncSelecting={syncSelecting} pendingAnchorPath={pendingAnchor?.path||alreadySyncedFile?.path||null} syncJob={syncJob} overlap={overlap} onOverlapChange={next=>{
+        setOverlap(next);
+        if (next) {
+          setView('media');
+          if (syncJob?.state !== 'complete' && syncJob?.state !== 'running') setSyncSelecting(true);
+        } else {
           setSyncSelecting(false);
           setPendingAnchor(null);
+          setAlreadySyncedFile(null);
+        }
+      }} onSyncBrowse={setSyncBrowse} onPickSyncFile={file=>{
+        if (syncJob?.state==='running') return;
+        if (syncSelecting) {
+          if (fileAlreadySynced(file.path, syncJob)) {
+            setAlreadySyncedFile(file);
+            setPendingAnchor(null);
+            return;
+          }
+          setAlreadySyncedFile(null);
+          setPendingAnchor(file);
+          return;
+        }
+        if (syncJob?.state==='complete') {
+          if (sameMediaPath(file.path, syncJob.anchorPath)) {
+            setAlreadySyncedFile(file);
+            return;
+          }
+          startCameraSync(projectRoot, clientPath, file.path);
+          setSyncSelecting(false);
+          setPendingAnchor(null);
+          setAlreadySyncedFile(null);
+          setOverlap(true);
+          return;
+        }
+        if (syncJob?.state==='failed') {
+          startCameraSync(projectRoot, clientPath, file.path);
+          setSyncSelecting(false);
+          setPendingAnchor(null);
+          setAlreadySyncedFile(null);
+          setOverlap(true);
           return;
         }
         setPendingAnchor(file);
@@ -251,12 +320,11 @@ function EditingNotes({clientPath,identity,onIdentitySaved,onContextMenu}:Editin
   </div>;
 }
 
-function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=false,onHealth,refreshProjects,syncSelecting=false,pendingAnchorPath=null,syncJob,onPickSyncFile,onSyncDurations}:EditingProps & {onHealth:(path:string)=>void;refreshProjects:()=>void;syncSelecting?:boolean;pendingAnchorPath?:string|null;syncJob?:CameraSyncJob;onPickSyncFile?:(file:Asset)=>void;onSyncDurations?:(durations:Record<string,string|null>)=>void}) {
+function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=false,onHealth,refreshProjects,syncSelecting=false,pendingAnchorPath=null,syncJob,overlap=false,onOverlapChange,onPickSyncFile,onSyncBrowse}:EditingProps & {onHealth:(path:string)=>void;refreshProjects:()=>void;syncSelecting?:boolean;pendingAnchorPath?:string|null;syncJob?:CameraSyncJob;overlap?:boolean;onOverlapChange?:(next:boolean)=>void;onPickSyncFile?:(file:Asset)=>void;onSyncBrowse?:(state:SyncBrowseState)=>void}) {
   const [audioRevision,setAudioRevision]=useState(0);
   const [moving,setMoving]=useState<Asset|null>(null);
   const [section,setSection]=useState<Section>('video');
   useEffect(()=>{if(syncSelecting||syncJob?.state==='complete'||syncJob?.state==='running'){setSection('all');setQuery('');}},[syncSelecting,syncJob?.state]);
-  const [overlap,setOverlap]=useState(false);
   const [gangPreview,setGangPreview]=useState(true);
   const [gangMetadata,setGangMetadata]=useState<{key:string;data:Record<string,RecordingMetadata|null>}|null>(null);
   const [intervals,setIntervals]=useState<{key:string;data:Record<string,RecordingMetadata|null>}|null>(null);
@@ -351,11 +419,12 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
     return()=>{active=false;};
   },[projectRoot,clientPath,section,displaySection,overlap,gangPreviewEnabled,loading,listing,intervalKey,intervals?.key,syncSelecting,syncJob?.state]);
   useEffect(()=>{
-    if(!intervals||intervals.key!==intervalKey)return;
-    const next:Record<string,string|null>={};
-    for(const [path,metadata] of Object.entries(intervals.data))next[path]=durationNsFromMetadata(metadata);
-    onSyncDurations?.(next);
-  },[intervals,intervalKey,onSyncDurations]);
+    onSyncBrowse?.({
+      loading: loading && !listing,
+      error: !listing && error ? error : '',
+      syncableCount: (listing?.files||[]).filter(file=>file.kind==='video'||file.kind==='audio').length,
+    });
+  },[loading,listing,error,onSyncBrowse]);
   const category=SECTIONS.find(item=>item.id===displaySection)!;
   const visible=clientRecordingFiles(listing?.files||[],intervals?.key===intervalKey?intervals.data:{}).filter(file=>`${file.name} ${file.relative_path} ${file.variant} ${file.kind==='project'?projectApp(file.name):''}`.toLowerCase().includes(query.toLowerCase()));
   const selected=visible.find(file=>file.path===selectedPath)||visible[0]||null;
@@ -401,7 +470,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
     return rangeFractions(matchedLocalRange(path, spans), duration);
   };
   const choose=(file:Asset,extend=false,toggle=false)=>{
-    if((syncSelecting||syncJob?.state==='complete'||syncJob?.state==='failed')&&(file.kind==='video'||file.kind==='audio')){
+    if((syncSelecting||overlap||syncJob?.state==='complete'||syncJob?.state==='failed')&&(file.kind==='video'||file.kind==='audio')){
       onPickSyncFile?.(file);
       setSelectedPath(file.path);setSelectedPaths([file.path]);
       return [file.path];
@@ -440,7 +509,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
     if(opening)return;setOpening(true);setError('');
     try{await invoke('client_files_open_project',{clientPath,path:file.path});}catch(error){setError(String(error));}finally{setOpening(false);}
   };
-  const syncVisual=syncSelecting||!!pendingAnchorPath||syncJob?.state==='complete'||syncJob?.state==='failed'||syncJob?.state==='running';
+  const syncVisual=syncSelecting||overlap||!!pendingAnchorPath||syncJob?.state==='complete'||syncJob?.state==='failed'||syncJob?.state==='running';
   const fileRow=(file:ClientRecordingAsset,placement?:RecordingPlacement)=>{const Icon=file.kind==='project'?SquarePen:file.kind==='audio'?Headphones:file.kind==='image'?Image:FileVideo;const duplicate=(nameCounts.get(`${file.variant}/${file.name.toLowerCase()}`)||0)>1;const parent=duplicate?file.relative_path.replace(/[\\/][^\\/]*$/,''):'';const detail=parent&&parent!==file.name?parent:'';const digest=syncVisual&&(file.kind==='video'||file.kind==='audio');const duration=digest?contentLabel(file.kind,durationNsFromMetadata(file.recording_metadata)):null;const fileButton=<button type="button" className={`cf-file ${visibleSelection.includes(file.path)?'selected':''} ${placement?'cf-interval-file':''} ${pendingAnchorPath===file.path||syncJob?.anchorPath===file.path?'cs-anchor':''}`} key={file.path} data-preview-path={file.path} data-preview-kind={file.kind} aria-pressed={visibleSelection.includes(file.path)} title={clientFileTooltip(file)} onContextMenu={event=>{if(!visibleSelection.includes(file.path))choose(file);onContextMenu(event,file.name,[...(audioView&&file.variant==='Raw'&&microphone(file)?audio.presets(file):[]),...(file.kind==='project'?[{label:projectAction(file.name),action:()=>void openProject(file)}]:[]),...(file.name.toLowerCase().endsWith('.prproj')?[{label:'Check media',action:()=>{onHealth(file.path);}}]:[]),...(['video','audio','image'].includes(file.kind)?[{label:'Change media type',action:()=>setMoving(file)}]:[]),{label:'Open file location',action:()=>void openFileLocation(file.path)}]);}} onPointerEnter={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onFocus={()=>{if(file.kind!=='project'){setHoveredPath(file.path);void previewPreparation.prepare(file.path).catch(()=>{});}}} onPointerDown={event=>pointerDown(event,file)} onPointerMove={pointerMove} onPointerUp={()=>{pointer.current=null;}} onPointerCancel={()=>{pointer.current=null;}} onDragStart={event=>event.preventDefault()} onClick={event=>{
               if(dragged.current){dragged.current=false;return;}
               if(event.detail===0||(!event.shiftKey&&!event.ctrlKey&&!event.metaKey))choose(file,event.shiftKey,event.ctrlKey||event.metaKey);
@@ -465,7 +534,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
         {audioView&&audio.toolbar}
         {searchOpen&&<input autoFocus aria-label="Search client files" placeholder="Find a file" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'){setQuery('');setSearchOpen(false);}}}/>}
         <button type="button" title={searchOpen?'Close file search':'Find a file'} aria-label={searchOpen?'Close file search':'Find a file'} aria-expanded={searchOpen} onClick={()=>{setSearchOpen(!searchOpen);if(searchOpen)setQuery('');}}><Search size={15}/></button>
-        {section==='all'&&<button type="button" className="cf-overlap-toggle" role="switch" aria-checked={overlap} aria-label="Show overlapping recordings" title="Overlapping recordings" onClick={()=>setOverlap(value=>!value)}>{intervalsLoading?<LoaderCircle size={15} className="cf-spin"/>:<ChartNoAxesGantt size={15}/>}<span aria-hidden="true"><i/></span></button>}
+        {(section==='all'||syncSelecting||overlap||syncJob?.state==='complete'||syncJob?.state==='running')&&<button type="button" className="cf-overlap-toggle" role="switch" aria-checked={overlap} aria-label="Show overlapping recordings" title="Overlapping recordings" onClick={()=>onOverlapChange?.(!overlap)}>{intervalsLoading?<LoaderCircle size={15} className="cf-spin"/>:<ChartNoAxesGantt size={15}/>}<span aria-hidden="true"><i/></span></button>}
         <button type="button" title="Refresh files" aria-label="Refresh client files" disabled={loading} onClick={()=>{listing?.files.forEach(file=>videoPosters.invalidate(file.path));setRevision(value=>value+1);refreshProjects();}}><RefreshCw className={loading?'cf-spin':''} size={14}/></button>
 
       </div>
@@ -492,7 +561,7 @@ function ClientMedia({projectRoot,clientPath,onContextMenu,gangPreviewEnabled=fa
         {selected.name.toLowerCase().endsWith('.prproj')?<PremiereProjectHealth key={`${clientPath}/${selected.path}/${selected.modified_ms}`} projectRoot={projectRoot} clientPath={clientPath} projectPath={selected.path}/>:<div className="cf-health-unsupported"><h3>Project health</h3><p>Media checks are available for Premiere Pro projects.</p></div>}
       </aside>}
       {(syncPreview||syncJob?.state==='running'||(selected&&selected.kind!=='project'))&&<aside className="cf-preview" ref={audioPane}>
-        <header className="cf-preview-heading">{(syncVisual&&selected&&(selected.kind==='video'||selected.kind==='audio'))&&<SyncMediaDigest file={selected} clientPath={clientPath} size="row"/>}<strong title={selected?.relative_path||syncJob?.anchorPath}>{syncPreview?`Synced · ${contentLabel((listing?.files.find(file=>file.path===(syncPreview.anchorPath||syncJob?.anchorPath))?.kind)||selected?.kind||'video', durationNsFromMetadata((visible.find(file=>file.path===(syncPreview.anchorPath||syncJob?.anchorPath))||selected)?.recording_metadata))}`:syncVisual&&selected&&(selected.kind==='video'||selected.kind==='audio')?contentLabel(selected.kind,durationNsFromMetadata(selected.recording_metadata)):gangFiles.length>1&&gangPreview?`${gangFiles.length} videos · Together`:selected?.name||'Sync'}</strong>{syncPreview&&<span className="cs-preview-hint">Tap another file to rematch</span>}{!syncPreview&&match&&<button className="au-jump" onClick={()=>jumpAudio(match)}>Jump to {(listing?.files.find(file=>file.path===match)?.variant||'pair').toLowerCase()} <ArrowUpRight size={13}/></button>}{!syncPreview&&audioView&&selected&&<Reveal path={selected.path}/>}{!syncPreview&&gangLoading&&<LoaderCircle size={13} className="cf-spin" aria-label="Checking matching video durations"/>}{!syncPreview&&gangFiles.length>1&&<button type="button" className="cf-gang-toggle" aria-pressed={gangPreview} aria-label={gangPreview?'Preview separately':'Preview together'} title={gangPreview?'Preview separately':'Preview together'} onClick={()=>setGangPreview(value=>!value)}><PanelsTopLeft size={14}/></button>}</header>
+        <header className="cf-preview-heading">{syncVisual&&<span className="cs-digest-slot">{selected&&(selected.kind==='video'||selected.kind==='audio')?<SyncMediaDigest file={selected} clientPath={clientPath} size="row"/>:null}</span>}<strong title={selected?.relative_path||syncJob?.anchorPath}>{syncJob?.state==='running'?'Matching':syncPreview?'Synced':syncVisual&&selected&&(selected.kind==='video'||selected.kind==='audio')?contentLabel(selected.kind,durationNsFromMetadata(selected.recording_metadata)):gangFiles.length>1&&gangPreview?`${gangFiles.length} videos · Together`:selected?.name||'Sync'}</strong>{syncPreview&&<span className="cs-preview-hint">Tap another file to rematch</span>}{!syncPreview&&match&&<button className="au-jump" onClick={()=>jumpAudio(match)}>Jump to {(listing?.files.find(file=>file.path===match)?.variant||'pair').toLowerCase()} <ArrowUpRight size={13}/></button>}{!syncPreview&&audioView&&selected&&<Reveal path={selected.path}/>}{!syncPreview&&gangLoading&&<LoaderCircle size={13} className="cf-spin" aria-label="Checking matching video durations"/>}{!syncPreview&&gangFiles.length>1&&<button type="button" className="cf-gang-toggle" aria-pressed={gangPreview} aria-label={gangPreview?'Preview separately':'Preview together'} title={gangPreview?'Preview separately':'Preview together'} onClick={()=>setGangPreview(value=>!value)}><PanelsTopLeft size={14}/></button>}</header>
         <div className="cf-preview-content">{syncJob?.state==='running'?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Matching media…</div>:syncPreview&&(syncPreview.videos.length||syncPreview.audio.length)?<GangVideoPreview key={`${syncJob?.id}:${syncPreview.videos.map(file=>file.path).join('\0')}:${syncPreview.audio.map(file=>file.path).join('\0')}`} files={syncPreview.videos} audioFiles={syncPreview.audio} offsets={syncPreview.offsets} clientPath={clientPath}/>:!selected?null:gangLoading?<div className="cf-loading" role="status"><LoaderCircle size={18} className="cf-spin"/>Opening videos…</div>:gangFiles.length>1&&gangPreview?<GangVideoPreview key={`${revision}:${gangFiles.map(file=>file.path).join('\0')}`} files={gangFiles} clientPath={clientPath}/>:selected.kind==='other'?<div className="cf-empty"><FolderOpen size={24}/><button className="cf-health-action" onClick={()=>void openFileLocation(selected.path)}>Open file location</button></div>:(displaySection==='audio'||displaySection==='all')&&selected.kind==='audio'&&selected.variant!=='Music'?<AudioCompare key={selected.path+selected.modified_ms} file={selected} resume={resume.current?.path===selected.path?resume.current:null} revision={audioRevision} clientPath={clientPath}/>:selected.kind==='video'?<div className="cf-video-with-wave"><SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading onPlaybackTimeChange={(time,duration)=>setPreviewClock({time,duration})}/><ClipWaveform clientPath={clientPath} path={selected.path} fraction={previewClock.duration?previewClock.time/previewClock.duration:0} match={clipMatch(selected.path)}/></div>:<SourceMediaPreview preloadPaths={visibleVideoPaths.filter(path=>visible.some(file=>file.path===path))} preloadPath={visibleVideoPaths.includes(hoveredPath||'')?hoveredPath:null} path={selected.path} name={selected.name} showHeading={false} quietLoading/>}</div>
         <footer className="cf-file-meta"><span>{syncPreview?`${syncPreview.videos.length} video · ${syncPreview.audio.length} audio`:bytes(gangFiles.length>1&&gangPreview?gangFiles.reduce((total,file)=>total+file.size,0):selected?.size||0)}</span>{!syncPreview&&!(gangFiles.length>1&&gangPreview)&&selected?.modified_ms!=null&&<time dateTime={new Date(selected.modified_ms).toISOString()} title={new Date(selected.modified_ms).toLocaleString()}>{new Date(selected.modified_ms).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</time>}</footer>
       </aside>}

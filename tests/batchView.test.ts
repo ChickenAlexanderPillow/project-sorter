@@ -24,6 +24,9 @@ test('Batch cards support multi-select and select-all', () => {
   assert.match(batch, /type="checkbox"/);
   assert.match(batch, /event\.key\.toLowerCase\(\) === 'a'/);
   assert.match(batch, /selectAllClientPaths/);
+  assert.match(batch, /No clients in this project/);
+  assert.match(batch, /Filter clients/);
+  assert.match(batch, /SyncMediaDigest/);
 });
 
 test('Batch operations stay per client and always pass a chosen anchor', () => {

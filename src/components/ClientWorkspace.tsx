@@ -1,5 +1,5 @@
 import type { usePublishApproval } from './usePublishApproval';
-import { ArrowUpRight, CheckCheck, CircleCheck, Copy, FolderOpen, LoaderCircle, Scissors } from 'lucide-react';
+import { ArrowUpRight, CheckCheck, CircleAlert, CircleCheck, Copy, FolderOpen, LoaderCircle, Scissors } from 'lucide-react';
 import { ThumbnailEditor } from '../thumbnail/Editor';
 import { HelpLink } from "./Help";
 import type { ClientIdentity } from './clientIdentity';
@@ -57,6 +57,7 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
   const [error,setError]=useState('');const id=useId();
   const [clientFilesRevision,setClientFilesRevision]=useState(0);
   const [reviewTab,setReviewTab]=useState<'main'|'clips'>('main');
+  const [localApprovalOpen,setLocalApprovalOpen]=useState(false);
   const [previousExpansion, setPreviousExpansion] = useState(expansion);
   if (previousExpansion !== expansion) {
     const next = openingTab();
@@ -140,6 +141,20 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
       {(showThumbnail || tab==='thumbnail')&&<button type="button" id={`${id}-thumbnail`} aria-current={stage==='thumbnail'?'step':undefined} role="tab" disabled={!unlocked} title={unlocked||!approvalsOn?undefined:'Approve the latest version to unlock Delivery'} aria-controls={`${id}-thumbnail-panel`} aria-selected={tab==='thumbnail'} onClick={()=>setTab('thumbnail')}><ArrowUpRight size={15}/>Delivery</button>}
       {advancedMode&&driveVisited&&<button type="button" id={`${id}-drive`} role="tab" aria-selected={tab==='drive'} aria-controls={`${id}-drive-panel`} onClick={()=>setTab('drive')}><HardDrive size={15}/>Drive</button>}
     </nav>
+    {tab==='review'&&!frameIoConfigured&&<div className="cw-frameio-status">
+      <button type="button" className="cw-frameio-status-toggle" aria-expanded={localApprovalOpen} aria-controls={`${id}-frameio-status`} onClick={()=>setLocalApprovalOpen(open=>!open)}>
+        <CircleAlert size={13} aria-hidden="true"/>
+        Frame.io off
+      </button>
+      {localApprovalOpen&&<div className="cw-frameio-status-detail" id={`${id}-frameio-status`} role="status">
+        <strong>{LOCAL_APPROVAL_MODE_TITLE}</strong>
+        <p>{LOCAL_APPROVAL_MODE_DETAIL}</p>
+        <div className="cw-local-approval-actions">
+          <button type="button" className="ghost" disabled={!latestApprovalPath} onClick={()=>onCopyApprovalPath?.()}><Copy size={13}/> Copy file path</button>
+          <button type="button" className="ghost" onClick={()=>onOpenApprovalFolder?.()}><FolderOpen size={13}/> Open approval folder</button>
+        </div>
+      </div>}
+    </div>}
     <HelpLink topic={tab ?? defaultTab} />
     </div>
     <div className="cw-panels">
@@ -159,14 +174,6 @@ export function ClientWorkspace({approval,expansion,latestSelected,driveRequest=
         </nav>
         </div>
         {(approval.error || error)&&hasApprovals&&<div className="cf-error" role="alert">{approval.error || error}</div>}
-        {!frameIoConfigured&&<div className="cw-local-approval" role="status">
-          <strong>{LOCAL_APPROVAL_MODE_TITLE}</strong>
-          <p>{LOCAL_APPROVAL_MODE_DETAIL}</p>
-          <div className="cw-local-approval-actions">
-            <button type="button" className="ghost" disabled={!latestApprovalPath} onClick={()=>onCopyApprovalPath?.()}><Copy size={13}/> Copy file path</button>
-            <button type="button" className="ghost" onClick={()=>onOpenApprovalFolder?.()}><FolderOpen size={13}/> Open approval folder</button>
-          </div>
-        </div>}
         <RetainedView active={reviewTab==='main'||!clips.length} id={`${id}-review-main-panel`} labelledBy={`${id}-review-main`}>
           {!hasApprovals&&finalPath?<div className="cw-final-preview" onContextMenu={event=>onContextMenu(event,'Published final',[{label:'Open file location',action:()=>{void invoke('open_file_location',{path:finalPath}).catch(error=>setError(String(error)));}}])}><header><span>Published final</span></header><SourceMediaPreview path={finalPath} name={finalPath.split(/[\\/]/).pop()}/>{error&&<div className="cf-error" role="alert">{error}</div>}</div>:children(approvalAction)}
         </RetainedView>

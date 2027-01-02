@@ -158,6 +158,7 @@
 .cf-file>svg{flex-shrink:0;color:#888}
 .cf-file>span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .cf-file>small{max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--pepper-muted);font-weight:400}
+.cf-file{transition:background-color .12s ease,color .12s ease}
 .cf-file:hover:not(:disabled){background:var(--pepper-surface-raised);color:#ddd}
 .cf-file.selected,.cf-file.selected:hover:not(:disabled){background:var(--pepper-selection);color:#eee}
 .cf-file.selected>svg{color:#bbb}
@@ -1085,8 +1086,12 @@ dialog.cf-move{margin:auto;padding:0;width:min(440px,95vw);color:#ddd;font-size:
   max-width:56px;
   flex-wrap:wrap;
 }
-.cw-local-approval{margin:0 0 12px;padding:10px 12px;border-radius:var(--pepper-radius-card);background:#2a2a2a;color:#cfcfcf}
-.cw-local-approval strong{display:block;font-size:12px;font-weight:600;color:#eee}
-.cw-local-approval p{margin:6px 0 10px;font-size:11px;color:#aaa}
+.cw-frameio-status{position:relative;flex:none}
+.cw-frameio-status-toggle{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:0 7px;border:0;border-radius:var(--pepper-radius-control);background:transparent;color:var(--pepper-muted);font-size:11px;font-weight:500}
+.cw-frameio-status-toggle:hover,.cw-frameio-status-toggle[aria-expanded=true]{background:#2c2c2c;color:#ddd}
+.cw-frameio-status-toggle:focus-visible{outline:2px solid var(--pepper-focus)!important;outline-offset:2px!important}
+.cw-frameio-status-detail{position:absolute;top:calc(100% + 6px);right:0;z-index:8;width:min(280px,calc(100vw - 32px));padding:10px 12px;border:1px solid var(--pepper-line);border-radius:var(--pepper-radius-control);background:#232323;color:#cfcfcf;box-shadow:0 10px 28px #0006}
+.cw-frameio-status-detail strong{display:block;font-size:12px;font-weight:600;color:#eee}
+.cw-frameio-status-detail p{margin:6px 0 10px;font-size:11px;color:#aaa}
 .cw-local-approval-actions{display:flex;flex-wrap:wrap;gap:8px}
 .cw-local-approval-actions .ghost{display:inline-flex;align-items:center;gap:6px}

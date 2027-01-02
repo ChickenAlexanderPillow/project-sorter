@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, LayoutGrid, LoaderCircle, X } from 'lucide-react';
+import { Check, FileVideo, Headphones, LayoutGrid, LoaderCircle, X } from 'lucide-react';
 import type { ClientInfo } from '../App';
 import { companyLabel } from './clientIdentity';
 import { parseClientLabel, videoLabel } from './ClientLabel';
@@ -16,7 +16,9 @@ import {
   type ClientMediaSummary,
 } from './batchSelection';
 import { loadClientMedia, runBatchSelection, scoreClientAnchorSuggestion } from './batchQueue';
+import { SyncMediaDigest } from './SyncMediaDigest.tsx';
 import './BatchView.css';
+import './CameraSync.css';
 
 type CardState = {
   client: ClientInfo;
@@ -34,6 +36,8 @@ type ConfirmCard = {
   scoring: boolean;
 };
 
+type BatchFilter = 'all' | 'ready' | 'needs';
+
 const ACTIONS: { id: BatchAction; label: string }[] = [
   { id: 'clean', label: 'Clean all raw audio' },
   { id: 'sync', label: 'Sync all raw audio' },
@@ -44,6 +48,22 @@ function clientTitle(client: ClientInfo) {
   const company = companyLabel(client.identity) || parseClientLabel(client.name).name;
   const guest = videoLabel(client.identity, client.displayNumber);
   return guest ? `${company} · ${guest}` : company;
+}
+
+function cardStatus(card?: CardState) {
+  if (!card || card.loading) return { id: 'loading', label: 'Counting media' };
+  if (card.error) return { id: 'error', label: 'Could not read media' };
+  if (!card.summary) return { id: 'empty', label: 'No media yet' };
+  if (canSync(card.summary) || canClean(card.summary)) return { id: 'ready', label: 'Ready' };
+  if (!card.summary.files.length) return { id: 'empty', label: 'No media yet' };
+  return { id: 'needs', label: 'Needs media' };
+}
+
+function matchesFilter(card: CardState | undefined, filter: BatchFilter) {
+  if (filter === 'all') return true;
+  const status = cardStatus(card).id;
+  if (filter === 'ready') return status === 'ready';
+  return status === 'needs' || status === 'empty' || status === 'error';
 }
 
 export function BatchView({
@@ -63,9 +83,13 @@ export function BatchView({
   const [confirm, setConfirm] = useState<{ action: BatchAction; cards: ConfirmCard[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [filter, setFilter] = useState<BatchFilter>('all');
   const visible = clients.filter((client) => client.status !== 'Not a client');
   const visiblePaths = visible.map((client) => client.path);
   const selectedVisible = selected.filter((path) => visiblePaths.includes(path));
+  const listed = visible.filter((client) => matchesFilter(cards[client.path], filter));
+  const loadingCount = visible.filter((client) => cards[client.path]?.loading !== false).length;
+  const readyCount = visible.filter((client) => cardStatus(cards[client.path]).id === 'ready').length;
 
   useEffect(() => {
     if (!active) {
@@ -228,6 +252,28 @@ export function BatchView({
         }
       }}
     >
+      <header className="batch-header">
+        <div className="batch-heading">
+          <h2>Batch</h2>
+          <p>
+            {visible.length} {visible.length === 1 ? 'client' : 'clients'}
+            {loadingCount ? ` · ${loadingCount} counting` : ` · ${readyCount} ready`}
+            {selectedVisible.length ? ` · ${selectedVisible.length} selected` : ''}
+          </p>
+        </div>
+        <div className="batch-actions">
+          {ACTIONS.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              disabled={!selectedVisible.length || selectedCards.some((card) => card.loading)}
+              onClick={() => openConfirm(action.id)}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      </header>
       <div className="batch-toolbar">
         <label className="batch-select-all">
           <input
@@ -239,15 +285,19 @@ export function BatchView({
           />
           {selectedVisible.length ? `${selectedVisible.length} selected` : 'Select clients'}
         </label>
-        <div className="batch-actions">
-          {ACTIONS.map((action) => (
+        <div className="batch-filters" role="group" aria-label="Filter clients">
+          {([
+            ['all', 'All'],
+            ['ready', 'Ready'],
+            ['needs', 'Needs media'],
+          ] as const).map(([id, label]) => (
             <button
-              key={action.id}
+              key={id}
               type="button"
-              disabled={!selectedVisible.length || selectedCards.some((card) => card.loading)}
-              onClick={() => openConfirm(action.id)}
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
             >
-              {action.label}
+              {label}
             </button>
           ))}
         </div>
@@ -264,13 +314,22 @@ export function BatchView({
         <div className="batch-empty">
           <LayoutGrid size={22} />
           <strong>No clients in this project</strong>
+          <span>Add a client to run Clean or Sync across the project.</span>
+        </div>
+      ) : !listed.length ? (
+        <div className="batch-empty">
+          <LayoutGrid size={22} />
+          <strong>{filter === 'ready' ? 'No clients are ready yet' : 'Every listed client has media to work with'}</strong>
+          <span>Change the filter to see the rest of this project.</span>
         </div>
       ) : (
         <div className="batch-grid">
-          {visible.map((client) => {
+          {listed.map((client) => {
             const card = cards[client.path];
             const checked = selectedVisible.includes(client.path);
             const type = client.client_type?.trim() || parseClientLabel(client.name).type;
+            const status = cardStatus(card);
+            const preview = card?.summary?.suggestedAnchor || card?.summary?.rawVideo[0] || card?.summary?.rawAudio[0] || null;
             return (
               <article key={client.path} className={`batch-card${checked ? ' selected' : ''}`}>
                 <label className="batch-card-check">
@@ -286,20 +345,38 @@ export function BatchView({
                   className="batch-card-body"
                   onClick={() => setSelected((current) => toggleClientPath(current, client.path))}
                 >
-                  <strong>{clientTitle(client)}</strong>
-                  <small>
-                    {type ? compactTypeName(type, typeNames) : 'Client'}
-                    {card?.summary ? ` · ${countLabel(card.summary)}` : ''}
-                  </small>
-                  {card?.loading && (
-                    <span className="batch-card-status">
-                      <LoaderCircle size={13} className="cf-spin" /> Counting media
+                  <span className="batch-card-visual">
+                    {preview ? (
+                      <SyncMediaDigest file={preview} clientPath={client.path} size="banner" />
+                    ) : (
+                      <span className="batch-card-placeholder" aria-hidden="true">
+                        {card?.loading ? <LoaderCircle size={16} className="cf-spin" /> : <FileVideo size={16} />}
+                      </span>
+                    )}
+                  </span>
+                  <span className="batch-card-copy">
+                    <span className="batch-card-title">
+                      <strong>{clientTitle(client)}</strong>
+                      <em className={`batch-status batch-status-${status.id}`}>
+                        {status.id === 'loading' && <LoaderCircle size={11} className="cf-spin" />}
+                        {status.label}
+                      </em>
                     </span>
-                  )}
-                  {card?.error && <span className="batch-card-error">{card.error}</span>}
-                  {card?.summary?.suggestedAnchor && (
-                    <span className="batch-card-anchor">Suggested anchor · {card.summary.suggestedAnchor.name}</span>
-                  )}
+                    <small>{type ? compactTypeName(type, typeNames) : 'Client'}</small>
+                    {card?.summary && (
+                      <span className="batch-card-counts">
+                        <span><FileVideo size={11} aria-hidden="true" />{card.summary.rawVideo.length} video</span>
+                        <span><Headphones size={11} aria-hidden="true" />{card.summary.rawAudio.length} audio</span>
+                      </span>
+                    )}
+                    {card?.error && <span className="batch-card-error">{card.error}</span>}
+                    {card?.summary?.suggestedAnchor && (
+                      <span className="batch-card-anchor">Suggested anchor · {card.summary.suggestedAnchor.name}</span>
+                    )}
+                    {card?.summary && !card.summary.suggestedAnchor && !card.loading && (
+                      <span className="batch-card-anchor">{countLabel(card.summary)}</span>
+                    )}
+                  </span>
                 </button>
               </article>
             );
@@ -310,7 +387,10 @@ export function BatchView({
         <div className="batch-confirm-back" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setConfirm(null); }}>
           <section className="batch-confirm" role="dialog" aria-modal="true" aria-label="Confirm batch">
             <header>
-              <strong>{ACTIONS.find((action) => action.id === confirm.action)?.label}</strong>
+              <div>
+                <strong>{ACTIONS.find((action) => action.id === confirm.action)?.label}</strong>
+                <p className="batch-confirm-kicker">Review each client, then confirm the batch.</p>
+              </div>
               <button type="button" aria-label="Close" disabled={busy} onClick={() => setConfirm(null)}>
                 <X size={16} />
               </button>
@@ -323,6 +403,7 @@ export function BatchView({
             <div className="batch-confirm-grid">
               {confirm.cards.map((card) => {
                 const suggested = card.summary.suggestedAnchor?.path;
+                const preview = card.summary.syncMedia.find((file) => file.path === card.anchorPath) || card.summary.suggestedAnchor;
                 return (
                   <article key={card.client.path} className={`batch-confirm-card${card.included ? '' : ' skipped'}`}>
                     <label className="batch-card-check">
@@ -343,6 +424,7 @@ export function BatchView({
                           )
                         }
                       />
+                      {preview && <SyncMediaDigest file={preview} clientPath={card.client.path} size="row" />}
                       <strong>{clientTitle(card.client)}</strong>
                     </label>
                     <small>{countLabel(card.summary)}</small>
@@ -383,6 +465,7 @@ export function BatchView({
                                 )
                               }
                             >
+                              <SyncMediaDigest file={file} clientPath={card.client.path} size="row" />
                               <span>{file.name}</span>
                               {suggestedFile && <em>Suggested</em>}
                               {activeAnchor && <Check size={12} />}
