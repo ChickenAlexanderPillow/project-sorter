@@ -45,6 +45,13 @@ impl CachedFinder {
             cli: locate_finder().ok().map(|program| CliFinder { program }),
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn with_cli(program: PathBuf) -> Self {
+        Self {
+            cli: Some(CliFinder { program }),
+        }
+    }
 }
 
 impl OffsetFinder for CachedFinder {
@@ -585,5 +592,178 @@ mod tests {
         assert!(found.standard_score > 5.0, "cached score {}", found.standard_score);
         assert_eq!(decode_count(), first);
         assert!(waveform_cached(&left).unwrap());
+    }
+
+    fn periodic_samples(duration_secs: f32) -> Vec<f32> {
+        let count = (MATCH_RATE as f32 * duration_secs) as usize;
+        (0..count)
+            .map(|index| {
+                let t = index as f32 / MATCH_RATE as f32;
+                (t * 440.0 * 2.0 * std::f32::consts::PI).sin()
+                    * (0.5 + 0.5 * (t * 3.0 * 2.0 * std::f32::consts::PI).sin())
+            })
+            .collect()
+    }
+
+    fn write_spy_cli(dir: &Path, marker: &Path) -> PathBuf {
+        let script = dir.join("spy-finder");
+        let body = format!(
+            "#!/usr/bin/env python3\nmarker = {:?}\nwith open(marker, 'a', encoding='utf-8') as handle:\n    handle.write('invoked\\n')\nprint('{{\"time_offset\": 9.9, \"standard_score\": 99.0}}')\n",
+            marker.display().to_string()
+        );
+        fs::write(&script, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&script).unwrap().permissions();
+            permissions.set_mode(0o755);
+            fs::set_permissions(&script, permissions).unwrap();
+        }
+        script
+    }
+
+    #[test]
+    fn periodic_wav_files_keep_the_true_offset_instead_of_a_wrap_peak() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let left_samples = periodic_samples(3.0);
+        let delay = MATCH_RATE as usize + MATCH_RATE as usize / 2;
+        let mut right_samples = vec![0.0f32; delay];
+        right_samples.extend_from_slice(&left_samples);
+        right_samples.extend(std::iter::repeat(0.0).take(MATCH_RATE as usize));
+        let left = temp.path().join("left.wav");
+        let right = temp.path().join("right.wav");
+        write_wav(&left, &left_samples).unwrap();
+        write_wav(&right, &right_samples).unwrap();
+        let found = CachedFinder { cli: None }.find_offset(&left, &right).unwrap();
+        assert!(
+            (found.time_offset - 1.5).abs() < 0.05,
+            "periodic file offset {}",
+            found.time_offset
+        );
+        assert!(
+            found.time_offset.abs() > 0.4,
+            "wrap-around peak was kept at {}",
+            found.time_offset
+        );
+        assert!(
+            found.standard_score > EARLY_REJECT,
+            "periodic file score {}",
+            found.standard_score
+        );
+    }
+
+    #[test]
+    fn weak_peak_returns_before_cli_confirmation() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let left = temp.path().join("left.wav");
+        let related = temp.path().join("related.wav");
+        let unrelated = temp.path().join("unrelated.wav");
+        write_noise(&left, "3");
+        write_delayed(&left, &related, 400);
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let status = Command::new(ffmpeg)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=16000:cl=mono:d=3",
+                "-ac",
+                "1",
+            ])
+            .arg(&unrelated)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let related_marker = temp.path().join("related-cli");
+        let related_found = CachedFinder::with_cli(write_spy_cli(temp.path(), &related_marker))
+            .find_offset(&left, &related)
+            .unwrap();
+        assert!(
+            related_marker.is_file(),
+            "confident match should still confirm with the helper"
+        );
+        assert!(
+            (related_found.time_offset - 9.9).abs() < 1.0e-9,
+            "helper confirmation offset {}",
+            related_found.time_offset
+        );
+
+        let weak_marker = temp.path().join("weak-cli");
+        let spy = temp.path().join("spy-weak");
+        fs::create_dir_all(&spy).unwrap();
+        let weak = CachedFinder::with_cli(write_spy_cli(&spy, &weak_marker))
+            .find_offset(&left, &unrelated)
+            .unwrap();
+        assert!(
+            weak.standard_score < EARLY_REJECT,
+            "unrelated score {} should be below the early-exit threshold",
+            weak.standard_score
+        );
+        assert!(
+            !weak_marker.is_file(),
+            "weak peak should skip helper confirmation"
+        );
+        assert!(
+            (weak.time_offset - 9.9).abs() > 1.0,
+            "weak peak used the helper offset {}",
+            weak.time_offset
+        );
+    }
+
+    #[test]
+    fn timestamped_and_untimestamped_files_recover_the_same_offset() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::CACHE_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let left = temp.path().join("left.wav");
+        let right = temp.path().join("right.wav");
+        write_noise(&left, "4");
+        write_delayed(&left, &right, 800);
+        let finder = CachedFinder { cli: None };
+        let plain = finder.find_offset(&left, &right).unwrap();
+        let windowed = finder
+            .find_offset_windowed(
+                &left,
+                &right,
+                MatchWindow {
+                    left_start_ns: Some(0),
+                    right_start_ns: Some(800_000_000),
+                    left_duration_secs: 4.0,
+                    right_duration_secs: 5.0,
+                },
+            )
+            .unwrap();
+        assert!(
+            (plain.time_offset - 0.8).abs() < 0.05,
+            "untimestamped offset {}",
+            plain.time_offset
+        );
+        assert!(
+            (windowed.time_offset - 0.8).abs() < 0.05,
+            "timestamped offset {}",
+            windowed.time_offset
+        );
+        assert!(plain.standard_score > 5.0, "untimestamped score {}", plain.standard_score);
+        assert!(
+            windowed.standard_score > 5.0,
+            "timestamped score {}",
+            windowed.standard_score
+        );
     }
 }

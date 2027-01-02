@@ -2691,4 +2691,398 @@ mod tests {
         );
         assert!(mixed.unwrap_err().contains("one client"));
     }
+
+    fn client_layout(temp: &Path) -> (PathBuf, PathBuf) {
+        let project = temp.join("Show");
+        let client = project.join("Guest_PRODUCT");
+        fs::create_dir_all(client.join("01_MEDIA/020_VIDEO_RAW")).unwrap();
+        fs::create_dir_all(client.join("01_MEDIA/040_AUDIO_RAW")).unwrap();
+        fs::create_dir_all(client.join("02_EDIT")).unwrap();
+        (project, client)
+    }
+
+    fn write_seeded_wav(path: &Path, seed: u32, duration: &str) {
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let status = Command::new(ffmpeg)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("anoisesrc=color=pink:duration={duration}:sample_rate=48000:seed={seed}"),
+                "-ac",
+                "1",
+            ])
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn write_delayed_wav(source: &Path, dest: &Path, delay_ms: u32) {
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let status = Command::new(ffmpeg)
+            .args(["-y", "-i"])
+            .arg(source)
+            .args(["-af", &format!("adelay={delay_ms},apad=pad_dur=1")])
+            .arg(dest)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn write_camera_from_wav(path: &Path, audio: &Path, duration: &str) {
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let status = Command::new(ffmpeg)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=c=black:s=160x90:d={duration}:r=25"),
+                "-i",
+            ])
+            .arg(audio)
+            .args(["-shortest", "-c:v", "mpeg4", "-c:a", "aac"])
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn stamp_creation_time(path: &Path, stamp: &str) {
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let tagged = path.with_file_name(format!(
+            "{}.tagged.{}",
+            path.file_stem().unwrap().to_string_lossy(),
+            path.extension().unwrap().to_string_lossy()
+        ));
+        let mut command = Command::new(ffmpeg);
+        command.args(["-y", "-i"]).arg(path).args(["-c", "copy"]);
+        if path.extension().and_then(|ext| ext.to_str()) == Some("mov") {
+            command.args(["-movflags", "use_metadata_tags"]);
+        }
+        let status = command
+            .args(["-metadata", &format!("creation_time={stamp}")])
+            .arg(&tagged)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::rename(&tagged, path).unwrap();
+        let probe = locate_tool("ffprobe").unwrap();
+        let output = Command::new(probe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format_tags=creation_time",
+                "-of",
+                "default=nw=1:nk=1",
+            ])
+            .arg(path)
+            .output()
+            .unwrap();
+        let found = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            found.contains(&stamp[..19]),
+            "{} creation_time was {found}",
+            path.display()
+        );
+    }
+
+    fn track_offset(report: &CameraSyncReport, suffix: &str) -> f64 {
+        report
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing track {suffix}"))
+            .time_offset
+    }
+
+    #[test]
+    fn fixture_anchor_sync_matches_multiple_files_in_one_client() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let _guard = super::matcher::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        super::matcher::clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let (project, client) = client_layout(temp.path());
+        let source = temp.path().join("source.wav");
+        write_seeded_wav(&source, 11, "3");
+        let delayed_angle = temp.path().join("angle.wav");
+        let delayed_guest = temp.path().join("guest.wav");
+        write_delayed_wav(&source, &delayed_angle, 200);
+        write_delayed_wav(&source, &delayed_guest, 800);
+        let anchor = client.join("01_MEDIA/020_VIDEO_RAW/a_cam.mov");
+        let other = client.join("01_MEDIA/020_VIDEO_RAW/b_cam.mov");
+        let host = client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let guest = client.join("01_MEDIA/040_AUDIO_RAW/guest.wav");
+        let scratch = client.join("01_MEDIA/040_AUDIO_RAW/scratch.wav");
+        write_camera_from_wav(&anchor, &source, "3");
+        write_camera_from_wav(&other, &delayed_angle, "4");
+        fs::copy(&source, &host).unwrap();
+        fs::copy(&delayed_guest, &guest).unwrap();
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let status = Command::new(ffmpeg)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=mono:d=3",
+                "-ac",
+                "1",
+            ])
+            .arg(&scratch)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let report = sync_client_to_anchor(
+            &project,
+            &client,
+            &anchor,
+            &super::matcher::CachedFinder::production(),
+        )
+        .unwrap();
+        assert_eq!(report.tracks.len(), 4, "kept {:?}", report.tracks);
+        assert!(
+            (track_offset(&report, "b_cam.mov").abs() - 0.2).abs() < 0.08,
+            "angle {}",
+            track_offset(&report, "b_cam.mov")
+        );
+        assert!(
+            track_offset(&report, "host.wav").abs() < 0.08,
+            "host {}",
+            track_offset(&report, "host.wav")
+        );
+        assert!(
+            (track_offset(&report, "guest.wav").abs() - 0.8).abs() < 0.08,
+            "guest {}",
+            track_offset(&report, "guest.wav")
+        );
+        assert!(
+            report
+                .rejected
+                .iter()
+                .any(|row| row.camera.ends_with("scratch.wav")),
+            "unrelated scratch should be rejected: {:?}",
+            report.rejected
+        );
+        assert!(report
+            .tracks
+            .iter()
+            .all(|track| !track.path.ends_with("scratch.wav")));
+        assert!(report.otio_path.is_some());
+    }
+
+    #[test]
+    fn fixture_anchor_sync_matches_timestamped_and_untimestamped_files() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let _guard = super::matcher::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        super::matcher::clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source.wav");
+        write_seeded_wav(&source, 21, "3");
+        let delayed = temp.path().join("delayed.wav");
+        write_delayed_wav(&source, &delayed, 800);
+
+        let (plain_project, plain_client) = {
+            let root = temp.path().join("plain");
+            fs::create_dir_all(&root).unwrap();
+            client_layout(&root)
+        };
+        let plain_anchor = plain_client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let plain_camera = plain_client.join("01_MEDIA/020_VIDEO_RAW/cam.mov");
+        fs::copy(&delayed, &plain_anchor).unwrap();
+        write_camera_from_wav(&plain_camera, &source, "3");
+        let plain = sync_client_to_anchor(
+            &plain_project,
+            &plain_client,
+            &plain_anchor,
+            &super::matcher::CachedFinder::production(),
+        )
+        .unwrap();
+        let plain_camera_track = plain
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with("cam.mov"))
+            .unwrap();
+        assert!(
+            (plain_camera_track.time_offset.abs() - 0.8).abs() < 0.08,
+            "untimestamped camera offset {}",
+            plain_camera_track.time_offset
+        );
+        assert_eq!(plain.pairs.len(), 1);
+        assert!(
+            !plain.pairs[0].suggested_by_timestamp,
+            "files without creation_time should not be timestamp suggestions"
+        );
+
+        super::matcher::clear_waveform_cache();
+        let (stamped_project, stamped_client) = {
+            let root = temp.path().join("stamped");
+            fs::create_dir_all(&root).unwrap();
+            client_layout(&root)
+        };
+        let stamped_anchor = stamped_client.join("01_MEDIA/040_AUDIO_RAW/host.flac");
+        let stamped_camera = stamped_client.join("01_MEDIA/020_VIDEO_RAW/cam.mov");
+        let ffmpeg = locate_tool("ffmpeg").unwrap();
+        let status = Command::new(ffmpeg)
+            .args(["-y", "-i"])
+            .arg(&delayed)
+            .arg(&stamped_anchor)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        write_camera_from_wav(&stamped_camera, &source, "3");
+        stamp_creation_time(&stamped_camera, "2026-06-01T12:00:00.000000Z");
+        stamp_creation_time(&stamped_anchor, "2026-06-01T12:00:00.800000Z");
+        let stamped = sync_client_to_anchor(
+            &stamped_project,
+            &stamped_client,
+            &stamped_anchor,
+            &super::matcher::CachedFinder::production(),
+        )
+        .unwrap();
+        let stamped_camera_track = stamped
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with("cam.mov"))
+            .unwrap();
+        assert!(
+            (stamped_camera_track.time_offset.abs() - 0.8).abs() < 0.08,
+            "timestamped camera offset {}",
+            stamped_camera_track.time_offset
+        );
+        assert_eq!(stamped.pairs.len(), 1);
+        assert!(
+            stamped.pairs[0].suggested_by_timestamp,
+            "timestamped overlapping files should be marked as timestamp suggestions"
+        );
+        assert!(
+            (plain_camera_track.time_offset - stamped_camera_track.time_offset).abs() < 0.08,
+            "timestamped {} vs untimestamped {}",
+            stamped_camera_track.time_offset,
+            plain_camera_track.time_offset
+        );
+    }
+
+    #[test]
+    fn fixture_anchor_scoring_reads_cached_video_and_audio_waveforms() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let _guard = super::matcher::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        super::matcher::clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let (project, client) = client_layout(temp.path());
+        let source = temp.path().join("source.wav");
+        write_seeded_wav(&source, 31, "3");
+        let delayed = temp.path().join("delayed.wav");
+        write_delayed_wav(&source, &delayed, 800);
+        let camera = client.join("01_MEDIA/020_VIDEO_RAW/cam.mov");
+        let host = client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let other = client.join("01_MEDIA/040_AUDIO_RAW/other.wav");
+        write_camera_from_wav(&camera, &source, "3");
+        fs::copy(&delayed, &host).unwrap();
+        write_seeded_wav(&other, 77, "3");
+        let paths = vec![
+            camera.to_string_lossy().into_owned(),
+            host.to_string_lossy().into_owned(),
+            other.to_string_lossy().into_owned(),
+        ];
+        let missing = score_client_anchors(
+            &project,
+            &client,
+            &[
+                AnchorScoreFile {
+                    path: paths[0].clone(),
+                    start_ns: Some("0".into()),
+                    duration_secs: Some(3.0),
+                },
+                AnchorScoreFile {
+                    path: paths[1].clone(),
+                    start_ns: Some("800000000".into()),
+                    duration_secs: Some(4.0),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(missing.missing_waveforms.len(), 2);
+        assert!(missing.pairs.is_empty());
+        let filled = fill_client_waveforms(&project, &client, &paths).unwrap();
+        assert_eq!(filled.cached, 3);
+        assert!(super::matcher::waveform_cached(&camera).unwrap());
+        let before = super::matcher::decode_count();
+        let report = score_client_anchors(
+            &project,
+            &client,
+            &[
+                AnchorScoreFile {
+                    path: paths[0].clone(),
+                    start_ns: Some("0".into()),
+                    duration_secs: Some(3.0),
+                },
+                AnchorScoreFile {
+                    path: paths[1].clone(),
+                    start_ns: Some("800000000".into()),
+                    duration_secs: Some(4.0),
+                },
+                AnchorScoreFile {
+                    path: paths[2].clone(),
+                    start_ns: None,
+                    duration_secs: Some(3.0),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(super::matcher::decode_count(), before);
+        assert!(report.missing_waveforms.is_empty());
+        let aligned = report.pairs.iter().find(|pair| {
+            (pair.left.ends_with("cam.mov") && pair.right.ends_with("host.wav"))
+                || (pair.left.ends_with("host.wav") && pair.right.ends_with("cam.mov"))
+        });
+        let aligned = aligned.expect("camera and host should score from cached 8 kHz waveforms");
+        assert!(
+            aligned.standard_score > 5.0,
+            "cached video/audio score {}",
+            aligned.standard_score
+        );
+        assert!(
+            (aligned.time_offset.abs() - 0.8).abs() < 0.08,
+            "cached offset {}",
+            aligned.time_offset
+        );
+        let unrelated = report.pairs.iter().find(|pair| {
+            pair.left.ends_with("other.wav") || pair.right.ends_with("other.wav")
+        });
+        if let Some(unrelated) = unrelated {
+            assert!(
+                unrelated.standard_score < 5.0,
+                "unrelated cached score {}",
+                unrelated.standard_score
+            );
+        }
+    }
 }
