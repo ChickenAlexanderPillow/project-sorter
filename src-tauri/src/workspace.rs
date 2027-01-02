@@ -547,18 +547,6 @@ pub fn mark_pepper_project(path: &Path) -> Result<(), String> {
     .map_err(|error| format!("Could not mark this folder as a Pepper project: {error}"))
 }
 
-pub fn unmark_pepper_project(path: &Path) -> Result<(), String> {
-    let marker = pepper_project_marker_path(path);
-    if !marker.exists() {
-        return Ok(());
-    }
-    if !marker.is_file() {
-        return Err("The Pepper project marker path is not a regular file.".into());
-    }
-    fs::remove_file(&marker)
-        .map_err(|error| format!("Could not remove this folder from the workspace: {error}"))
-}
-
 fn client_folder_name(name: &str) -> bool {
     let Some((_, suffix)) = name.rsplit_once('_') else {
         return false;
@@ -1474,22 +1462,15 @@ pub fn unregister_project(
             "Workspace settings must be available before removing projects".into()
         }));
     };
-    unmark_pepper_project(&canonical_project)?;
     Ok(config)
 }
 
 pub fn delete_removed_workspace_project_folder(root: &str, project_path: &str) -> Result<(), String> {
-    let (canonical_root, canonical_project, name) = workspace_child_project(root, project_path)?;
-    if has_pepper_project_marker(&canonical_project) {
-        return Err("Remove this project from the workspace before deleting its folder.".into());
+    let (_canonical_root, canonical_project, name) = workspace_child_project(root, project_path)?;
+    if !canonical_project.is_dir() {
+        return Err(format!("Project folder {name} is unavailable."));
     }
-    if let Some(config) = valid_workspace_catalog(&canonical_root) {
-        if catalog_project(&config, &canonical_project).is_some() {
-            return Err("Remove this project from the workspace before deleting its folder.".into());
-        }
-    }
-    fs::remove_dir_all(&canonical_project)
-        .map_err(|error| format!("Could not delete project folder {name}: {error}"))
+    Err("Pepper does not delete project folders from disk.".into())
 }
 
 fn catalog_project<'a>(
@@ -1895,7 +1876,7 @@ mod tests {
         assert!(!addable.iter().any(|(name, _)| name == "02_Callum Show 2027"));
         unregister_project(&root, &failed.to_string_lossy()).unwrap();
         assert!(failed.is_dir());
-        assert!(!has_pepper_project_marker(&failed));
+        assert!(has_pepper_project_marker(&failed));
         assert!(!workspace_project_already_added(
             temp.path(),
             &failed,
@@ -1903,8 +1884,8 @@ mod tests {
         ));
         let addable = addable_workspace_project_dirs(temp.path()).unwrap();
         assert!(addable.iter().any(|(name, _)| name == "02_Callum Show 2027"));
-        delete_removed_workspace_project_folder(&root, &failed.to_string_lossy()).unwrap();
-        assert!(!failed.exists());
+        assert!(delete_removed_workspace_project_folder(&root, &failed.to_string_lossy()).is_err());
+        assert!(failed.is_dir());
         assert!(registered.is_dir());
     }
 

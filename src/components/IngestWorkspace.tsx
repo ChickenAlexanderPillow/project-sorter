@@ -324,7 +324,7 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
     }
   };
   const deleteCollected = async (paths:string[]) => {
-    if(readOnly||copyActive||saveState!=="saved")throw new Error("Wait for the current operation to finish before deleting media.");
+    if(readOnly||copyActive||saveState!=="saved")throw new Error("Wait for the current operation to finish before removing media.");
     setOrganising(true);operationEpoch.current++;
     try {
       await queue.current;
@@ -479,7 +479,7 @@ export function IngestWorkspace({visible=true,onOrganised,onBackgroundError,comp
     {sourceBrowser && <MediaSourceBrowser clients={clientOptions} projectRoot={projectRoot} onAdd={addSources} onClose={() => setSourceBrowser(false)}/>}
     {(move||remove.length>0)&&<div className="ig-confirm-backdrop"><section className="ig-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="change-title">
       <header className="ig-confirm-heading"><div><h2 id="change-title">{move?'Change organised media type?':'Remove from import?'}</h2>
-      <p>{move?move.file.name+' will move from '+move.file.role+' to '+move.role+' in all assigned client folders. Premiere links may break and need relinking.':'Remove '+remove.length+' selected '+(remove.length===1?'item and its project inbox copy.':'items and their project inbox copies.')+' Original files stay untouched.'}</p></div></header>
+      <p>{move?move.file.name+' will move from '+move.file.role+' to '+move.role+' in all assigned client folders. Premiere links may break and need relinking.':'Remove '+remove.length+' selected '+(remove.length===1?'item from the import list.':'items from the import list.')+' The files stay on disk.'}</p></div></header>
       <footer className="ig-confirm-actions"><button className="ig-button" disabled={editingBusy} onClick={()=>{setMove(null);setRemove([]);}}>Cancel</button>
       <button className="ig-button ig-primary" disabled={readOnly||!editsSettled} onClick={()=>move?void reclassify():void deleteCollected(remove).catch(e=>setError(String(e))).finally(()=>setRemove([]))}>{move?'Move media':'Remove'}</button></footer>
     </section></div>}

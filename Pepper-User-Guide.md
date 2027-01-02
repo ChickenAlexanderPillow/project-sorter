@@ -106,7 +106,7 @@ In **Import media**, the left column holds unassigned recordings. The right colu
 2. Match filenames to the correct groups. If a name already exists, review the conflict. Accepting an available name keeps both copies. Resolve any other warnings first.
 3. Select **Confirm & organise** when the count is right. Wait for **Media organised**, then check **Editing → Media** in the client workspace.
 
-> **Check before moving or removing media** Changing the type after organising moves the client copy and may require relinking in your editor. **Remove** in Import media removes the inbox copy. Your original source stays in place.
+> **Check before moving or removing media** Changing the type after organising moves the client copy and may require relinking in your editor. **Remove** in Import media takes the item out of the import list. The files stay on disk.
 
 ## Editing
 <!-- files -->

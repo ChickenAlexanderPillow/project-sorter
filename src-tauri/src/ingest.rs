@@ -1082,45 +1082,20 @@ fn delete_collected_sync(root:&Path,file_ids:Vec<String>)->Result<Manifest,Strin
     let canonical_root=root.canonicalize().map_err(|e|e.to_string())?;
     let inbox=root.join("_INGEST/sources").canonicalize().map_err(|e|e.to_string())?;
     if !inbox.starts_with(&canonical_root){return Err("The project inbox points outside this project".into());}
-    let mut paths=Vec::new();
     for file in state.files.iter().filter(|file|ids.contains(&file.id)){
         if file.status=="Filed"||!file.destinations.is_empty(){return Err(format!("{} has already been organised",file.name));}
         let path=Path::new(&file.inbox_path);
         let candidate=match path.canonicalize(){Ok(path)=>path,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e.to_string())};
         if !candidate.starts_with(&inbox)||!candidate.is_file(){return Err(format!("{} is outside the collected media inbox",file.name));}
-        // In-place imports are originals, even though they live in the inbox.
-        let source=Path::new(&file.source);
-        if [source.to_path_buf(),source.join(&file.relative_path)].iter().any(|original|original.canonicalize().is_ok_and(|original|original==candidate)){
-            continue;
-        }
-        if state.files.iter().any(|other|!ids.contains(&other.id)&&Path::new(&other.inbox_path).canonicalize().is_ok_and(|other|other==candidate)){
-            return Err(format!("{} shares a collected copy with unselected media",file.name));
-        }
-        if !paths.contains(&candidate){paths.push(candidate);}
     }
     append_journal(root,serde_json::json!({"action":"remove_collected","at":chrono::Utc::now().to_rfc3339(),"file_ids":ids}))?;
-    // Stage removals beside each copy; a failed manifest commit can restore them.
-    let mut moved:Vec<(PathBuf,PathBuf)>=Vec::new();
-    let result=(||{
-        for path in paths {
-            let removed=path.with_file_name(format!(".removed-{}",Uuid::new_v4()));
-            fs::rename(&path,&removed).map_err(|e|format!("Could not delete collected copy {}: {e}",path.display()))?;
-            moved.push((path,removed));
-        }
-        state.files.retain(|file|!ids.contains(&file.id));
-        for file in &mut state.files {
-            if file.duplicate_of.as_ref().is_some_and(|id|ids.contains(id)){file.duplicate_of=None;}
-            if file.counterpart_id.as_ref().is_some_and(|id|ids.contains(id)){file.counterpart_id=None;}
-        }
-        state.reviewed_groups.clear();
-        write_manifest(root,&state)
-    })();
-    if let Err(error)=result{
-        let mut restore_errors=Vec::new();
-        for (original,removed) in moved.iter().rev(){if let Err(e)=fs::rename(removed,original){restore_errors.push(format!("{}: {e}",removed.display()));}}
-        return Err(if restore_errors.is_empty(){error}else{format!("{error}. Could not restore staged copies: {}",restore_errors.join("; "))});
+    state.files.retain(|file|!ids.contains(&file.id));
+    for file in &mut state.files {
+        if file.duplicate_of.as_ref().is_some_and(|id|ids.contains(id)){file.duplicate_of=None;}
+        if file.counterpart_id.as_ref().is_some_and(|id|ids.contains(id)){file.counterpart_id=None;}
     }
-    for (_,removed) in moved {fs::remove_file(&removed).map_err(|e|format!("Removed from Collect, but could not clean up {}: {e}",removed.display()))?;}
+    state.reviewed_groups.clear();
+    write_manifest(root,&state)?;
     Ok(state)
 }
 
@@ -1396,8 +1371,7 @@ mod tests {
         assert_eq!(next.files.len(),1);
         assert_eq!(next.files[0].id,state.files[2].id);
         for (n,source) in sources.iter().enumerate(){assert_eq!(fs::read(source).unwrap(),format!("audio {n}").as_bytes());}
-        for file in &state.files[..2]{assert!(!Path::new(&file.inbox_path).exists());}
-        assert!(Path::new(&next.files[0].inbox_path).exists());
+        for file in &state.files{assert!(Path::new(&file.inbox_path).exists());}
         assert_eq!(read_manifest(&root).unwrap().files.len(),1);
     }
     #[test]
@@ -1422,9 +1396,10 @@ mod tests {
         let sources:Vec<_>=(0..2).map(|n|{let path=temp.path().join(format!("Take_{n}.wav"));fs::write(&path,format!("audio {n}")).unwrap();path.to_string_lossy().into_owned()}).collect();
         let state=collect_sync(root.to_string_lossy().into_owned(),sources).unwrap();
         let lock=fs::OpenOptions::new().read(true).share_mode(0).open(&state.files[1].inbox_path).unwrap();
-        assert!(delete_collected_sync(&root,state.files.iter().map(|file|file.id.clone()).collect()).is_err());
+        let next=delete_collected_sync(&root,state.files.iter().map(|file|file.id.clone()).collect()).unwrap();
         drop(lock);
-        assert_eq!(read_manifest(&root).unwrap().files.len(),2);
+        assert!(next.files.is_empty());
+        assert_eq!(read_manifest(&root).unwrap().files.len(),0);
         for file in &state.files{assert_eq!(hash(Path::new(&file.inbox_path)).unwrap(),file.sha256);}
     }
     #[test]

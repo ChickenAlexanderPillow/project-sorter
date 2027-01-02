@@ -2545,7 +2545,7 @@ async fn list_project_roots(workspace_root: String) -> Result<Vec<ProjectRootOpt
             let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
                 continue;
             };
-            if !workspace::is_workspace_project_dir(&path, name) {
+            if !workspace::workspace_project_already_added(root, &path, name) {
                 continue;
             }
             projects.push(project_root_option(&path, name));

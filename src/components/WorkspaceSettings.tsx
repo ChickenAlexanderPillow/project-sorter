@@ -12,7 +12,7 @@ const pages = [
   { id: "overview", title: "Workspace", icon: LayoutGrid, description: "Shared with everyone using this folder." },
   { id: "types", title: "Client types", icon: SlidersHorizontal, description: "Choose the tools and folder structure each client type uses." },
   { id: "profiles", title: "Project rules", icon: ListFilter, description: "Choose which client types are available in each project." },
-  { id: "projects", title: "Projects", icon: Folders, description: "Add an existing folder that is not already in the workspace, or remove one without deleting it unless you confirm that separately." },
+  { id: "projects", title: "Projects", icon: Folders, description: "Add an existing folder that is not already in the workspace, or remove one without deleting it." },
   { id: "folders", title: "Folders", icon: Folders, description: "Define the folder structure for new clients. Existing folders stay unchanged." },
   { id: "resources", title: "Templates", icon: FolderOpen, description: "Connect Premiere templates for your team and this computer." },
   { id: "catalog", title: "Project names", icon: ListFilter, description: "Names offered when creating a new project." },
@@ -263,11 +263,6 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
       onProjectsChanged?.();
       await refreshPickerProjects();
       setStatus(`${project.name.replace(/_/g, " ")} is no longer in the workspace.`);
-      if (confirm(`Delete the project folder for ${project.name.replace(/_/g, " ")} from disk as well? This cannot be undone.`)) {
-        await invoke("delete_workspace_project_folder", { workspaceRoot, projectPath: project.path });
-        await refreshPickerProjects();
-        setStatus(`${project.name.replace(/_/g, " ")} was removed from the workspace and its folder was deleted.`);
-      }
     } catch (cause) {
       setError(String(cause));
       onProjectsChanged?.();
@@ -602,7 +597,7 @@ export function WorkspaceSettings({ root, config, setup = false, writable, local
           {page === "projects" && <>
             <section className="settings-group">
               <h4>Projects in the workspace</h4>
-              <p className="workspace-scope">These folders are in the workspace list. Remove takes a project out of that list and leaves the folder on disk unless you confirm deleting it separately. A folder that Pepper created but did not register still needs adding below.</p>
+              <p className="workspace-scope">These folders are in the workspace list. Remove takes a project out of that list and leaves the folder on disk. A folder that Pepper created but did not register still needs adding below.</p>
               {pickerProjects.length ? <div className="workspace-managed-projects">{pickerProjects.map((project) => <div className="workspace-project-show" key={project.path}><span>{project.name.replace(/_/g, " ")}</span><button type="button" className="ghost" disabled={Boolean(addingProjectPath) || Boolean(removingProjectPath) || dirty} onClick={() => void removeWorkspaceProject(project)}>{removingProjectPath === project.path ? "Removing…" : "Remove"}</button></div>)}</div> : <p className="workspace-scope">No Pepper projects are in the workspace yet.</p>}
             </section>
             <section className="settings-group">
