@@ -24,6 +24,7 @@ const CLOCK_SKEW_SECS: f64 = 45.0;
 const EARLY_REJECT: f64 = 2.0;
 const KEEP_SCORE: f64 = 5.0;
 const STRONG_PEARSON: f64 = 0.85;
+const KEEP_PEARSON: f64 = 0.30;
 const SHORT_OVERLAP_SECS: f64 = 0.75;
 const SHORT_MATCH_PEARSON: f64 = 0.65;
 const MIN_BOOST_OVERLAP_SECS: f64 = 1.0;
@@ -84,7 +85,38 @@ fn match_cached(
 ) -> Result<OffsetMatch, String> {
     let left_wave = cached_waveform(left)?;
     let right_wave = cached_waveform(right)?;
-    let slice = correlation_slice(&left_wave.samples, &right_wave.samples, window);
+    match_waveforms(cli, &left_wave.samples, &right_wave.samples, window, true)
+}
+
+fn match_waveforms(
+    cli: Option<&CliFinder>,
+    left: &[f32],
+    right: &[f32],
+    window: MatchWindow,
+    confirm: bool,
+) -> Result<OffsetMatch, String> {
+    let slice = correlation_slice(left, right, window);
+    let windowed = match_slice(cli, &slice, confirm)?;
+    if slice.windowed && windowed.standard_score < KEEP_SCORE {
+        let full = CorrelationSlice {
+            left: left.to_vec(),
+            right: right.to_vec(),
+            time_shift: 0.0,
+            windowed: false,
+        };
+        let recovered = match_slice(cli, &full, confirm)?;
+        if recovered.standard_score > windowed.standard_score {
+            return Ok(recovered);
+        }
+    }
+    Ok(windowed)
+}
+
+fn match_slice(
+    cli: Option<&CliFinder>,
+    slice: &CorrelationSlice,
+    confirm: bool,
+) -> Result<OffsetMatch, String> {
     let coarse = correlate_samples(&slice.left, &slice.right)?;
     if coarse.standard_score < EARLY_REJECT {
         return Ok(OffsetMatch {
@@ -92,13 +124,15 @@ fn match_cached(
             standard_score: coarse.standard_score,
         });
     }
-    if let Some(cli) = cli {
-        if let Ok(found) = confirm_with_cli(cli, &slice.left, &slice.right) {
-            let refined = refine_cli_match(&slice.left, &slice.right, found, &coarse);
-            return Ok(OffsetMatch {
-                time_offset: refined.time_offset + slice.time_shift,
-                standard_score: refined.standard_score,
-            });
+    if confirm {
+        if let Some(cli) = cli {
+            if let Ok(found) = confirm_with_cli(cli, &slice.left, &slice.right) {
+                let refined = refine_cli_match(&slice.left, &slice.right, found, &coarse);
+                return Ok(OffsetMatch {
+                    time_offset: refined.time_offset + slice.time_shift,
+                    standard_score: refined.standard_score,
+                });
+            }
         }
     }
     Ok(OffsetMatch {
@@ -120,6 +154,7 @@ struct CorrelationSlice {
     left: Vec<f32>,
     right: Vec<f32>,
     time_shift: f64,
+    windowed: bool,
 }
 
 fn correlation_slice(left: &[f32], right: &[f32], window: MatchWindow) -> CorrelationSlice {
@@ -127,6 +162,7 @@ fn correlation_slice(left: &[f32], right: &[f32], window: MatchWindow) -> Correl
         left: left.to_vec(),
         right: right.to_vec(),
         time_shift: 0.0,
+        windowed: false,
     };
     let (Some(left_start), Some(right_start)) = (window.left_start_ns, window.right_start_ns)
     else {
@@ -161,10 +197,12 @@ fn correlation_slice(left: &[f32], right: &[f32], window: MatchWindow) -> Correl
     if left_slice.len() < MATCH_RATE as usize / 2 || right_slice.len() < MATCH_RATE as usize / 2 {
         return full;
     }
+    let windowed = left_slice.len() != left.len() || right_slice.len() != right.len();
     CorrelationSlice {
         left: left_slice,
         right: right_slice,
         time_shift: right_from - left_from,
+        windowed,
     }
 }
 
@@ -239,12 +277,8 @@ pub(super) fn match_cached_only(
     let Some(right_wave) = cached_waveform_if_present(right)? else {
         return Ok(None);
     };
-    let slice = correlation_slice(&left_wave.samples, &right_wave.samples, window);
-    let coarse = correlate_samples(&slice.left, &slice.right)?;
-    Ok(Some(OffsetMatch {
-        time_offset: coarse.time_offset + slice.time_shift,
-        standard_score: coarse.standard_score,
-    }))
+    let found = match_waveforms(None, &left_wave.samples, &right_wave.samples, window, false)?;
+    Ok(Some(found))
 }
 
 fn cache_key(path: &Path) -> Result<CacheKey, String> {
@@ -389,6 +423,11 @@ fn adjust_match_score(standard_score: f64, quality: OverlapQuality) -> f64 {
     if quality.overlap_secs < SHORT_OVERLAP_SECS && quality.pearson < SHORT_MATCH_PEARSON {
         // Short unrelated tails can luck into a peak just over 5. Those windows
         // do not carry enough shared waveform to keep.
+        score = score.min(KEEP_SCORE - 0.01);
+    }
+    if quality.pearson < KEEP_PEARSON {
+        // A z-score just over 5 is not enough when the overlapping waveforms
+        // barely agree. Different microphones can still land near 0.57.
         score = score.min(KEEP_SCORE - 0.01);
     }
     score
@@ -991,6 +1030,78 @@ mod tests {
             windowed.standard_score > 5.0,
             "timestamped score {}",
             windowed.standard_score
+        );
+    }
+
+    #[test]
+    fn low_pearson_peak_is_not_kept() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let left = temp.path().join("left.wav");
+        let right = temp.path().join("right.wav");
+        write_seeded_noise(&left, 11, "6");
+        write_seeded_noise(&right, 28, "6");
+        let found = CachedFinder { cli: None }
+            .find_offset(&left, &right)
+            .unwrap();
+        assert!(
+            found.standard_score < 5.0,
+            "low Pearson score {}",
+            found.standard_score
+        );
+    }
+
+    #[test]
+    fn bad_timestamp_window_falls_back_to_the_real_overlap() {
+        if locate_tool("ffmpeg").is_err() {
+            return;
+        }
+        let _guard = super::CACHE_TEST
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        clear_waveform_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source.wav");
+        let prefix = temp.path().join("prefix.wav");
+        write_seeded_noise(&source, 11, "8");
+        write_seeded_noise(&prefix, 28, "14");
+        ensure_cached_waveform(&source).unwrap();
+        ensure_cached_waveform(&prefix).unwrap();
+        let source_wave = cached_waveform(&source).unwrap();
+        let prefix_wave = cached_waveform(&prefix).unwrap();
+        let mut left_samples = prefix_wave.samples.to_vec();
+        left_samples.extend_from_slice(&source_wave.samples);
+        let left = temp.path().join("left.wav");
+        let right = temp.path().join("right.wav");
+        write_wav(&left, &left_samples).unwrap();
+        write_wav(&right, &source_wave.samples).unwrap();
+        let found = CachedFinder { cli: None }
+            .find_offset_windowed(
+                &left,
+                &right,
+                MatchWindow {
+                    left_start_ns: Some(42_000_000_000),
+                    right_start_ns: Some(0),
+                    left_duration_secs: 22.0,
+                    right_duration_secs: 8.0,
+                },
+            )
+            .unwrap();
+        assert!(
+            (found.time_offset + 14.0).abs() < 0.05,
+            "recovered offset {}",
+            found.time_offset
+        );
+        assert!(
+            found.standard_score > 5.0,
+            "recovered score {}",
+            found.standard_score
         );
     }
 }

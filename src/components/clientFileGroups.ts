@@ -59,7 +59,7 @@ export function videoCounterpartPairs(files:ClientAsset[]){
 export function clientFileTooltip(file:ClientRecordingAsset){
   if(file.kind==='project')return `${file.relative_path}\nDouble-click to open`;
   const metadata=file.recording_metadata;
-  const embedded=/^\d{1,19}$/.test(metadata?.start_ns||'')&&/^(format|stream\.\d+)\.creation_time$/.test(metadata?.start_source||'');
+  const embedded=/^\d{1,19}$/.test(metadata?.start_ns||'')&&/^(format\.com\.apple\.quicktime\.creationdate|(format|stream\.\d+)\.creation_time)$/.test(metadata?.start_source||'');
   const raw=embedded?Number(BigInt(metadata!.start_ns!)/1_000_000n):file.created_ms;
   const date=raw!=null?new Date(raw):null;
   const created=date&&Number.isFinite(date.getTime())

@@ -97,6 +97,10 @@ function rankScore(
   return (leftFile?.name ?? left.path).localeCompare(rightFile?.name ?? right.path);
 }
 
+function hasRecordingStart(file: BatchMedia | undefined) {
+  return !!file && startSecs(file) !== null;
+}
+
 /** Highest combined score wins. Duration ranking is only the fallback. */
 export function pickScoredAnchor(
   clientPath: string,
@@ -106,7 +110,9 @@ export function pickScoredAnchor(
   const scores = scoreClientAnchors(clientPath, files, pairs);
   const lookup = new Map(files.map((file) => [mediaPathKey(file.path), file]));
   const ranked = scores.slice().sort((left, right) => rankScore(left, right, lookup));
-  const winner = ranked.find((row) => row.alignedCount > 0);
+  const aligned = ranked.filter((row) => row.alignedCount > 0);
+  const timestamped = aligned.filter((row) => hasRecordingStart(lookup.get(mediaPathKey(row.path))));
+  const winner = (timestamped.length ? timestamped : aligned)[0];
   if (!winner) return { anchor: suggestedAnchor(files), scores };
   return {
     anchor: files.find((file) => mediaPathKey(file.path) === mediaPathKey(winner.path)) ?? suggestedAnchor(files),

@@ -89,6 +89,21 @@ test('anchor scoring never mixes files from another client', () => {
   assert.throws(() => pickScoredAnchor('C:/Show/North', [...north, south], []), /one client/);
 });
 
+test('anchor scoring prefers a timestamped recording over an untimestamped mock file', () => {
+  const files = [
+    media('Mac cam.mov', { duration_secs: 23.5, start_ns: '1000000000' }),
+    media('IMG_9395.MOV', { duration_secs: 7.8, start_ns: '2000000000' }),
+    media('mock_audio_host.wav', { duration_secs: 6 }),
+    media('mock_audio_guest_delay_0p8s.wav', { duration_secs: 7.8 }),
+  ];
+  const pairs = [
+    { left: files[0].path, right: files[1].path, standard_score: 18.8, time_offset: -14.2 },
+    { left: files[2].path, right: files[3].path, standard_score: 36.2, time_offset: 0.8 },
+  ];
+  const picked = pickScoredAnchor('C:/Show/North', files, pairs);
+  assert.equal(picked.anchor?.name, 'Mac cam.mov');
+});
+
 test('missing waveform matches fall back to the duration suggestion', () => {
   const files = [media('Guest.wav', { duration_secs: 12 }), media('A_Cam.mov', { duration_secs: 80 })];
   const picked = pickScoredAnchor('C:/Show/North', files, [

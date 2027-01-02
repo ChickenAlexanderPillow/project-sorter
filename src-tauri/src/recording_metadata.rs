@@ -1,12 +1,12 @@
 //! Original-file evidence only. No media writes, PATH lookup, or runtime download.
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use std::fs;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-#[cfg(test)]
-use std::fs;
 
 const MAX_DURATION_NS: u64 = 7 * 24 * 60 * 60 * 1_000_000_000;
 
@@ -30,10 +30,8 @@ pub struct EmbeddedTime {
 
 fn probe_path() -> Result<PathBuf, String> {
     static TOOL: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
-    TOOL.get_or_init(|| {
-        crate::media_tools::bundled_ffprobe()
-    })
-    .clone()
+    TOOL.get_or_init(|| crate::media_tools::bundled_ffprobe())
+        .clone()
 }
 
 pub(crate) fn probe(
@@ -43,7 +41,7 @@ pub(crate) fn probe(
     let output = tempfile::tempfile().map_err(|e| e.to_string())?;
     let mut command = Command::new(probe_path()?);
     command.args(["-v", "error", "-protocol_whitelist", "file", "-show_entries",
-        "format=duration:format_tags=creation_time:stream=index,codec_type,duration,channels,codec_name,sample_rate:stream_disposition=attached_pic:stream_tags=creation_time,handler_name", "-of", "json", "-i"])
+        "format=duration:format_tags=creation_time,com.apple.quicktime.creationdate:stream=index,codec_type,duration,channels,codec_name,sample_rate:stream_disposition=attached_pic:stream_tags=creation_time,handler_name", "-of", "json", "-i"])
         .arg(path).stdin(Stdio::null()).stdout(output.try_clone().map_err(|e|e.to_string())?).stderr(Stdio::null());
     #[cfg(windows)]
     {
@@ -111,6 +109,26 @@ pub(crate) fn probe(
 fn valid_start(ns: i64, now: i64) -> bool {
     ns >= 315_532_800_000_000_000 && ns <= now.saturating_add(86_400_000_000_000)
 }
+pub(crate) fn parse_embedded_time(value: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .and_then(|stamp| stamp.timestamp_nanos_opt())
+        .or_else(|| {
+            chrono::DateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%z")
+                .ok()
+                .and_then(|stamp| stamp.timestamp_nanos_opt())
+        })
+        .or_else(|| {
+            chrono::DateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f%z")
+                .ok()
+                .and_then(|stamp| stamp.timestamp_nanos_opt())
+        })
+        .or_else(|| {
+            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.fZ")
+                .ok()
+                .and_then(|stamp| stamp.and_utc().timestamp_nanos_opt())
+        })
+}
 fn duration(value: &serde_json::Value) -> Option<u64> {
     let seconds = value.as_str()?.parse::<f64>().ok()?;
     let ns = seconds * 1_000_000_000.0;
@@ -132,6 +150,12 @@ fn from_probe(
                 && s["disposition"]["attached_pic"].as_u64() != Some(1)
         })
         .collect();
+    if let Some(raw) = value["format"]["tags"]["com.apple.quicktime.creationdate"].as_str() {
+        result.embedded_times.push(EmbeddedTime {
+            source: "format.com.apple.quicktime.creationdate".into(),
+            value: raw.into(),
+        });
+    }
     if let Some(raw) = value["format"]["tags"]["creation_time"].as_str() {
         result.embedded_times.push(EmbeddedTime {
             source: "format.creation_time".into(),
@@ -146,17 +170,25 @@ fn from_probe(
             });
         }
     }
+    // Photo Booth and similar Mac writers store the file-write moment in
+    // creation_time. QuickTime creationdate is the recording start when present.
+    let creationdate = result
+        .embedded_times
+        .iter()
+        .find(|time| time.source == "format.com.apple.quicktime.creationdate");
+    if let Some(time) = creationdate {
+        if let Some(ns) = parse_embedded_time(&time.value).filter(|ns| valid_start(*ns, now)) {
+            result.start_ns = Some(ns.to_string());
+            result.start_source = Some(time.source.clone());
+        }
+    }
     let parsed: Vec<_> = result
         .embedded_times
         .iter()
-        .map(|t| {
-            chrono::DateTime::parse_from_rfc3339(&t.value)
-                .ok()
-                .and_then(|d| d.timestamp_nanos_opt())
-                .filter(|ns| valid_start(*ns, now))
-        })
+        .filter(|time| time.source != "format.com.apple.quicktime.creationdate")
+        .map(|t| parse_embedded_time(&t.value).filter(|ns| valid_start(*ns, now)))
         .collect();
-    if !parsed.is_empty() {
+    if result.start_ns.is_none() && !parsed.is_empty() {
         if parsed.iter().any(Option::is_none)
             || parsed.iter().flatten().max().unwrap() - parsed.iter().flatten().min().unwrap()
                 > 1_000_000_000
@@ -164,9 +196,13 @@ fn from_probe(
             result.warning = Some("Invalid or conflicting embedded recording timestamps".into());
         } else {
             result.start_ns = Some(parsed[0].unwrap().to_string());
-            result.start_source = Some(result.embedded_times[0].source.clone());
+            result.start_source = result
+                .embedded_times
+                .iter()
+                .find(|time| time.source != "format.com.apple.quicktime.creationdate")
+                .map(|time| time.source.clone());
         }
-    } else {
+    } else if result.start_ns.is_none() {
         let (raw, source) = if created.is_some() {
             (created, "filesystem_created")
         } else {
@@ -293,6 +329,24 @@ mod tests {
             assert!(from_probe(&v, None, None, NOW).duration_ns.is_none());
         }
         assert!(from_probe(&json!({"streams":[{"codec_type":"video","disposition":{"attached_pic":1},"duration":"20"}]}),None,None,NOW).duration_ns.is_none());
+    }
+    #[test]
+    fn quicktime_creationdate_is_the_recording_start() {
+        let mut value = sample();
+        value["format"]["tags"]["creation_time"] = json!("2026-01-01T12:01:01Z");
+        value["format"]["tags"]["com.apple.quicktime.creationdate"] =
+            json!("2026-01-01T12:00:00+0000");
+        let m = from_probe(&value, Some("1700000000000000000"), None, NOW);
+        assert_eq!(
+            m.start_source.as_deref(),
+            Some("format.com.apple.quicktime.creationdate")
+        );
+        assert_eq!(m.start_ns.as_deref(), Some("1767268800000000000"));
+        assert!(m.warning.is_none(), "{m:?}");
+        assert_eq!(
+            m.embedded_times[0].source,
+            "format.com.apple.quicktime.creationdate"
+        );
     }
     #[test]
     fn packaged_probe_reads_original_wav_and_handles_bad_media() {

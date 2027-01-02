@@ -15,7 +15,7 @@ export function recordingInterval(file:Recording, now=Date.now()) {
   const m=file.recording_metadata;
   if(!m||m.warning||m.probe_error||!m.start_ns||!m.duration_ns||
     !/^\d+$/.test(m.start_ns)||!/^\d+$/.test(m.duration_ns)||
-    !/^(format\.creation_time|stream\.\d+\.creation_time|filesystem_created|filesystem_modified)$/.test(m.start_source||'')||
+    !/^(format\.creation_time|format\.com\.apple\.quicktime\.creationdate|stream\.\d+\.creation_time|filesystem_created|filesystem_modified)$/.test(m.start_source||'')||
     !['stream.duration','format.duration'].includes(m.duration_source||''))return null;
   if(m.start_source?.startsWith('filesystem_')&&file.timestamp_warning)return null;
   const start=BigInt(m.start_ns),duration=BigInt(m.duration_ns);

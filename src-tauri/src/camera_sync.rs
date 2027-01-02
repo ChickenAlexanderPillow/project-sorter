@@ -1542,7 +1542,7 @@ fn probe_media(ffprobe: &Path, path: &Path) -> Result<ProbeInfo, String> {
             "-v",
             "error",
             "-show_entries",
-            "format=duration:format_tags=creation_time:stream=codec_type,sample_rate,avg_frame_rate,r_frame_rate,duration",
+            "format=duration:format_tags=creation_time,com.apple.quicktime.creationdate:stream=codec_type,sample_rate,avg_frame_rate,r_frame_rate,duration",
             "-of",
             "json",
             "-i",
@@ -1570,9 +1570,14 @@ fn probe_media(ffprobe: &Path, path: &Path) -> Result<ProbeInfo, String> {
             })
         })
         .unwrap_or(0.0);
-    let start_ns = value["format"]["tags"]["creation_time"]
+    let start_ns = value["format"]["tags"]["com.apple.quicktime.creationdate"]
         .as_str()
-        .and_then(parse_creation_time);
+        .and_then(parse_creation_time)
+        .or_else(|| {
+            value["format"]["tags"]["creation_time"]
+                .as_str()
+                .and_then(parse_creation_time)
+        });
     let sample_rate = value["streams"].as_array().and_then(|streams| {
         streams.iter().find_map(|stream| {
             stream["sample_rate"]
@@ -1611,14 +1616,7 @@ fn parse_rate(value: Option<&str>) -> Option<f64> {
 }
 
 fn parse_creation_time(value: &str) -> Option<i128> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|stamp| stamp.timestamp_nanos_opt().unwrap_or(0) as i128)
-        .or_else(|| {
-            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.fZ")
-                .ok()
-                .map(|stamp| stamp.and_utc().timestamp_nanos_opt().unwrap_or(0) as i128)
-        })
+    crate::ingest::recording_metadata::parse_embedded_time(value).map(|stamp| stamp as i128)
 }
 
 fn parse_ns(value: Option<&str>) -> Option<i128> {
