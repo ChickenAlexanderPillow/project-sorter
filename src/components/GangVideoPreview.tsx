@@ -18,6 +18,7 @@ const SCRUB_PREVIEW_MS=90;
 const PLAYHEAD_EPS=0.0004;
 const SYNC_MS=80;
 const STALL_MS=160;
+const CLOCK_STALL_MS=180;
 
 type PaintedHead = {
   node: SVGPathElement;
@@ -86,6 +87,10 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
   const lastSync=useRef(0);
   const frameAt=useRef<number[]>([]);
   const frameWatch=useRef<number[]>([]);
+  const frameWatchEl=useRef<(HTMLVideoElement|null)[]>([]);
+  const lastMediaClock=useRef(0);
+  const lastMediaClockAt=useRef(0);
+  const warmed=useRef(new WeakSet<HTMLMediaElement>());
   const aligned=Boolean(offsets);
   const key=[...files, ...audioFiles].map(file=>file.path).join('\0');
   const offsetOf=(path:string)=>offsets?.[path] ?? 0;
@@ -228,13 +233,21 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
       const video=videos.current[index];
       if(!video)return;
       const local=aligned?mediaLocalTime(seconds, offsetOf(file.path)):seconds;
-      if(local>=0&&local<video.duration-.02&&video.paused)void video.play().catch(()=>{});
+      if(local>=0&&local<video.duration-.02&&video.paused){
+        const target=Math.min(local, video.duration);
+        if(!video.seeking&&Math.abs(video.currentTime-target)>FORCE_SEEK)video.currentTime=target;
+        void video.play().catch(()=>{});
+      }
     });
     audioFiles.forEach((file,index)=>{
       const audio=audios.current[index];
       if(!audio)return;
       const local=mediaLocalTime(seconds, offsetOf(file.path));
-      if(local>=0&&local<audio.duration-.02&&audio.paused)void audio.play().catch(()=>{});
+      if(local>=0&&local<audio.duration-.02&&audio.paused){
+        const target=Math.min(local, audio.duration);
+        if(!audio.seeking&&Math.abs(audio.currentTime-target)>FORCE_SEEK)audio.currentTime=target;
+        void audio.play().catch(()=>{});
+      }
     });
   };
   const recoverStalledFrames=()=>{
@@ -242,17 +255,55 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     videos.current.forEach((video,index)=>{
       if(!video||video.paused||video.seeking||video.ended)return;
       const seen=frameAt.current[index]??0;
-      if(seen&&now-seen>STALL_MS)void video.play().catch(()=>{});
+      if(!(seen&&now-seen>STALL_MS))return;
+      const mark=video.currentTime;
+      if(Number.isFinite(mark)&&!video.seeking){
+        const next=Math.min(Math.max(mark,0)+0.001, Math.max((video.duration||mark)-0.001, 0));
+        if(Math.abs(next-mark)>0.0004)video.currentTime=next;
+      }
+      void video.play().catch(()=>{});
+      frameAt.current[index]=now;
     });
   };
   const watchVideoFrames=(video:HTMLVideoElement, index:number)=>{
     if(typeof video.requestVideoFrameCallback!=='function')return;
+    if(frameWatchEl.current[index]===video&&frameWatch.current[index])return;
     const tick=(_now:number)=>{
       frameAt.current[index]=performance.now();
       if(videos.current[index]===video)frameWatch.current[index]=video.requestVideoFrameCallback(tick);
     };
-    if(frameWatch.current[index])video.cancelVideoFrameCallback(frameWatch.current[index]);
+    if(frameWatch.current[index]&&frameWatchEl.current[index]){
+      try{frameWatchEl.current[index]?.cancelVideoFrameCallback(frameWatch.current[index]);}catch{}
+    }
+    frameWatchEl.current[index]=video;
     frameWatch.current[index]=video.requestVideoFrameCallback(tick);
+  };
+  const warmMedia=(media:HTMLMediaElement)=>{
+    if(wanted.current||scrubbing.current||warmed.current.has(media)||!Number.isFinite(media.duration)||media.duration<=0)return;
+    warmed.current.add(media);
+    const muted=media.muted;
+    media.muted=true;
+    void media.play().then(()=>{
+      if(wanted.current||scrubbing.current){media.muted=muted;return;}
+      media.pause();
+      if(media.currentTime>0.04)media.currentTime=0;
+      media.muted=muted;
+    }).catch(()=>{media.muted=muted;});
+  };
+  const followClock=(mediaSeconds:number)=>{
+    const now=performance.now();
+    if(Math.abs(mediaSeconds-lastMediaClock.current)>0.0008){
+      lastMediaClock.current=mediaSeconds;
+      lastMediaClockAt.current=now;
+      return mediaSeconds;
+    }
+    if(!lastMediaClockAt.current){
+      lastMediaClock.current=mediaSeconds;
+      lastMediaClockAt.current=now;
+      return mediaSeconds;
+    }
+    if(now-lastMediaClockAt.current<CLOCK_STALL_MS)return mediaSeconds;
+    return lastMediaClock.current+((now-lastMediaClockAt.current)/1000)*rateRef.current;
   };
   const resume=async(forceSeek=false)=>{
     const media=mediaElements();
@@ -284,6 +335,8 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     const complete=videosReady&&audioReady&&(files.length+audioFiles.length)>0;
     setReady(complete);
     if(complete){
+      videoNodes.forEach(video=>{if(video)warmMedia(video);});
+      audioNodes.forEach(audio=>{if(audio)warmMedia(audio);});
       const nextLengths:Record<string,number>={};
       files.forEach((file,index)=>{nextLengths[file.path]=videoNodes[index]?.duration||0;});
       audioFiles.forEach((file,index)=>{nextLengths[file.path]=audioNodes[index]?.duration||0;});
@@ -402,10 +455,11 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
         paintClock(scrubTarget.current, false);
       }else if(wanted.current){
         if(aligned){
-          const followed=mediaClock();
-          if(followed==null){
+          const mediaSeconds=mediaClock();
+          if(mediaSeconds==null){
             void resume();
           }else{
+            const followed=followClock(mediaSeconds);
             paintClock(followed);
             startDueTracks(followed);
             recoverStalledFrames();
@@ -450,6 +504,7 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     if(wanted.current){stop();paintClock(clockRef.current);return;}
     setError('');
     if(clockRef.current>=duration-.05)seek(0);
+    lastMediaClock.current=clockRef.current;lastMediaClockAt.current=performance.now();
     wanted.current=true;setWaiting(true);void resume(true);
   };
   usePlayerSpace(root,toggleAll);

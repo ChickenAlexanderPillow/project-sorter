@@ -54,12 +54,15 @@ test('gang clock stays on the earliest playing angle instead of the first listed
   assert.match(gang, /startDueTracks\(followed\)/);
   assert.match(gang, /requestVideoFrameCallback/);
   assert.match(gang, /STALL_MS=160/);
+  assert.match(gang, /CLOCK_STALL_MS=180/);
+  assert.match(gang, /followClock\(mediaSeconds\)/);
+  assert.match(gang, /warmMedia\(video\)/);
 });
 
 test('gang playback holds the clock when a track waits instead of pausing every angle', () => {
   assert.match(gang, /onWaiting=\{\(\)=>\{if\(wanted\.current&&!scrubbing\.current\)setWaiting\(true\);\}\}/);
   assert.doesNotMatch(gang, /onWaiting=\{\(\)=>\{if\(wanted\.current&&!scrubbing\.current\)\{pauseMedia\(\);setWaiting\(true\);\}\}/);
-  assert.match(gang, /if\(followed==null\)\{\s*void resume\(\);/);
+  assert.match(gang, /if\(mediaSeconds==null\)\{\s*void resume\(\);/);
   assert.doesNotMatch(gang, /followed\?\?Math\.min/);
 });
 
