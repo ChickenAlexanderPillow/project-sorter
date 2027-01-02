@@ -168,12 +168,13 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     setWaiting(false);
   };
   const fail=(message:string)=>{stop();setError(message);};
-  const trackPlaying=(media:HTMLMediaElement|null|undefined)=>Boolean(media&&!media.paused&&!media.seeking&&!media.ended);
+  const trackUsable=(media:HTMLMediaElement|null|undefined)=>Boolean(media&&!media.ended&&Number.isFinite(media.duration)&&media.duration>0);
   const masterMedia=()=>{
     let best:HTMLMediaElement|null=null;
     let bestOffset=Number.POSITIVE_INFINITY;
     const consider=(media:HTMLMediaElement|null|undefined, offset:number)=>{
-      if(!trackPlaying(media)||!media)return;
+      if(!trackUsable(media)||!media)return;
+      if(aligned&&mediaLocalTime(clockRef.current, offset)<-0.02&&media.paused)return;
       if(offset<bestOffset){best=media;bestOffset=offset;}
     };
     audioFiles.forEach((file,index)=>consider(audios.current[index], aligned?offsetOf(file.path):0));
@@ -257,7 +258,9 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
       const seen=frameAt.current[index]??0;
       if(!(seen&&now-seen>STALL_MS))return;
       const mark=video.currentTime;
-      if(Number.isFinite(mark)&&!video.seeking){
+      const lastMark=Number(video.dataset.gangMark||'');
+      video.dataset.gangMark=String(mark);
+      if(Number.isFinite(lastMark)&&Math.abs(mark-lastMark)<0.01&&Number.isFinite(mark)&&!video.seeking){
         const next=Math.min(Math.max(mark,0)+0.001, Math.max((video.duration||mark)-0.001, 0));
         if(Math.abs(next-mark)>0.0004)video.currentTime=next;
       }

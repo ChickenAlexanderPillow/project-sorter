@@ -50,6 +50,8 @@ test('gang scrub paints immediately and coalesces decoder seeks', () => {
 test('gang clock stays on the earliest playing angle instead of the first listed file', () => {
   assert.match(gang, /bestOffset=Number.POSITIVE_INFINITY/);
   assert.match(gang, /if\(offset<bestOffset\)\{best=media;bestOffset=offset;\}/);
+  assert.match(gang, /trackUsable/);
+  assert.match(gang, /mediaLocalTime\(clockRef.current, offset\)<-0.02&&media.paused/);
   assert.match(gang, /SYNC_MS=80/);
   assert.match(gang, /startDueTracks\(followed\)/);
   assert.match(gang, /requestVideoFrameCallback/);
