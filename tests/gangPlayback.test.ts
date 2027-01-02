@@ -34,12 +34,24 @@ test('gang scrub paints immediately and coalesces decoder seeks', () => {
   assert.match(gang, /window\.addEventListener\('pointerup', onFinishScrub\.current\)/);
   assert.match(gang, /window\.addEventListener\('mouseup', onFinishScrub\.current\)/);
   assert.match(gang, /onLostPointerCapture/);
-  assert.match(gang, /onInput=\{event=>previewScrub/);
+  assert.match(gang, /if\(scrubbing\.current\)\{previewScrub/);
+  assert.match(gang, /if\(!scrubbing\.current\)return;/);
+  assert.match(gang, /event\.button!==0/);
+  assert.match(gang, /scrubbing\.current&&event\.buttons!==0/);
+  assert.match(gang, /keyboardSeek/);
+  assert.match(gang, /releasePointerCapture/);
   assert.match(gang, /if\(video&&!video\.seeking\)video\.currentTime=target/);
   assert.match(gang, /if\(!media\.seeking&&Math\.abs\(drift\)>seekLimit\)media\.currentTime=target/);
   assert.doesNotMatch(gang, /mediaElements\(\)\.some\(media=>media\.seeking\)/);
   assert.match(gang, /paintClock\(target, false\)/);
   assert.match(gang, /ignoreChange/);
+});
+
+test('gang playback holds the clock when a track waits instead of pausing every angle', () => {
+  assert.match(gang, /onWaiting=\{\(\)=>\{if\(wanted\.current&&!scrubbing\.current\)setWaiting\(true\);\}\}/);
+  assert.doesNotMatch(gang, /onWaiting=\{\(\)=>\{if\(wanted\.current&&!scrubbing\.current\)\{pauseMedia\(\);setWaiting\(true\);\}\}/);
+  assert.match(gang, /if\(followed==null\)\{\s*void resume\(\);/);
+  assert.doesNotMatch(gang, /followed\?\?Math\.min/);
 });
 
 test('waveform decode is concurrency capped and clip rows wait until visible', () => {

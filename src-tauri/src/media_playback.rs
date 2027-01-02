@@ -378,13 +378,22 @@ pub fn preview_poster_data_url(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn probe_preview_codecs(path: &Path) -> Result<(Option<String>, Option<String>), String> {
+struct PreviewProbe {
+    video: Option<String>,
+    audio: Option<String>,
+    width: u32,
+    height: u32,
+    pix_fmt: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+fn probe_preview(path: &Path) -> Result<PreviewProbe, String> {
     let output = std::process::Command::new(preview_ffprobe()?)
         .args([
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type,codec_name",
+            "stream=codec_type,codec_name,width,height,pix_fmt",
             "-of",
             "json",
         ])
@@ -397,8 +406,13 @@ fn probe_preview_codecs(path: &Path) -> Result<(Option<String>, Option<String>),
     }
     let json: serde_json::Value =
         serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
-    let mut video = None;
-    let mut audio = None;
+    let mut probe = PreviewProbe {
+        video: None,
+        audio: None,
+        width: 0,
+        height: 0,
+        pix_fmt: None,
+    };
     if let Some(streams) = json.get("streams").and_then(|value| value.as_array()) {
         for stream in streams {
             let kind = stream.get("codec_type").and_then(|value| value.as_str());
@@ -407,13 +421,42 @@ fn probe_preview_codecs(path: &Path) -> Result<(Option<String>, Option<String>),
                 .and_then(|value| value.as_str())
                 .map(ToOwned::to_owned);
             match kind {
-                Some("video") if video.is_none() => video = codec,
-                Some("audio") if audio.is_none() => audio = codec,
+                Some("video") if probe.video.is_none() => {
+                    probe.video = codec;
+                    probe.width = stream.get("width").and_then(|value| value.as_u64()).unwrap_or(0) as u32;
+                    probe.height = stream.get("height").and_then(|value| value.as_u64()).unwrap_or(0) as u32;
+                    probe.pix_fmt = stream
+                        .get("pix_fmt")
+                        .and_then(|value| value.as_str())
+                        .map(ToOwned::to_owned);
+                }
+                Some("audio") if probe.audio.is_none() => probe.audio = codec,
                 _ => {}
             }
         }
     }
-    Ok((video, audio))
+    Ok(probe)
+}
+
+/// WKWebView can decode HEVC, but 4K 10-bit camera files still stall a two-up preview.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn preview_needs_proxy(
+    extension: &str,
+    video_codec: Option<&str>,
+    audio_codec: Option<&str>,
+    width: u32,
+    height: u32,
+    pix_fmt: Option<&str>,
+) -> bool {
+    if !webkit_can_play_video(extension, video_codec, audio_codec) {
+        return true;
+    }
+    if width > 1920 || height > 1920 {
+        return true;
+    }
+    pix_fmt
+        .map(|value| value.to_ascii_lowercase().contains("10"))
+        .unwrap_or(false)
 }
 
 #[cfg(target_os = "macos")]
@@ -447,7 +490,14 @@ fn preview_cache_key(path: &Path) -> Result<String, String> {
 
 #[cfg(target_os = "macos")]
 fn transcode_preview(source: &Path, destination: &Path) -> Result<(), String> {
-    let tmp = destination.with_extension("tmp.mp4");
+    let tmp = destination.with_file_name(format!(
+        "{}.{}.tmp.mp4",
+        destination
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("preview"),
+        uuid::Uuid::new_v4().simple()
+    ));
     let status = std::process::Command::new(preview_ffmpeg()?)
         .args(["-nostdin", "-hide_banner", "-v", "error", "-y", "-i"])
         .arg(source)
@@ -456,6 +506,8 @@ fn transcode_preview(source: &Path, destination: &Path) -> Result<(), String> {
             "0:v:0",
             "-map",
             "0:a:0?",
+            "-vf",
+            "scale=1280:1280:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v",
             "libx264",
             "-preset",
@@ -491,16 +543,56 @@ pub fn macos_preview_path(app: &tauri::AppHandle, path: &Path) -> Result<PathBuf
         .and_then(|ext| ext.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let (video, audio) = probe_preview_codecs(path)?;
-    if webkit_can_play_video(&extension, video.as_deref(), audio.as_deref()) {
+    let probe = probe_preview(path)?;
+    if !preview_needs_proxy(
+        &extension,
+        probe.video.as_deref(),
+        probe.audio.as_deref(),
+        probe.width,
+        probe.height,
+        probe.pix_fmt.as_deref(),
+    ) {
         return Ok(path.to_path_buf());
     }
     let destination = preview_cache_dir(app)?.join(format!("{}.mp4", preview_cache_key(path)?));
-    if destination.is_file() {
+    if preview_cache_ready(&destination) {
         return Ok(destination);
+    }
+    static TRANSCODE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = TRANSCODE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if preview_cache_ready(&destination) {
+        return Ok(destination);
+    }
+    if destination.is_file() {
+        let _ = std::fs::remove_file(&destination);
     }
     transcode_preview(path, &destination)?;
     Ok(destination)
+}
+
+#[cfg(target_os = "macos")]
+fn preview_cache_ready(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(probe) = probe_preview(path) else {
+        return false;
+    };
+    if probe.video.is_none() || probe.width == 0 || probe.height == 0 {
+        return false;
+    }
+    std::process::Command::new(preview_ffmpeg().unwrap_or_else(|_| PathBuf::from("ffmpeg")))
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-t", "0.2", "-f", "null", "-"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -602,6 +694,9 @@ mod tests {
     fn wkwebview_rejects_camera_codecs_that_quicktime_can_play() {
         assert!(webkit_can_play_video("mp4", Some("h264"), Some("aac")));
         assert!(webkit_can_play_video("mov", Some("hevc"), Some("aac")));
+        assert!(!preview_needs_proxy("mov", Some("h264"), Some("aac"), 1280, 720, Some("yuv420p")));
+        assert!(preview_needs_proxy("mov", Some("hevc"), Some("aac"), 3840, 2160, Some("yuv420p10le")));
+        assert!(preview_needs_proxy("mov", Some("prores"), Some("pcm_s16le"), 1920, 1080, Some("yuv422p10le")));
         assert!(!webkit_can_play_video("mov", Some("prores"), Some("pcm_s16le")));
         assert!(!webkit_can_play_video("mov", Some("h264"), Some("pcm_s24le")));
         assert!(!webkit_can_play_video("mxf", Some("h264"), Some("aac")));

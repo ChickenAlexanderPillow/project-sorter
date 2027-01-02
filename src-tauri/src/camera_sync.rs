@@ -1277,7 +1277,7 @@ fn write_otio(
 }
 
 fn load_sync_timeline(project: &Path, client: &Path) -> Result<Option<CameraSyncReport>, String> {
-    let (_root, real) = validate_client(project, client)?;
+    let (root, real) = validate_client(project, client)?;
     let edit_rel = crate::workspace::destination_for_client(&real, "edit")?
         .unwrap_or_else(|| "02_EDIT".into());
     let edit_dir = real.join(&edit_rel);
@@ -1291,7 +1291,115 @@ fn load_sync_timeline(project: &Path, client: &Path) -> Result<Option<CameraSync
     let Some(path) = latest_sync_otio(&edit_dir, name) else {
         return Ok(None);
     };
-    Ok(report_from_otio(&path, &edit_dir).ok())
+    let Ok(mut report) = report_from_otio(&path, &edit_dir) else {
+        return Ok(None);
+    };
+    revalidate_loaded_tracks(&root, &real, &mut report, &matcher::CachedFinder::production());
+    if report.tracks.len() < 2 {
+        return Ok(None);
+    }
+    Ok(Some(report))
+}
+
+fn clip_from_track(path: &Path, kind: &str) -> MediaClip {
+    MediaClip {
+        path: path.to_path_buf(),
+        kind: if kind == "audio" {
+            ClipKind::Recorder
+        } else {
+            ClipKind::Camera
+        },
+        start_ns: None,
+        duration_secs: 0.0,
+        sample_rate: DEFAULT_SAMPLE_RATE,
+        frame_rate: DEFAULT_RATE,
+    }
+}
+
+fn revalidate_loaded_tracks(
+    project: &Path,
+    client: &Path,
+    report: &mut CameraSyncReport,
+    finder: &dyn OffsetFinder,
+) {
+    let Some(anchor_path) = report.anchor_path.clone() else {
+        return;
+    };
+    let anchor_kind = report
+        .tracks
+        .iter()
+        .find(|track| same_path(Path::new(&track.path), Path::new(&anchor_path)))
+        .map(|track| track.kind.clone())
+        .unwrap_or_else(|| "video".into());
+    let mut clips = vec![clip_from_track(Path::new(&anchor_path), &anchor_kind)];
+    for track in &report.tracks {
+        if !same_path(Path::new(&track.path), Path::new(&anchor_path)) {
+            clips.push(clip_from_track(Path::new(&track.path), &track.kind));
+        }
+    }
+    let clips = attach_timing(project, clips.clone()).unwrap_or(clips);
+    let Some(anchor) = clips
+        .iter()
+        .find(|clip| same_path(&clip.path, Path::new(&anchor_path)))
+        .cloned()
+    else {
+        return;
+    };
+    let mut kept = Vec::new();
+    let mut rejected = Vec::new();
+    for track in report.tracks.drain(..) {
+        let path = Path::new(&track.path);
+        if same_path(path, &anchor.path) {
+            kept.push(track);
+            continue;
+        }
+        let in_client = path
+            .canonicalize()
+            .ok()
+            .is_some_and(|real_path| real_path.starts_with(client));
+        if !path.is_file() || !in_client {
+            rejected.push(CameraSyncRejection {
+                camera: track.path.clone(),
+                recorder: anchor_path.clone(),
+                standard_score: None,
+                reason: "This recording is no longer in the client.".into(),
+            });
+            continue;
+        }
+        let Some(clip) = clips.iter().find(|clip| same_path(&clip.path, path)) else {
+            kept.push(track);
+            continue;
+        };
+        match finder.find_offset_windowed(path, &anchor.path, MatchWindow::from_clips(clip, &anchor))
+        {
+            Ok(found) if found.standard_score < SCORE_REJECT => {
+                rejected.push(CameraSyncRejection {
+                    camera: track.path.clone(),
+                    recorder: anchor_path.clone(),
+                    standard_score: Some(found.standard_score),
+                    reason: format!(
+                        "Waveform match scored {:.2}, below 5, so the match was rejected.",
+                        found.standard_score
+                    ),
+                });
+            }
+            Ok(found) => {
+                let mut kept_track = track;
+                kept_track.standard_score = Some(found.standard_score);
+                kept.push(kept_track);
+            }
+            Err(_) => kept.push(track),
+        }
+    }
+    report.tracks = kept;
+    report.rejected = rejected;
+    if let Some(anchor_track) = report
+        .tracks
+        .iter()
+        .find(|track| same_path(Path::new(&track.path), Path::new(&anchor_path)))
+    {
+        report.anchor_path = Some(anchor_track.path.clone());
+    }
 }
 
 fn latest_sync_otio(edit_dir: &Path, client_name: &str) -> Option<PathBuf> {
@@ -2490,9 +2598,9 @@ mod tests {
         let host = client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
         let guest = client.join("01_MEDIA/040_AUDIO_RAW/guest.wav");
         let scratch = client.join("01_MEDIA/040_AUDIO_RAW/scratch.wav");
-        write_recorder_fixture(&host);
-        write_recorder_fixture(&guest);
-        write_recorder_fixture(&scratch);
+        write_score_wav(&host, 11, 0);
+        write_score_wav(&guest, 11, 250);
+        write_score_wav(&scratch, 99, 0);
         let finder = FakeFinder {
             scores: HashMap::from([
                 (
@@ -2533,6 +2641,53 @@ mod tests {
             .find(|track| track.path.ends_with("guest.wav"))
             .unwrap();
         assert!((guest_track.time_offset - 0.25).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn loaded_timeline_drops_tracks_the_matcher_rejects() {
+        if locate_tool("ffmpeg").is_err() || locate_tool("ffprobe").is_err() {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("Show");
+        let client = project.join("Guest_PRODUCT");
+        fs::create_dir_all(client.join("01_MEDIA/040_AUDIO_RAW")).unwrap();
+        fs::create_dir_all(client.join("02_EDIT")).unwrap();
+        let host = client.join("01_MEDIA/040_AUDIO_RAW/host.wav");
+        let guest = client.join("01_MEDIA/040_AUDIO_RAW/guest.wav");
+        let mock = client.join("01_MEDIA/040_AUDIO_RAW/mock.wav");
+        write_score_wav(&host, 11, 0);
+        write_score_wav(&guest, 11, 250);
+        write_score_wav(&mock, 99, 0);
+        let cameras: Vec<MediaClip> = Vec::new();
+        let recorders = attach_timing(
+            &project,
+            vec![
+                clip_from_track(&host, "audio"),
+                clip_from_track(&guest, "audio"),
+                clip_from_track(&mock, "audio"),
+            ],
+        )
+        .unwrap();
+        let take = BuiltTake {
+            name: "Take 1".into(),
+            reference: 0,
+            onset_seconds: 0.0,
+            cameras: Vec::new(),
+            recorders: vec![0, 1, 2],
+            camera_offsets: HashMap::new(),
+            recorder_offsets: HashMap::from([(0, 0.0), (1, 0.25), (2, -0.4)]),
+            frame_rate: 25.0,
+        };
+        write_otio(&client, &client.join("02_EDIT"), &cameras, &recorders, &[take]).unwrap();
+        let loaded = load_sync_timeline(&project, &client).unwrap().unwrap();
+        assert!(loaded.tracks.iter().any(|track| track.path.ends_with("host.wav")));
+        assert!(loaded.tracks.iter().any(|track| track.path.ends_with("guest.wav")));
+        assert!(!loaded.tracks.iter().any(|track| track.path.ends_with("mock.wav")));
+        assert!(loaded
+            .rejected
+            .iter()
+            .any(|item| item.camera.ends_with("mock.wav")));
     }
 
     #[test]

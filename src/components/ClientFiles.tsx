@@ -90,7 +90,7 @@ export function ClientFiles(props: EditingProps) {
     });
     return () => { active = false; };
   }, [projectRoot, clientPath, sessionJob?.id, sessionJob?.state]);
-  const syncJob = sessionJob?.state === 'running' || sessionJob?.state === 'failed'
+  const syncJob = sessionJob?.state === 'running' || sessionJob?.state === 'failed' || (sessionJob?.state === 'complete' && sessionJob.report)
     ? sessionJob
     : diskSync
       ? { id: sessionJob?.id || 'timeline', projectRoot, clientPath, anchorPath: diskSync.anchor_path || sessionJob?.anchorPath || '', state: 'complete' as const, report: diskSync }

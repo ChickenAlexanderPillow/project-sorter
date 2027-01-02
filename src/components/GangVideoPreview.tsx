@@ -69,7 +69,7 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
   const peakBuf=useRef<Record<string, number[]>>({});
   const peakFlush=useRef(0);
   const wanted=useRef(false), starting=useRef(false), generation=useRef(0);
-  const scrubbing=useRef(false), scrubWasPlaying=useRef(false), scrubTarget=useRef(0), lastPreviewSeek=useRef(0), ignoreChange=useRef(false);
+  const scrubbing=useRef(false), scrubWasPlaying=useRef(false), scrubTarget=useRef(0), lastPreviewSeek=useRef(0), ignoreChange=useRef(false), keyboardSeek=useRef(false), scrubPointer=useRef<number|null>(null);
   const finishScrubPointer=useRef(()=>{});
   const onFinishScrub=useRef(()=>{finishScrubPointer.current();});
   const [prepared,setPrepared]=useState(false),[error,setError]=useState('');
@@ -222,7 +222,8 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
   const resume=async(forceSeek=false)=>{
     const media=mediaElements();
     const expected=files.length+audioFiles.length;
-    if(scrubbing.current||!wanted.current||starting.current||media.length!==expected||media.some(item=>item.readyState<3||item.seeking))return;
+    if(scrubbing.current||!wanted.current||starting.current||media.length!==expected)return;
+    if(!media.some(item=>item.readyState>=2&&Number.isFinite(item.duration)))return;
     const token=generation.current;
     starting.current=true;
     try{
@@ -265,6 +266,7 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     void resume();
   };
   const previewScrub=(seconds:number)=>{
+    if(!scrubbing.current)return;
     const target=Math.max(0,Math.min(seconds,durationRef.current||seconds));
     scrubTarget.current=target;
     paintClock(target, false);
@@ -291,6 +293,10 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     window.removeEventListener('mouseup', onFinishScrub.current);
     const target=Math.max(0,Math.min(seconds,durationRef.current||seconds));
     scrubbing.current=false;
+    if(scrubPointer.current!=null&&seekBar.current?.hasPointerCapture(scrubPointer.current)){
+      seekBar.current.releasePointerCapture(scrubPointer.current);
+    }
+    scrubPointer.current=null;
     ignoreChange.current=true;
     queueMicrotask(()=>{ignoreChange.current=false;});
     if(aligned)applyClock(target, false, true);
@@ -356,18 +362,19 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     const visibility=()=>{if(document.hidden)stop();};
     document.addEventListener('visibilitychange',visibility);
     let frame=0;
-    let last=performance.now();
-    const tick=(now:number)=>{
+    const tick=(_now:number)=>{
       if(scrubbing.current){
         paintClock(scrubTarget.current, false);
       }else if(wanted.current){
         if(aligned){
           const followed=mediaClock();
-          const delta=(now-last)/1000*rateRef.current;
-          const next=followed??Math.min(durationRef.current||clockRef.current+delta, clockRef.current+delta);
-          paintClock(next);
-          applyClock(next, true, false);
-          if(durationRef.current&&next>=durationRef.current){stop();paintClock(durationRef.current);}
+          if(followed==null){
+            void resume();
+          }else{
+            paintClock(followed);
+            applyClock(followed, true, false);
+            if(durationRef.current&&followed>=durationRef.current){stop();paintClock(durationRef.current);}
+          }
         }else{
           const leader=videos.current[0];
           if(leader&&!leader.paused){
@@ -379,7 +386,6 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
           }
         }
       }
-      last=now;
       frame=requestAnimationFrame(tick);
     };
     frame=requestAnimationFrame(tick);
@@ -423,7 +429,7 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     {prepared&&files.length>0&&<div className="gang-grid">{files.map((file,index)=><figure key={file.path}>
       <video ref={element=>{videos.current[index]=element;}} src={previewPreparation.playbackSrc(file.path)} playsInline preload="auto" muted={mutedPaths.has(file.path)}
         onLoadedMetadata={loaded} onCanPlay={loaded} onSeeked={onSeeked}
-        onWaiting={()=>{if(wanted.current&&!scrubbing.current){pauseMedia();setWaiting(true);}}}
+        onWaiting={()=>{if(wanted.current&&!scrubbing.current)setWaiting(true);}}
         onEnded={()=>{if(!aligned){stop();paintClock(durationRef.current);}}}
         onError={()=>fail(`Could not preview ${file.name}. Preview separately to check this file.`)}/>
       <figcaption><span title={file.path}>{file.name}</span><button type="button" aria-label={`${mutedPaths.has(file.path)?'Unmute':'Mute'} ${file.name}`} aria-pressed={!mutedPaths.has(file.path)} title={mutedPaths.has(file.path)?'Unmute audio':'Mute audio'} onClick={()=>mute(file.path)}>{mutedPaths.has(file.path)?<VolumeX size={14}/>:<Volume2 size={14}/>}</button></figcaption>
@@ -445,13 +451,19 @@ export function GangVideoPreview({files, audioFiles = [], offsets, clientPath}: 
     {prepared&&<div className="gang-controls" role="group" aria-label="Shared video controls">
       <button type="button" aria-label={playing||waiting?'Pause all videos':'Play all videos'} disabled={!ready} onClick={toggleAll}>{waiting?<LoaderCircle size={17} className="cf-spin"/>:playing?<Pause size={17}/>:<Play size={17}/>}</button>
       <input ref={seekBar} type="range" aria-label="Seek all videos" min={0} max={duration||1} step={.01} defaultValue={0} disabled={!ready}
-        onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);beginScrub();}}
-        onInput={event=>previewScrub(Number(event.currentTarget.value))}
-        onPointerUp={event=>endScrub(Number(event.currentTarget.value))}
-        onPointerCancel={event=>endScrub(Number(event.currentTarget.value))}
-        onLostPointerCapture={event=>endScrub(Number(event.currentTarget.value))}
-        onMouseUp={event=>endScrub(Number(event.currentTarget.value))}
-        onChange={event=>{if(!scrubbing.current&&!ignoreChange.current)seek(Number(event.target.value));}}/>
+        onPointerDown={event=>{if(event.button!==0)return;scrubPointer.current=event.pointerId;event.currentTarget.setPointerCapture(event.pointerId);beginScrub();}}
+        onPointerMove={event=>{if(scrubbing.current&&event.buttons!==0)previewScrub(Number(event.currentTarget.value));}}
+        onInput={event=>{if(scrubbing.current){previewScrub(Number(event.currentTarget.value));return;}if(seekBar.current)seekBar.current.value=String(Math.min(clockRef.current, durationRef.current||0));}}
+        onPointerUp={event=>{if(scrubbing.current)endScrub(Number(event.currentTarget.value));}}
+        onPointerCancel={event=>{if(scrubbing.current)endScrub(Number(event.currentTarget.value));}}
+        onLostPointerCapture={event=>{if(scrubbing.current)endScrub(Number(event.currentTarget.value));}}
+        onMouseUp={event=>{if(scrubbing.current)endScrub(Number(event.currentTarget.value));}}
+        onKeyDown={event=>{if(event.key==='ArrowLeft'||event.key==='ArrowRight'||event.key==='Home'||event.key==='End'||event.key==='PageUp'||event.key==='PageDown')keyboardSeek.current=true;}}
+        onChange={event=>{
+          if(scrubbing.current||ignoreChange.current)return;
+          if(keyboardSeek.current){keyboardSeek.current=false;seek(Number(event.target.value));return;}
+          if(seekBar.current)seekBar.current.value=String(Math.min(clockRef.current, durationRef.current||0));
+        }}/>
       <span ref={timeLabel} className="gang-time">{time(clockRef.current)} / {time(duration)}</span>
       <button type="button" aria-label={`Playback speed ${rate}x`} title="Change playback speed" onClick={()=>{
         const next=rate===1?2:rate===2?4:1;setRate(next);rateRef.current=next;videos.current.forEach(video=>{if(video)video.playbackRate=next;});audios.current.forEach(audio=>{if(audio)audio.playbackRate=next;});
